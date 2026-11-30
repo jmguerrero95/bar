@@ -1,0 +1,127 @@
+import { Injectable, ConflictException, BadRequestException, ForbiddenException } from "@nestjs/common";
+import { PrismaService } from "../prisma/prisma.service";
+import { OpenShiftDto, CreateMovementDto, CloseShiftDto } from "./cash-shifts.dto";
+
+@Injectable()
+export class CashShiftsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async current(tenantId: string) {
+    const shift = await this.prisma.cashShift.findFirst({
+      where: { tenantId, status: "OPEN" },
+      orderBy: { openedAt: "desc" },
+    });
+    if (!shift) return null;
+    // Never expose expected* totals
+    const { expectedCashCop, expectedNequiCop, expectedCardCop, discrepancyCashCop, discrepancyNequiCop, discrepancyCardCop, countedCashCop, countedNequiCop, countedCardCop, ...rest } = shift;
+    return rest;
+  }
+
+  async open(tenantId: string, userId: string, dto: OpenShiftDto) {
+    const existing = await this.prisma.cashShift.findFirst({
+      where: { tenantId, status: "OPEN" },
+    });
+    if (existing) throw new ConflictException("Ya existe un turno abierto");
+    return this.prisma.cashShift.create({
+      data: {
+        tenantId,
+        openedById: userId,
+        baseCashCop: dto.baseCashCop,
+        status: "OPEN",
+      },
+    });
+  }
+
+  async movement(tenantId: string, userId: string, dto: CreateMovementDto) {
+    const shift = await this.prisma.cashShift.findFirst({
+      where: { tenantId, status: "OPEN" },
+    });
+    if (!shift) throw new BadRequestException("No hay turno abierto");
+    return this.prisma.cashMovement.create({
+      data: {
+        tenantId,
+        cashShiftId: shift.id,
+        userId,
+        type: dto.type,
+        amountCop: dto.amountCop,
+        reason: dto.reason,
+      },
+    });
+  }
+
+  async close(tenantId: string, userId: string, role: string, dto: CloseShiftDto) {
+    const shift = await this.prisma.cashShift.findFirst({
+      where: { tenantId, status: "OPEN" },
+    });
+    if (!shift) throw new BadRequestException("No hay turno abierto");
+
+    const openOrders = await this.prisma.order.count({
+      where: { tenantId, cashShiftId: shift.id, status: "OPEN" },
+    });
+    if (openOrders > 0) {
+      throw new ConflictException("Hay comandas abiertas; ciérralas antes de cerrar el turno");
+    }
+
+    const payments = await this.prisma.payment.findMany({
+      where: { tenantId, cashShiftId: shift.id },
+    });
+    const movements = await this.prisma.cashMovement.findMany({
+      where: { tenantId, cashShiftId: shift.id },
+    });
+
+    let cashPayments = 0;
+    let nequiPayments = 0;
+    let cardPayments = 0;
+    for (const p of payments) {
+      if (p.method === "CASH") cashPayments += p.amountCop;
+      else if (p.method === "NEQUI") nequiPayments += p.amountCop;
+      else if (p.method === "CARD") cardPayments += p.amountCop;
+    }
+    let expenseTotal = 0;
+    let incomeTotal = 0;
+    for (const m of movements) {
+      if (m.type === "EXPENSE") expenseTotal += m.amountCop;
+      else incomeTotal += m.amountCop;
+    }
+
+    const expectedCashCop = shift.baseCashCop + cashPayments + incomeTotal - expenseTotal;
+    const expectedNequiCop = nequiPayments;
+    const expectedCardCop = cardPayments;
+
+    const discrepancyCashCop = dto.countedCashCop - expectedCashCop;
+    const discrepancyNequiCop = dto.countedNequiCop - expectedNequiCop;
+    const discrepancyCardCop = dto.countedCardCop - expectedCardCop;
+
+    const updated = await this.prisma.cashShift.update({
+      where: { id: shift.id },
+      data: {
+        status: "CLOSED",
+        closedById: userId,
+        closedAt: new Date(),
+        expectedCashCop,
+        expectedNequiCop,
+        expectedCardCop,
+        countedCashCop: dto.countedCashCop,
+        countedNequiCop: dto.countedNequiCop,
+        countedCardCop: dto.countedCardCop,
+        discrepancyCashCop,
+        discrepancyNequiCop,
+        discrepancyCardCop,
+        notes: dto.notes,
+      },
+    });
+
+    if (role === "CASHIER") {
+      return { id: updated.id, status: "CLOSED" as const, closedAt: updated.closedAt };
+    }
+    return updated;
+  }
+
+  async history(tenantId: string, limit = 20) {
+    return this.prisma.cashShift.findMany({
+      where: { tenantId, status: "CLOSED" },
+      orderBy: { closedAt: "desc" },
+      take: limit,
+    });
+  }
+}

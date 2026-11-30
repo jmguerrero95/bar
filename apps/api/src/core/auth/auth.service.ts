@@ -1,0 +1,72 @@
+import { Injectable, UnauthorizedException, BadRequestException } from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
+import { PrismaService } from "../prisma/prisma.service";
+import * as bcrypt from "bcrypt";
+import { LoginDto, VerifyPinDto } from "./auth.dto";
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+  ) {}
+
+  async login(dto: LoginDto) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { slug: dto.tenantSlug },
+    });
+    if (!tenant) throw new UnauthorizedException("Credenciales inválidas");
+
+    const user = await this.prisma.user.findUnique({
+      where: { tenantId_username: { tenantId: tenant.id, username: dto.username } },
+    });
+    if (!user || !user.isActive) throw new UnauthorizedException("Credenciales inválidas");
+
+    const ok = await bcrypt.compare(dto.password, user.passwordHash);
+    if (!ok) throw new UnauthorizedException("Credenciales inválidas");
+
+    const payload = { sub: user.id, tenantId: user.tenantId, role: user.role };
+    const accessToken = await this.jwt.signAsync(payload);
+    return {
+      accessToken,
+      user: {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        role: user.role,
+        tenantId: user.tenantId,
+        tenantName: tenant.name,
+      },
+    };
+  }
+
+  async me(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { tenant: true },
+    });
+    if (!user) throw new UnauthorizedException("Usuario inválido");
+    return {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      role: user.role,
+      tenantId: user.tenantId,
+      tenantName: user.tenant.name,
+      tenantFeatures: user.tenant.features,
+      tenantPlan: user.tenant.planType,
+    };
+  }
+
+  async verifyPin(tenantId: string, dto: VerifyPinDto) {
+    const owners = await this.prisma.user.findMany({
+      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
+    });
+    for (const owner of owners) {
+      if (owner.pinHash && (await bcrypt.compare(dto.pin, owner.pinHash))) {
+        return { valid: true, authorizedById: owner.id, authorizedByName: owner.name };
+      }
+    }
+    return { valid: false };
+  }
+}

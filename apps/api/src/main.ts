@@ -1,0 +1,39 @@
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
+import { ValidationPipe } from "@nestjs/common";
+import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
+import { ConfigService } from "@nestjs/config";
+import { AppModule } from "./app.module";
+import { ZodValidationPipe } from "nestjs-zod";
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+  );
+
+  const config = app.get(ConfigService);
+
+  app.enableCors({
+    origin: true,
+    credentials: true,
+  });
+
+  app.setGlobalPrefix("api");
+
+  app.useGlobalPipes(new ZodValidationPipe());
+
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle("Bar Tomadero API")
+    .setDescription("API for Bar/Tomadero SaaS MVP")
+    .setVersion("0.1.0")
+    .addBearerAuth()
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup("api/docs", app, document);
+
+  const port = config.get<number>("PORT") ?? 3000;
+  await app.listen(port, "0.0.0.0");
+}
+
+bootstrap();

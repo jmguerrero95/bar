@@ -1,0 +1,30 @@
+import { Controller, Get, Patch, Param, Body, UseGuards } from "@nestjs/common";
+import { TablesService } from "./tables.service";
+import { UpdateTableStatusDto } from "./tables.dto";
+import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
+import { RolesGuard } from "../../core/auth/roles.guard";
+import { Roles } from "../../core/auth/roles.decorator";
+import { CurrentUser } from "../../core/auth/current-user.decorator";
+import { UserRole } from "@app/shared";
+
+@Controller("tables")
+@UseGuards(JwtAuthGuard, RolesGuard)
+export class TablesController {
+  constructor(private readonly service: TablesService) {}
+
+  @Get()
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  findAll(@CurrentUser() user: { tenantId: string }) {
+    return this.service.findAll(user.tenantId);
+  }
+
+  @Patch(":id/status")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  updateStatus(
+    @CurrentUser() user: { tenantId: string },
+    @Param("id") id: string,
+    @Body() dto: UpdateTableStatusDto,
+  ) {
+    return this.service.updateStatus(user.tenantId, id, dto);
+  }
+}

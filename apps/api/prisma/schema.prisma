@@ -1,0 +1,365 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum TenantStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlanType {
+  SMALL
+  MEDIUM
+  LARGE
+}
+
+enum UserRole {
+  OWNER
+  CASHIER
+  WAITER
+  BARTENDER
+}
+
+enum TableStatus {
+  FREE
+  OCCUPIED
+  PAYING
+}
+
+enum OrderType {
+  TABLE
+  QUICK_BAR
+}
+
+enum OrderStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+enum OrderItemStatus {
+  PENDING
+  READY
+  DELIVERED
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  NEQUI
+  CARD
+  OTHER
+}
+
+enum CashShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashMovementType {
+  EXPENSE
+  INCOME
+}
+
+// ==========================================
+// CORE: TENANTS & USERS
+// ==========================================
+
+model Tenant {
+  id                 String       @id @default(cuid())
+  name               String
+  slug               String       @unique
+  status             TenantStatus @default(TRIAL)
+  planType           PlanType     @default(SMALL)
+  maxDevices         Int          @default(3)
+  maxStations        Int          @default(1)
+  features           Json         @default("{\"inventory\": false, \"dian\": false}")
+  subscriptionEndsAt DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  users         User[]
+  tables        Table[]
+  categories    Category[]
+  products      Product[]
+  cashShifts    CashShift[]
+  cashMovements CashMovement[]
+  orders        Order[]
+  orderItems    OrderItem[]
+  payments      Payment[]
+  voidLogs      VoidLog[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  username     String
+  passwordHash String
+  pinHash      String? // Required for OWNER / Admin PIN authorizations (voids)
+  role         UserRole @default(WAITER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant             Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  openedShifts       CashShift[]    @relation("ShiftOpenedBy")
+  closedShifts       CashShift[]    @relation("ShiftClosedBy")
+  cashMovements      CashMovement[]
+  waiterOrders       Order[]        @relation("OrderWaiter")
+  addedItems         OrderItem[]    @relation("OrderItemAddedBy")
+  receivedPayments   Payment[]      @relation("PaymentReceivedBy")
+  requestedVoids     VoidLog[]      @relation("VoidRequestedBy")
+  authorizedVoids    VoidLog[]      @relation("VoidAuthorizedBy")
+
+  @@unique([tenantId, username])
+  @@index([tenantId])
+  @@map("users")
+}
+
+// ==========================================
+// CORE: CATALOG & SIMPLE INVENTORY
+// ==========================================
+
+model Category {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("categories")
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  tenantId       String
+  categoryId     String
+  name           String
+  priceCop       Int // Stored as integer COP (e.g. 12000)
+  trackInventory Boolean  @default(true)
+  stock          Int      @default(0)
+  minStock       Int      @default(5)
+  sendToKds      Boolean  @default(true)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category   Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+
+  @@index([tenantId])
+  @@index([tenantId, categoryId])
+  @@map("products")
+}
+
+// ==========================================
+// BAR VERTICAL: TABLES, ORDERS & KDS
+// ==========================================
+
+model Table {
+  id        String      @id @default(cuid())
+  tenantId  String
+  name      String // e.g. "Mesa 1", "Barra 2", "VIP 1"
+  number    Int
+  capacity  Int         @default(4)
+  status    TableStatus @default(FREE)
+  isActive  Boolean     @default(true)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@map("tables")
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  tenantId    String
+  tableId     String? // Null for QUICK_BAR sales
+  cashShiftId String
+  waiterId    String
+  orderNumber Int // Sequential per shift/day or tenant
+  type        OrderType   @default(TABLE)
+  status      OrderStatus @default(OPEN)
+  subtotalCop Int         @default(0)
+  discountCop Int         @default(0)
+  totalCop    Int         @default(0)
+  paidCop     Int         @default(0)
+  notes       String?
+  openedAt    DateTime    @default(now())
+  closedAt    DateTime?
+  updatedAt   DateTime    @updatedAt
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  table     Table?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  cashShift CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  waiter    User        @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
+  items     OrderItem[]
+  payments  Payment[]
+  voidLogs  VoidLog[]
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, cashShiftId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id            String          @id @default(cuid())
+  tenantId      String
+  orderId       String
+  productId     String
+  addedById     String
+  roundNumber   Int             @default(1)
+  quantity      Int             @default(1)
+  unitPriceCop  Int
+  totalPriceCop Int
+  notes         String? // e.g. "Sin hielo", "Con limón"
+  status        OrderItemStatus @default(PENDING)
+  sentToKdsAt   DateTime        @default(now())
+  readyAt       DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order    Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product  Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  addedBy  User      @relation("OrderItemAddedBy", fields: [addedById], references: [id], onDelete: Restrict)
+  voidLogs VoidLog[]
+
+  @@index([tenantId])
+  @@index([tenantId, orderId])
+  @@index([tenantId, status]) // Fast KDS queries
+  @@map("order_items")
+}
+
+// ==========================================
+// CORE: PAYMENTS, BLIND CASH SHIFT & ANTI-FRAUD
+// ==========================================
+
+model Payment {
+  id           String        @id @default(cuid())
+  tenantId     String
+  orderId      String
+  cashShiftId  String
+  receivedById String
+  method       PaymentMethod
+  amountCop    Int
+  reference    String? // Optional Nequi/Card voucher reference
+  createdAt    DateTime      @default(now())
+
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  cashShift  CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  receivedBy User      @relation("PaymentReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([tenantId, cashShiftId])
+  @@map("payments")
+}
+
+model CashShift {
+  id                  String          @id @default(cuid())
+  tenantId            String
+  openedById          String
+  closedById          String?
+  status              CashShiftStatus @default(OPEN)
+  openedAt            DateTime        @default(now())
+  closedAt            DateTime?
+  baseCashCop         Int             @default(0)
+
+  // System calculated totals at close (hidden from cashier during blind close)
+  expectedCashCop     Int?
+  expectedNequiCop    Int?
+  expectedCardCop     Int?
+
+  // Blind counts entered by cashier
+  countedCashCop      Int?
+  countedNequiCop     Int?
+  countedCardCop      Int?
+
+  // Discrepancies (counted - expected; negative = missing money)
+  discrepancyCashCop  Int?
+  discrepancyNequiCop Int?
+  discrepancyCardCop  Int?
+
+  notes               String?
+  updatedAt           DateTime        @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  openedBy      User           @relation("ShiftOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
+  closedBy      User?          @relation("ShiftClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
+  orders        Order[]
+  payments      Payment[]
+  cashMovements CashMovement[]
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("cash_shifts")
+}
+
+model CashMovement {
+  id          String           @id @default(cuid())
+  tenantId    String
+  cashShiftId String
+  userId      String
+  type        CashMovementType @default(EXPENSE)
+  amountCop   Int
+  reason      String // e.g. "Compra de hielo", "Pago DJ"
+  createdAt   DateTime         @default(now())
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cashShift CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([tenantId, cashShiftId])
+  @@map("cash_movements")
+}
+
+model VoidLog {
+  id             String   @id @default(cuid())
+  tenantId       String
+  orderId        String
+  orderItemId    String
+  requestedById  String
+  authorizedById String // User whose Admin PIN authorized the void
+  quantity       Int
+  amountCop      Int
+  reason         String
+  createdAt      DateTime @default(now())
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  requestedBy  User      @relation("VoidRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  authorizedBy User      @relation("VoidAuthorizedBy", fields: [authorizedById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@map("void_logs")
+}
