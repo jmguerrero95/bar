@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { formatCop, formatElapsed } from "../../lib/utils";
 import {
@@ -68,7 +69,9 @@ const QUICK_EXPENSES = ["Hielo", "Insumos barra", "Domicilio / Transporte", "Sen
 
 export default function ShiftsPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [shift, setShift] = useState<Shift | null>(null);
+  const [openOrders, setOpenOrders] = useState<{ id: string; type: string; orderNumber: number; tableName: string | null; totalCop: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [baseCash, setBaseCash] = useState("0");
   const [expenseType, setExpenseType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
@@ -108,9 +111,19 @@ export default function ShiftsPage() {
     }
   }
 
+  async function fetchOpenOrders() {
+    try {
+      const res = await api.get("/orders/open");
+      setOpenOrders(res.data);
+    } catch {
+      /* ignore */
+    }
+  }
+
   useEffect(() => {
     fetchShift();
     fetchHistory();
+    fetchOpenOrders();
   }, []);
 
   async function openShift() {
@@ -156,6 +169,7 @@ export default function ShiftsPage() {
       toast.success("Turno cerrado");
       fetchShift();
       fetchHistory();
+      fetchOpenOrders();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     }
@@ -404,7 +418,28 @@ export default function ShiftsPage() {
             <span className="text-zinc-500 dark:text-zinc-400">Total declarado</span>
             <span className="font-bold tabular-nums">{formatCop(declaredTotal)}</span>
           </div>
-          <Button variant="danger" onClick={() => setShowConfirm(true)} className="w-full" size="lg">
+          {openOrders.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+              <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                Hay {openOrders.length} comanda(s) abierta(s). Resuélvelas antes de cerrar:
+              </div>
+              <div className="space-y-1">
+                {openOrders.map((o) => (
+                  <button
+                    key={o.id}
+                    onClick={() => navigate(`/orders/${o.id}`)}
+                    className="w-full flex items-center justify-between text-sm py-1.5 px-2 rounded-lg hover:bg-amber-500/10 transition"
+                  >
+                    <span>
+                      {o.type === "QUICK_BAR" ? `Barra Rápida #${o.orderNumber}` : (o.tableName ?? "Mesa")} · {formatCop(o.totalCop)}
+                    </span>
+                    <span className="text-amber-600 dark:text-amber-400">→</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <Button variant="danger" onClick={() => setShowConfirm(true)} className="w-full" size="lg" disabled={openOrders.length > 0}>
             Cerrar Turno
           </Button>
         </Card>
