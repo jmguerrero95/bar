@@ -108,21 +108,26 @@ export class OrdersService {
 
     const shift = await this.getActiveShift(tenantId);
 
-    // determine next round number
-    const agg = await this.prisma.orderItem.aggregate({
-      where: { tenantId, orderId },
-      _max: { roundNumber: true },
-    });
-    const nextRound = (agg._max.roundNumber ?? 0) + 1;
-
-    const products = await this.prisma.product.findMany({
-      where: { tenantId, id: { in: dto.items.map((i) => i.productId) } },
-    });
-    const productMap = new Map(products.map((p) => [p.id, p]));
+    let nextRound = 1;
+    type ProductType = Awaited<ReturnType<typeof this.prisma.product.findMany>>[number];
+    let products: ProductType[] = [];
+    const productMap = new Map<string, ProductType>();
 
     const createdItems: { id: string; productId: string; quantity: number; unitPriceCop: number; totalPriceCop: number; notes?: string | null; roundNumber: number }[] = [];
 
     await this.prisma.$transaction(async (tx) => {
+      const agg = await tx.orderItem.aggregate({
+        where: { tenantId, orderId },
+        _max: { roundNumber: true },
+      });
+      nextRound = (agg._max.roundNumber ?? 0) + 1;
+
+      const fetchedProducts = await tx.product.findMany({
+        where: { tenantId, id: { in: dto.items.map((i) => i.productId) } },
+      });
+      products = fetchedProducts;
+      for (const p of fetchedProducts) productMap.set(p.id, p);
+
       for (const input of dto.items) {
         const product = productMap.get(input.productId);
         if (!product || !product.isActive) throw new BadRequestException("Producto inválido");
@@ -400,6 +405,15 @@ export class OrdersService {
       paidCop: updatedOrder?.paidCop ?? 0,
       status: updatedOrder?.status ?? "OPEN",
     });
+
+    if (order.tableId) {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
+        tableId: order.tableId,
+        status: "OCCUPIED",
+        orderId,
+        totalCop: updatedOrder?.totalCop ?? 0,
+      });
+    }
 
     return { success: true };
   }

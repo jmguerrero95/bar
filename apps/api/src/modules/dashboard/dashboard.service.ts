@@ -47,6 +47,33 @@ export class DashboardService {
     const voidsCount = voids.length;
     const voidsTotalCop = voids.reduce((s, v) => s + v.amountCop, 0);
 
+    // hourly sales
+    const hourlyMap = new Map<string, number>();
+    for (const p of payments) {
+      const hour = new Date(p.createdAt).getHours().toString().padStart(2, "0") + ":00";
+      hourlyMap.set(hour, (hourlyMap.get(hour) ?? 0) + p.amountCop);
+    }
+    const hourlySales = Array.from(hourlyMap.entries())
+      .map(([hour, totalCop]) => ({ hour, totalCop }))
+      .sort((a, b) => a.hour.localeCompare(b.hour));
+
+    // top products
+    const orderItems = await this.prisma.orderItem.findMany({
+      where: { tenantId, order: { cashShiftId: shift.id } },
+      include: { product: true },
+    });
+    const productMap = new Map<string, { productName: string; quantity: number; totalCop: number }>();
+    for (const it of orderItems) {
+      if (it.status === "VOIDED") continue;
+      const cur = productMap.get(it.productId) ?? { productName: it.product.name, quantity: 0, totalCop: 0 };
+      cur.quantity += it.quantity;
+      cur.totalCop += it.totalPriceCop;
+      productMap.set(it.productId, cur);
+    }
+    const topProducts = Array.from(productMap.values())
+      .sort((a, b) => b.totalCop - a.totalCop)
+      .slice(0, 5);
+
     return {
       activeShiftId: shift.id,
       paidSalesCop,
@@ -55,6 +82,8 @@ export class DashboardService {
       expensesCop,
       voidsCount,
       voidsTotalCop,
+      hourlySales,
+      topProducts,
     };
   }
 

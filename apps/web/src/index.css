@@ -3,15 +3,29 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+}
+
+.dark {
   color-scheme: dark;
 }
 
 html {
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-100;
+  @apply bg-slate-50 text-slate-900;
+}
+
+.dark body {
+  @apply bg-[#0B1120] text-slate-100;
 }
 
 .tabular {

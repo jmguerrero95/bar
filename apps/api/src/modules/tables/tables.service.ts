@@ -18,13 +18,19 @@ export class TablesService {
       include: {
         orders: {
           where: { status: "OPEN" },
-          include: { waiter: true },
+          include: { waiter: true, items: true },
           take: 1,
         },
       },
     });
     return tables.map((t) => {
       const order = t.orders[0];
+      const items = order?.items ?? [];
+      const itemsCount = items
+        .filter((i) => i.status !== "VOIDED")
+        .reduce((s, i) => s + i.quantity, 0);
+      const pendingKdsCount = items.filter((i) => i.status === "PENDING").length;
+      const zone = t.name.toLowerCase().includes("barra") ? "BAR" : "MAIN";
       return {
         id: t.id,
         name: t.name,
@@ -36,6 +42,9 @@ export class TablesService {
         totalCop: order?.totalCop ?? 0,
         paidCop: order?.paidCop ?? 0,
         waiterName: order?.waiter?.name ?? null,
+        itemsCount,
+        pendingKdsCount,
+        zone,
       };
     });
   }

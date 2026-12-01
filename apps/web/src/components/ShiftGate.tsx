@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../lib/auth";
 import api from "../lib/api";
+import { Button } from "./ui/Button";
+import { Wallet } from "lucide-react";
 
 interface Shift {
   id: string;
@@ -38,9 +40,7 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
     setOpening(true);
     setError(null);
     try {
-      const res = await api.post("/shifts/open", {
-        baseCashCop: Number(baseCash) || 0,
-      });
+      const res = await api.post("/shifts/open", { baseCashCop: Number(baseCash) || 0 });
       setShift(res.data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
@@ -49,40 +49,52 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (loading) return <div className="p-4">Cargando turno...</div>;
+  if (loading) return <div className="p-4 text-zinc-400">Cargando turno...</div>;
 
   if (!shift) {
     if (!canOpen) {
       return (
-        <div className="p-4 text-center text-amber-400">
+        <div className="p-4 text-center text-amber-600 dark:text-amber-400">
           No hay turno abierto. Contacta al cajero o administrador.
         </div>
       );
     }
     return (
-      <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-        <div className="bg-slate-900 rounded-xl p-6 w-full max-w-sm space-y-4">
-          <h2 className="text-xl font-bold">Abrir Turno</h2>
-          <p className="text-slate-400 text-sm">
-            No hay un turno abierto. Ingresa el efectivo base.
-          </p>
-          {error && <div className="text-red-400 text-sm">{error}</div>}
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 w-full max-w-sm space-y-4 shadow-xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+              <Wallet className="w-5 h-5 text-amber-500" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold">Abrir Turno</h2>
+              <p className="text-xs text-zinc-500">No hay turno activo</p>
+            </div>
+          </div>
+          {error && <div className="text-sm text-rose-500">{error}</div>}
           <div>
-            <label className="block text-sm mb-1">Efectivo base (COP)</label>
+            <label className="block text-xs text-zinc-500 mb-1.5">Efectivo base (COP)</label>
             <input
               type="number"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
               value={baseCash}
               onChange={(e) => setBaseCash(e.target.value)}
             />
           </div>
-          <button
-            onClick={handleOpen}
-            disabled={opening}
-            className="w-full py-2 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 font-semibold"
-          >
+          <div className="flex gap-2">
+            {["0", "100000", "200000", "500000"].map((v) => (
+              <button
+                key={v}
+                onClick={() => setBaseCash(v)}
+                className="flex-1 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              >
+                ${Number(v).toLocaleString("es-CO")}
+              </button>
+            ))}
+          </div>
+          <Button onClick={handleOpen} disabled={opening} className="w-full" size="lg">
             {opening ? "Abriendo..." : "Abrir Turno"}
-          </button>
+          </Button>
         </div>
       </div>
     );

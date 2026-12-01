@@ -19,11 +19,25 @@ export class PaymentsService {
 
     const remaining = order.totalCop - order.paidCop;
 
+    // Process non-cash payments first, cash last (so cash overpayment becomes change)
+    const sorted = [...dto.payments].sort((a, b) => {
+      const aCash = a.method === "CASH" ? 1 : 0;
+      const bCash = b.method === "CASH" ? 1 : 0;
+      return aCash - bCash;
+    });
+
+    const nonCashTotal = sorted
+      .filter((p) => p.method !== "CASH")
+      .reduce((s, p) => s + p.amountCop, 0);
+    if (nonCashTotal > remaining) {
+      throw new BadRequestException("Los pagos digitales/tarjeta superan el saldo pendiente");
+    }
+
     // Cap payments to remaining balance; cash overpayment becomes change (vueltas)
     let runningRemaining = remaining;
     let changeCop = 0;
     const applied: { method: string; amountCop: number; reference?: string }[] = [];
-    for (const p of dto.payments) {
+    for (const p of sorted) {
       if (runningRemaining <= 0) {
         if (p.method === "CASH") changeCop += p.amountCop;
         continue;

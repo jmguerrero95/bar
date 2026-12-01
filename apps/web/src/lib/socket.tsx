@@ -59,7 +59,10 @@ export function useSocketContext() {
 
 export function useSocketEvent(event: string, handler: (payload: unknown) => void) {
   const { subscribe } = useSocketContext();
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
   useEffect(() => {
-    return subscribe(event, handler);
-  }, [subscribe, event, handler]);
+    const wrapped = (payload: unknown) => handlerRef.current(payload);
+    return subscribe(event, wrapped);
+  }, [subscribe, event]);
 }

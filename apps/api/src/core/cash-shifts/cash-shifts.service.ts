@@ -15,6 +15,10 @@ export class CashShiftsService {
     const shift = await this.prisma.cashShift.findFirst({
       where: { tenantId, status: "OPEN" },
       orderBy: { openedAt: "desc" },
+      include: {
+        openedBy: { select: { id: true, name: true } },
+        cashMovements: { orderBy: { createdAt: "desc" }, include: { user: { select: { name: true } } } },
+      },
     });
     if (!shift) return null;
     // Never expose expected* totals
@@ -82,10 +86,12 @@ export class CashShiftsService {
     let cashPayments = 0;
     let nequiPayments = 0;
     let cardPayments = 0;
+    let otherPayments = 0;
     for (const p of payments) {
       if (p.method === "CASH") cashPayments += p.amountCop;
       else if (p.method === "NEQUI") nequiPayments += p.amountCop;
       else if (p.method === "CARD") cardPayments += p.amountCop;
+      else if (p.method === "OTHER") otherPayments += p.amountCop;
     }
     let expenseTotal = 0;
     let incomeTotal = 0;
@@ -117,7 +123,9 @@ export class CashShiftsService {
         discrepancyCashCop,
         discrepancyNequiCop,
         discrepancyCardCop,
-        notes: dto.notes,
+        notes: otherPayments > 0
+          ? `${dto.notes ?? ""} (Pagos OTHER: ${otherPayments} COP)`.trim()
+          : dto.notes,
       },
     });
 

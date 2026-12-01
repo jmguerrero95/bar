@@ -7,15 +7,16 @@ export function Button({
   size = "md",
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "danger" | "ghost";
+  variant?: "primary" | "secondary" | "outline" | "ghost" | "danger";
   size?: "sm" | "md" | "lg";
 }) {
-  const base = "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none";
+  const base = "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40";
   const variants = {
-    primary: "bg-zinc-100 text-zinc-900 hover:bg-zinc-200",
-    secondary: "bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-zinc-700",
-    danger: "bg-red-600/90 text-white hover:bg-red-500",
-    ghost: "text-zinc-300 hover:bg-zinc-800",
+    primary: "bg-amber-500 text-slate-950 hover:bg-amber-600 font-semibold",
+    secondary: "bg-slate-200 text-slate-900 hover:bg-slate-300 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700",
+    outline: "border border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800",
+    ghost: "text-slate-600 hover:bg-slate-100 dark:text-zinc-300 dark:hover:bg-zinc-800",
+    danger: "bg-rose-600 text-white hover:bg-rose-500",
   };
   const sizes = {
     sm: "px-3 py-1.5 text-sm min-h-8",
