@@ -70,9 +70,9 @@ interface Category {
   products: Product[];
 }
 
-const CAT_COLORS = ["amber", "sky", "violet", "emerald", "rose", "orange"];
-function catColor(i: number) {
-  return CAT_COLORS[i % CAT_COLORS.length];
+const CAT_BG_CLASSES = ["bg-amber-500", "bg-sky-500", "bg-violet-500", "bg-emerald-500", "bg-rose-500", "bg-orange-500"];
+function catBgClass(i: number) {
+  return CAT_BG_CLASSES[i % CAT_BG_CLASSES.length];
 }
 
 const STATUS_BADGE: Record<string, "warning" | "success" | "danger" | "neutral"> = {
@@ -183,6 +183,13 @@ export default function OrderPage() {
     }
   }
 
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const all = catalog.flatMap((c) => c.products.map((p) => ({ ...p, catName: c.name, catIndex: catalog.indexOf(c) })));
+    if (!q) return null;
+    return all.filter((p) => p.name.toLowerCase().includes(q));
+  }, [catalog, search]);
+
   if (!order) return <div className="p-4 text-zinc-400">Cargando comanda...</div>;
 
   const pendingList = Object.values(pending);
@@ -190,13 +197,6 @@ export default function OrderPage() {
   const activeItems = (order.items || []).filter((i) => i.status !== "VOIDED");
   const remaining = order.totalCop - order.paidCop;
   const canCancel = order.status === "OPEN" && activeItems.length === 0 && order.paidCop === 0;
-
-  const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const all = catalog.flatMap((c) => c.products.map((p) => ({ ...p, catName: c.name, catIndex: catalog.indexOf(c) })));
-    if (!q) return null;
-    return all.filter((p) => p.name.toLowerCase().includes(q));
-  }, [catalog, search]);
 
   const tableLabel = order.table?.name ?? (order.tableId ? "Mesa" : "Barra Rápida");
 
@@ -303,7 +303,6 @@ export default function OrderPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
             {(search ? filteredProducts ?? [] : catalog.find((c) => c.id === activeCat)?.products ?? []).map((p) => {
               const catIndex = search ? catalog.findIndex((c) => c.products.some((pp) => pp.id === p.id)) : catalog.findIndex((c) => c.id === activeCat);
-              const color = catColor(catIndex >= 0 ? catIndex : 0);
               const pendingItem = pending[p.id];
               const lowStock = p.trackInventory && p.stock <= p.minStock;
               const outOfStock = p.trackInventory && p.stock <= 0;
@@ -318,7 +317,7 @@ export default function OrderPage() {
                       : "bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
                   } ${outOfStock ? "opacity-40 cursor-not-allowed" : ""}`}
                 >
-                  <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl bg-${color}-500`} />
+                  <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${catBgClass(catIndex >= 0 ? catIndex : 0)}`} />
                   <div className="pl-2">
                     <div className="text-sm font-semibold line-clamp-2">{p.name}</div>
                     <div className="text-sm font-bold tabular-nums mt-1">{formatCop(p.priceCop)}</div>
@@ -420,7 +419,7 @@ export default function OrderPage() {
                   Toca productos del menú para armar la primera ronda
                 </div>
               )}
-              {Array.from(new Set(order.items.map((i) => i.roundNumber))).sort().map((rn) => (
+              {Array.from(new Set(order.items.map((i) => i.roundNumber))).sort((a, b) => a - b).map((rn) => (
                 <div key={rn} className="space-y-1">
                   <div className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 uppercase">
                     Ronda {rn}
@@ -561,9 +560,9 @@ export default function OrderPage() {
         <MergeTableModal
           orderId={order.id}
           onClose={() => setShowMerge(false)}
-          onDone={() => {
+          onDone={(targetOrderId) => {
             setShowMerge(false);
-            fetchOrder();
+            navigate(`/orders/${targetOrderId}`);
           }}
         />
       )}

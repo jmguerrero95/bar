@@ -42,21 +42,28 @@ export default function Layout() {
   const [kdsCount, setKdsCount] = useState(0);
 
   async function fetchCounts() {
-    try {
-      const t = await api.get("/tables");
-      setOccupiedCount(t.data.filter((x: { status: string }) => x.status !== "FREE").length);
-    } catch {
-      /* ignore */
+    const role = user?.role;
+    const canTables = role === "OWNER" || role === "CASHIER" || role === "WAITER";
+    const canKds = role === "OWNER" || role === "BARTENDER";
+    if (canTables) {
+      try {
+        const t = await api.get("/tables");
+        setOccupiedCount(t.data.filter((x: { status: string }) => x.status !== "FREE").length);
+      } catch {
+        /* ignore */
+      }
     }
-    try {
-      const k = await api.get("/kds/queue");
-      const pending = (k.data as { items: { status: string }[] }[]).reduce(
-        (s, g) => s + g.items.filter((i) => i.status === "PENDING").length,
-        0,
-      );
-      setKdsCount(pending);
-    } catch {
-      /* ignore */
+    if (canKds) {
+      try {
+        const k = await api.get("/kds/queue");
+        const pending = (k.data as { items: { status: string }[] }[]).reduce(
+          (s, g) => s + g.items.filter((i) => i.status === "PENDING").length,
+          0,
+        );
+        setKdsCount(pending);
+      } catch {
+        /* ignore */
+      }
     }
   }
 

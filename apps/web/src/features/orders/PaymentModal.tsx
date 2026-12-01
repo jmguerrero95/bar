@@ -98,7 +98,16 @@ export default function PaymentModal({
           {methodTabs.map((m) => (
             <button
               key={m.key}
-              onClick={() => setActiveMethod(m.key)}
+              onClick={() => {
+                const others = methodTabs.filter((x) => x.key !== m.key && x.key !== activeMethod);
+                const prevAmount = Number(getMethodAmount(activeMethod)) || 0;
+                const otherSum = others.reduce((s, x) => s + (Number(getMethodAmount(x.key)) || 0), 0);
+                if (prevAmount === remaining && otherSum === 0) {
+                  setMethodAmount(m.key, String(remaining));
+                  setMethodAmount(activeMethod, "0");
+                }
+                setActiveMethod(m.key);
+              }}
               className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
                 activeMethod === m.key ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"
               }`}
@@ -122,7 +131,10 @@ export default function PaymentModal({
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
               <button
-                onClick={() => setMethodAmount("CASH", String(remaining))}
+                onClick={() => {
+                  const others = nequiN + cardN;
+                  setCash(String(Math.max(0, remaining - others)));
+                }}
                 className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
               >
                 Exacto
@@ -159,13 +171,43 @@ export default function PaymentModal({
 
         {(activeMethod === "NEQUI" || activeMethod === "CARD") && (
           <button
-            onClick={() => setMethodAmount(activeMethod, String(remaining))}
+            onClick={() => {
+              const current = activeMethod === "NEQUI" ? nequiN : cardN;
+              const others = totalIngresado - current;
+              setMethodAmount(activeMethod, String(Math.max(0, remaining - others)));
+            }}
             className="w-full py-2 rounded-lg text-sm bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
           >
             Poner restante
           </button>
         )}
 
+        <div className="flex flex-wrap gap-2 text-xs">
+          {cashN > 0 && (
+            <button
+              onClick={() => setCash("0")}
+              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            >
+              Efectivo {formatCop(cashN)} ✕
+            </button>
+          )}
+          {nequiN > 0 && (
+            <button
+              onClick={() => setNequi("0")}
+              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            >
+              Nequi {formatCop(nequiN)} ✕
+            </button>
+          )}
+          {cardN > 0 && (
+            <button
+              onClick={() => setCard("0")}
+              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            >
+              Datáfono {formatCop(cardN)} ✕
+            </button>
+          )}
+        </div>
         <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 space-y-1 text-sm border border-slate-200 dark:border-zinc-800">
           <div className="flex justify-between">
             <span className="text-zinc-500 dark:text-zinc-400">Total ingresado</span>

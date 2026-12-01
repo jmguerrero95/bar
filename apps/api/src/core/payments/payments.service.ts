@@ -13,48 +13,46 @@ export class PaymentsService {
   ) {}
 
   async create(tenantId: string, userId: string, orderId: string, dto: CreatePaymentsDto) {
-    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-    if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
 
-    const remaining = order.totalCop - order.paidCop;
+      const remaining = order.totalCop - order.paidCop;
 
-    // Process non-cash payments first, cash last (so cash overpayment becomes change)
-    const sorted = [...dto.payments].sort((a, b) => {
-      const aCash = a.method === "CASH" ? 1 : 0;
-      const bCash = b.method === "CASH" ? 1 : 0;
-      return aCash - bCash;
-    });
+      const sorted = [...dto.payments].sort((a, b) => {
+        const aCash = a.method === "CASH" ? 1 : 0;
+        const bCash = b.method === "CASH" ? 1 : 0;
+        return aCash - bCash;
+      });
 
-    const nonCashTotal = sorted
-      .filter((p) => p.method !== "CASH")
-      .reduce((s, p) => s + p.amountCop, 0);
-    if (nonCashTotal > remaining) {
-      throw new BadRequestException("Los pagos digitales/tarjeta superan el saldo pendiente");
-    }
-
-    // Cap payments to remaining balance; cash overpayment becomes change (vueltas)
-    let runningRemaining = remaining;
-    let changeCop = 0;
-    const applied: { method: string; amountCop: number; reference?: string }[] = [];
-    for (const p of sorted) {
-      if (runningRemaining <= 0) {
-        if (p.method === "CASH") changeCop += p.amountCop;
-        continue;
+      const nonCashTotal = sorted
+        .filter((p) => p.method !== "CASH")
+        .reduce((s, p) => s + p.amountCop, 0);
+      if (nonCashTotal > remaining) {
+        throw new BadRequestException("Los pagos digitales/tarjeta superan el saldo pendiente");
       }
-      const appliedAmount = Math.min(p.amountCop, runningRemaining);
-      if (p.method === "CASH" && p.amountCop > appliedAmount) {
-        changeCop += p.amountCop - appliedAmount;
-      }
-      if (appliedAmount > 0) {
-        applied.push({ method: p.method, amountCop: appliedAmount, reference: p.reference });
-      }
-      runningRemaining -= appliedAmount;
-    }
 
-    const totalPaid = applied.reduce((s, p) => s + p.amountCop, 0);
+      let runningRemaining = remaining;
+      let changeCop = 0;
+      const applied: { method: string; amountCop: number; reference?: string }[] = [];
+      for (const p of sorted) {
+        if (runningRemaining <= 0) {
+          if (p.method === "CASH") changeCop += p.amountCop;
+          continue;
+        }
+        const appliedAmount = Math.min(p.amountCop, runningRemaining);
+        if (p.method === "CASH" && p.amountCop > appliedAmount) {
+          changeCop += p.amountCop - appliedAmount;
+        }
+        if (appliedAmount > 0) {
+          applied.push({ method: p.method, amountCop: appliedAmount, reference: p.reference });
+        }
+        runningRemaining -= appliedAmount;
+      }
 
-    await this.prisma.$transaction(async (tx) => {
+      const totalPaid = applied.reduce((s, p) => s + p.amountCop, 0);
+
       for (const p of applied) {
         await tx.payment.create({
           data: {
@@ -81,19 +79,21 @@ export class PaymentsService {
       if (close && order.tableId) {
         await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
       }
+
+      return { order, newPaid, close, totalPaid, changeCop, applied };
     });
 
-    const updatedOrder = await this.prisma.order.findUnique({ where: { id: orderId } });
+    const { order, newPaid, close } = result;
 
     this.realtime.emitToTenant(tenantId, "order:updated", {
       orderId,
       tableId: order.tableId,
-      totalCop: updatedOrder?.totalCop ?? order.totalCop,
-      paidCop: updatedOrder?.paidCop ?? 0,
-      status: updatedOrder?.status ?? "OPEN",
+      totalCop: order.totalCop,
+      paidCop: newPaid,
+      status: close ? "PAID" : "OPEN",
     });
 
-    if (updatedOrder?.status === "PAID" && order.tableId) {
+    if (close && order.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: order.tableId,
         status: "FREE",
@@ -102,6 +102,7 @@ export class PaymentsService {
       });
     }
 
-    return { ...updatedOrder, changeCop };
+    const updatedOrder = await this.prisma.order.findUnique({ where: { id: orderId } });
+    return { ...updatedOrder, changeCop: result.changeCop };
   }
 }

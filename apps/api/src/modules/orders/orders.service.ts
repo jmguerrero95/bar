@@ -419,17 +419,17 @@ export class OrdersService {
   }
 
   async cancel(tenantId: string, orderId: string) {
-    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-    if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
 
-    const items = await this.prisma.orderItem.findMany({ where: { tenantId, orderId } });
-    const hasActive = items.some((i) => i.status !== "VOIDED");
-    if (hasActive || order.paidCop !== 0) {
-      throw new ConflictException("No se puede liberar una comanda con productos activos o abonos. Anula o cobra primero.");
-    }
+      const items = await tx.orderItem.findMany({ where: { tenantId, orderId } });
+      const hasActive = items.some((i) => i.status !== "VOIDED");
+      if (hasActive || order.paidCop !== 0) {
+        throw new ConflictException("No se puede liberar una comanda con productos activos o abonos. Anula o cobra primero.");
+      }
 
-    await this.prisma.$transaction(async (tx) => {
       await tx.order.update({
         where: { id: orderId },
         data: { status: "CANCELLED", closedAt: new Date() },
@@ -437,8 +437,10 @@ export class OrdersService {
       if (order.tableId) {
         await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
       }
+      return order;
     });
 
+    const order = result;
     this.realtime.emitToTenant(tenantId, "order:updated", {
       orderId,
       tableId: order.tableId,

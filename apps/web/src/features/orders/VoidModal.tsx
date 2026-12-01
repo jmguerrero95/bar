@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Delete, Lock } from "lucide-react";
 import api from "../../lib/api";
 import { formatCop } from "../../lib/utils";
@@ -34,6 +34,22 @@ export default function VoidModal({
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function handler(e: KeyboardEvent) {
+      if (e.key >= "0" && e.key <= "9") {
+        setPin((p) => (p.length < 6 ? p + e.key : p));
+      } else if (e.key === "Backspace") {
+        setPin((p) => p.slice(0, -1));
+      } else if (e.key === "Enter" && pin.length >= 4) {
+        submit();
+      } else if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [pin, onClose]);
 
 
   async function submit() {

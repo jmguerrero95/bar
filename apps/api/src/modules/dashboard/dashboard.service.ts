@@ -18,6 +18,8 @@ export class DashboardService {
         expensesCop: 0,
         voidsCount: 0,
         voidsTotalCop: 0,
+        hourlySales: [],
+        topProducts: [],
       };
     }
 
@@ -50,7 +52,7 @@ export class DashboardService {
     // hourly sales
     const hourlyMap = new Map<string, number>();
     for (const p of payments) {
-      const hour = new Date(p.createdAt).getHours().toString().padStart(2, "0") + ":00";
+      const hour = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "America/Bogota" }).format(new Date(p.createdAt)) + ":00";
       hourlyMap.set(hour, (hourlyMap.get(hour) ?? 0) + p.amountCop);
     }
     const hourlySales = Array.from(hourlyMap.entries())

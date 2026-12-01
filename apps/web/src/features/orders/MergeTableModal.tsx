@@ -13,7 +13,7 @@ export default function MergeTableModal({
 }: {
   orderId: string;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (targetOrderId: string) => void;
 }) {
   const [orders, setOrders] = useState<{ id: string; orderNumber: number; tableName: string | null; totalCop: number }[]>([]);
   const [target, setTarget] = useState("");
@@ -33,7 +33,7 @@ export default function MergeTableModal({
     try {
       await api.post(`/orders/${orderId}/merge`, { targetOrderId: target });
       toast.success("Comandas fusionadas");
-      onDone();
+      onDone(target);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
     } finally {

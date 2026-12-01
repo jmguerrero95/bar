@@ -147,7 +147,7 @@ export default function TableMapPage() {
         ) : (
           <div className="text-sm text-zinc-400 dark:text-zinc-500 mt-3 flex items-center gap-1">
             <Plus className="w-4 h-4" />
-            Disponible · Abrir mesa
+            {t.zone === "BAR" ? "Abrir barra" : "Abrir mesa"}
           </div>
         )}
       </Card>
@@ -189,7 +189,7 @@ export default function TableMapPage() {
               </button>
             );
           })}
-          <div className="flex gap-1">
+          <div className="flex gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
             {(["ALL", "MAIN", "BAR"] as const).map((z) => (
               <button
                 key={z}

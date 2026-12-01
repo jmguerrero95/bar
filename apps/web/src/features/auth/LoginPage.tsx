@@ -1,10 +1,27 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Store, User, Lock, Eye, EyeOff } from "lucide-react";
+import {
+  Store,
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  UtensilsCrossed,
+  Zap,
+  ShieldCheck,
+  Smartphone,
+} from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import api from "../../lib/api";
 import { LoginSchema } from "@app/shared";
 import { Button } from "../../components/ui/Button";
+
+const DEMO_USERS = [
+  { label: "Dueño", username: "admin" },
+  { label: "Cajero", username: "caja1" },
+  { label: "Mesero", username: "mesero1" },
+  { label: "Barra", username: "barra1" },
+];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -36,72 +53,137 @@ export default function LoginPage() {
     }
   }
 
+  function fillDemo(u: string) {
+    setUsername(u);
+    setPassword("123456");
+  }
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-zinc-950 px-4">
-      <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 mb-4">
-            <Store className="w-7 h-7 text-zinc-200" />
+    <div className="min-h-screen lg:grid lg:grid-cols-12">
+      {/* Left panel */}
+      <div className="hidden lg:flex lg:col-span-5 relative bg-slate-950 text-white p-10 flex-col justify-between overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(245,158,11,0.15),transparent_50%)]" />
+        <div className="relative">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
+              <UtensilsCrossed className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="font-display font-bold text-xl tracking-tight">Bar Tomadero</div>
+              <div className="text-xs text-slate-400">Control operativo y caja ciega para bares</div>
+            </div>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Bar Tomadero</h1>
-          <p className="text-zinc-500 text-sm mt-1">Sistema de gestión</p>
         </div>
-        <form
-          onSubmit={handleSubmit}
-          className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4"
-        >
+        <div className="relative space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+              <Zap className="w-4 h-4 text-amber-400" />
+            </div>
+            <div>
+              <div className="font-semibold">Comandas en tiempo real</div>
+              <div className="text-sm text-slate-400">Mesas, rondas y KDS sincronizados al instante.</div>
+            </div>
+          </div>
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4 text-amber-400" />
+            </div>
+            <div>
+              <div className="font-semibold">Control antifraude de caja</div>
+              <div className="text-sm text-slate-400">Cierre ciego, anulaciones auditadas con PIN.</div>
+            </div>
+          </div>
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4 text-amber-400" />
+            </div>
+            <div>
+              <div className="font-semibold">Operación 100% móvil</div>
+              <div className="text-sm text-slate-400">Diseñado para celulares y tablets en la barra.</div>
+            </div>
+          </div>
+        </div>
+        <div className="relative text-xs text-slate-500">v1.0 MVP</div>
+      </div>
+
+      {/* Right panel */}
+      <div className="lg:col-span-7 flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] px-4 py-10 min-h-screen">
+        <div className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-lg p-8 space-y-5">
+          <div className="text-center">
+            <div className="lg:hidden inline-flex items-center justify-center w-12 h-12 rounded-xl bg-amber-500 text-slate-950 mb-3">
+              <UtensilsCrossed className="w-6 h-6" />
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight font-display">Ingresar al sistema</h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">Bar Tomadero</p>
+          </div>
           {error && (
-            <div className="text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+            <div className="text-sm text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
               {error}
             </div>
           )}
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1.5">Código del local</label>
-            <div className="relative">
-              <Store className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-              <input
-                className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-zinc-600 outline-none text-sm"
-                value={tenantSlug}
-                onChange={(e) => setTenantSlug(e.target.value)}
-              />
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Código del establecimiento</label>
+              <div className="relative">
+                <Store className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                <input
+                  className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm"
+                  value={tenantSlug}
+                  onChange={(e) => setTenantSlug(e.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Usuario</label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                <input
+                  className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Contraseña</label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                <input
+                  type={showPass ? "text" : "password"}
+                  className="w-full pl-10 pr-10 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <Button type="submit" disabled={loading} className="w-full" size="lg">
+              {loading ? "Ingresando..." : "Ingresar al sistema"}
+            </Button>
+          </form>
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">Acceso rápido demo</div>
+            <div className="flex flex-wrap gap-2">
+              {DEMO_USERS.map((d) => (
+                <button
+                  key={d.username}
+                  onClick={() => fillDemo(d.username)}
+                  className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 transition"
+                >
+                  {d.label}
+                </button>
+              ))}
             </div>
           </div>
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1.5">Usuario</label>
-            <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-              <input
-                className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-zinc-600 outline-none text-sm"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1.5">Contraseña</label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-              <input
-                type={showPass ? "text" : "password"}
-                className="w-full pl-10 pr-10 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-zinc-600 outline-none text-sm"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPass((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
-              >
-                {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-          <Button type="submit" disabled={loading} className="w-full" size="lg">
-            {loading ? "Ingresando..." : "Ingresar"}
-          </Button>
-        </form>
+        </div>
       </div>
     </div>
   );

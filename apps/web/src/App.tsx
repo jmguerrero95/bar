@@ -5,6 +5,7 @@ import { useSocketEvent } from "./lib/socket";
 import { toast } from "sonner";
 import LoginPage from "./features/auth/LoginPage";
 import Layout from "./components/Layout";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import ShiftGate from "./components/ShiftGate";
 import TableMapPage from "./features/tables/TableMapPage";
 import OrderPage from "./features/orders/OrderPage";
@@ -35,7 +36,8 @@ function Protected() {
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
+      <ErrorBoundary>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<Protected />}>
           <Route
@@ -60,6 +62,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </ErrorBoundary>
     </BrowserRouter>
   );
 }
