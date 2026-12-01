@@ -1,7 +1,20 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useSocketEvent } from "../../lib/socket";
-import api from "../../lib/api";
+import { formatElapsed } from "../../lib/utils";
+import { ORDER_ITEM_STATUS_LABELS } from "../../lib/labels";
 import { toast } from "sonner";
+import {
+  Volume2,
+  VolumeX,
+  Monitor,
+  Check,
+  CheckCheck,
+  ChefHat,
+} from "lucide-react";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
+import { Badge } from "../../components/ui/Badge";
+import api from "../../lib/api";
 
 interface KdsItem {
   id: string;
@@ -22,25 +35,32 @@ interface KdsGroup {
   sentAt: string;
 }
 
-function elapsedColor(sentAt: string): string {
-  const diff = (Date.now() - new Date(sentAt).getTime()) / 60000;
-  if (diff < 5) return "border-emerald-500";
-  if (diff < 10) return "border-amber-500";
-  return "border-red-500";
+function urgency(sentAt: string): "green" | "amber" | "rose" {
+  const min = (Date.now() - new Date(sentAt).getTime()) / 60000;
+  if (min < 5) return "green";
+  if (min < 10) return "amber";
+  return "rose";
 }
 
-function elapsed(sentAt: string): string {
-  const diff = Math.floor((Date.now() - new Date(sentAt).getTime()) / 1000);
-  const m = Math.floor(diff / 60);
-  const s = diff % 60;
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+const URGENCY_BAR: Record<string, string> = {
+  green: "bg-emerald-500",
+  amber: "bg-amber-500",
+  rose: "bg-rose-500",
+};
+
+const URGENCY_TEXT: Record<string, string> = {
+  green: "text-emerald-600 dark:text-emerald-400",
+  amber: "text-amber-600 dark:text-amber-400",
+  rose: "text-rose-600 dark:text-rose-400",
+};
 
 export default function KdsPage() {
   const [queue, setQueue] = useState<KdsGroup[]>([]);
+  const [tab, setTab] = useState<"pending" | "dispatched">("pending");
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const [, setTick] = useState(0);
 
   const fetchQueue = useCallback(async () => {
     try {
@@ -62,49 +82,68 @@ export default function KdsPage() {
   useSocketEvent("kds:item_ready", () => fetchQueue());
   useSocketEvent("reconnect", () => fetchQueue());
 
-  // Wake lock
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
   useEffect(() => {
     async function request() {
       try {
         if ("wakeLock" in navigator) {
           wakeLockRef.current = await navigator.wakeLock.request("screen");
+          // wake lock active
         }
       } catch {
-        /* ignore */
+        // wake lock inactive
       }
     }
     request();
     return () => {
       wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
     };
   }, []);
 
   function unlockAudio() {
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioContext();
-    }
+    if (!audioCtxRef.current) audioCtxRef.current = new AudioContext();
     audioCtxRef.current.resume().then(() => setAudioUnlocked(true));
   }
 
-  function playBeep() {
-    if (!audioUnlocked || !audioCtxRef.current) return;
+  function beep(freq: number, delay = 0) {
+    if (!audioCtxRef.current) return;
     const ctx = audioCtxRef.current;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.frequency.value = 880;
+    osc.frequency.value = freq;
     gain.gain.value = 0.3;
-    osc.start();
-    osc.stop(ctx.currentTime + 0.2);
+    const start = ctx.currentTime + delay;
+    osc.start(start);
+    osc.stop(start + 0.15);
+  }
+
+  function playBeep() {
+    if (!audioUnlocked || !audioCtxRef.current) return;
+    beep(880, 0);
+    beep(1175, 0.2);
+  }
+
+  async function testBeep() {
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioContext();
+      await audioCtxRef.current.resume();
+      setAudioUnlocked(true);
+    }
+    beep(880, 0);
+    beep(1175, 0.2);
   }
 
   async function markRoundReady(g: KdsGroup) {
     try {
-      await api.patch("/kds/rounds/ready", {
-        orderId: g.orderId,
-        roundNumber: g.roundNumber,
-      });
+      await api.patch("/kds/rounds/ready", { orderId: g.orderId, roundNumber: g.roundNumber });
+      toast.success("Ronda despachada");
       fetchQueue();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
@@ -120,76 +159,140 @@ export default function KdsPage() {
     }
   }
 
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const pendingGroups = queue.filter((g) => g.items.some((i) => i.status === "PENDING"));
+  const dispatchedGroups = queue.filter((g) => g.items.every((i) => i.status !== "PENDING"));
+  const visible = tab === "pending" ? pendingGroups : dispatchedGroups;
+  const pendingItemsCount = queue.reduce((s, g) => s + g.items.filter((i) => i.status === "PENDING").length, 0);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-3">
-      <div className="flex items-center justify-between mb-3">
-        <h1 className="text-xl font-bold">KDS Barra</h1>
-        {!audioUnlocked && (
-          <button
-            onClick={unlockAudio}
-            className="px-3 py-1 rounded bg-amber-600 text-sm min-h-8"
-          >
-            Activar sonido
-          </button>
-        )}
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight font-display">KDS · Barra en Vivo</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            {pendingGroups.length} rondas pendientes · {pendingItemsCount} productos por preparar
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {!audioUnlocked ? (
+            <Button onClick={unlockAudio} size="sm">
+              <VolumeX className="w-4 h-4" />
+              Activar alerta sonora
+            </Button>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                <Volume2 className="w-3.5 h-3.5" />
+                Sonido activo
+              </span>
+              <Button variant="secondary" size="sm" onClick={testBeep}>
+                Probar
+              </Button>
+            </>
+          )}
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700">
+            <Monitor className="w-3.5 h-3.5" />
+            Pantalla siempre encendida
+          </span>
+        </div>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {queue.map((g) => (
-          <div
-            key={`${g.orderId}-${g.roundNumber}`}
-            className={`bg-zinc-900 border-2 ${elapsedColor(g.sentAt)} rounded-xl p-3`}
-          >
-            <div className="flex justify-between items-center mb-2">
-              <div>
-                <div className="font-bold">
-                  {g.tableName} · #{g.orderNumber}
+
+      <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl w-fit">
+        <button
+          onClick={() => setTab("pending")}
+          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${tab === "pending" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"}`}
+        >
+          Pendientes ({pendingGroups.length})
+        </button>
+        <button
+          onClick={() => setTab("dispatched")}
+          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${tab === "dispatched" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"}`}
+        >
+          Despachados ({dispatchedGroups.length})
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+        {visible.map((g) => {
+          const u = urgency(g.sentAt);
+          const delayed = u === "rose";
+          return (
+            <Card key={`${g.orderId}-${g.roundNumber}`} className="overflow-hidden">
+              <div className={`h-1.5 ${URGENCY_BAR[u]}`} />
+              <div className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-lg font-bold font-display">{g.tableName}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Comanda #{g.orderNumber} · R{g.roundNumber} · {g.waiterName}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {delayed && <Badge tone="danger">Demorado</Badge>}
+                    <span className={`text-sm font-bold tabular-nums ${URGENCY_TEXT[u]}`}>
+                      {formatElapsed(g.sentAt)}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-xs text-zinc-400">
-                  {g.waiterName} · R{g.roundNumber}
-                </div>
+                <ul className="space-y-2">
+                  {g.items.map((it) => (
+                    <li key={it.id} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-base font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2 py-0.5 rounded-lg tabular-nums">
+                          {it.quantity}×
+                        </span>
+                        <div className="min-w-0">
+                          <div className={`font-semibold text-sm ${it.status === "READY" ? "line-through opacity-60" : ""}`}>
+                            {it.productName}
+                          </div>
+                          {it.notes && (
+                            <div className="text-xs text-amber-600 dark:text-amber-400 font-medium">
+                              {it.notes}
+                            </div>
+                          )}
+                          {it.status === "READY" && (
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              {ORDER_ITEM_STATUS_LABELS[it.status]}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {it.status === "PENDING" && (
+                        <button
+                          onClick={() => markItemReady(it.id)}
+                          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Listo
+                        </button>
+                      )}
+                      {it.status === "READY" && (
+                        <Check className="w-5 h-5 text-emerald-500 shrink-0" />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {tab === "pending" && (
+                  <Button
+                    onClick={() => markRoundReady(g)}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white"
+                    size="lg"
+                  >
+                    <CheckCheck className="w-4 h-4" />
+                    Despachar ronda completa
+                  </Button>
+                )}
               </div>
-              <div className="text-sm font-mono">{elapsed(g.sentAt)}</div>
+            </Card>
+          );
+        })}
+        {visible.length === 0 && (
+          <div className="col-span-full flex flex-col items-center justify-center py-16 text-zinc-400 dark:text-zinc-500">
+            <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-zinc-800 flex items-center justify-center mb-3">
+              <ChefHat className="w-8 h-8" />
             </div>
-            <ul className="space-y-1 mb-3">
-              {g.items.map((it) => (
-                <li
-                  key={it.id}
-                  className={`flex items-center justify-between text-sm ${
-                    it.status === "READY" ? "opacity-50 line-through" : ""
-                  }`}
-                >
-                  <span>
-                    {it.quantity}× {it.productName}
-                    {it.notes ? ` (${it.notes})` : ""}
-                  </span>
-                  {it.status === "PENDING" && (
-                    <button
-                      onClick={() => markItemReady(it.id)}
-                      className="text-xs px-2 py-1 rounded bg-zinc-800 min-h-8"
-                    >
-                      Listo
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <button
-              onClick={() => markRoundReady(g)}
-              className="w-full py-2 rounded bg-green-600 hover:bg-green-500 font-semibold min-h-12"
-            >
-              Listo (ronda)
-            </button>
-          </div>
-        ))}
-        {queue.length === 0 && (
-          <div className="col-span-full text-center text-zinc-500 py-10">
-            Sin pedidos pendientes
+            <div className="font-medium">Todo despachado</div>
+            <div className="text-sm">Esperando nuevas rondas</div>
           </div>
         )}
       </div>

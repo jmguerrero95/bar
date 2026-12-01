@@ -51,7 +51,7 @@ export class CashShiftsService {
       where: { tenantId, status: "OPEN" },
     });
     if (!shift) throw new BadRequestException("No hay turno abierto");
-    return this.prisma.cashMovement.create({
+    const movement = await this.prisma.cashMovement.create({
       data: {
         tenantId,
         cashShiftId: shift.id,
@@ -61,6 +61,11 @@ export class CashShiftsService {
         reason: dto.reason,
       },
     });
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.SHIFT_UPDATED, {
+      shiftId: shift.id,
+      status: shift.status,
+    });
+    return movement;
   }
 
   async close(tenantId: string, userId: string, role: string, dto: CloseShiftDto) {
@@ -145,6 +150,10 @@ export class CashShiftsService {
       where: { tenantId, status: "CLOSED" },
       orderBy: { closedAt: "desc" },
       take: limit,
+      include: {
+        openedBy: { select: { id: true, name: true } },
+        closedBy: { select: { id: true, name: true } },
+      },
     });
   }
 }
