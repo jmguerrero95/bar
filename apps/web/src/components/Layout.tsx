@@ -13,6 +13,7 @@ import {
   ChefHat,
   Wallet,
   LogOut,
+  Package,
   Sun,
   Moon,
 } from "lucide-react";
@@ -22,6 +23,7 @@ const NAV: Record<string, { label: string; to: string; icon: React.ComponentType
     { label: "Mesas", to: "/", icon: UtensilsCrossed },
     { label: "KDS", to: "/kds", icon: ChefHat },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
+    { label: "Menú", to: "/catalog", icon: Package },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
   CASHIER: [

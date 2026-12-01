@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Param, Body, UseGuards } from "@nestjs/common";
 import { CatalogService } from "./catalog.service";
-import { CreateProductDto, UpdateProductDto, AdjustStockDto } from "./catalog.dto";
+import { CreateProductDto, UpdateProductDto, AdjustStockDto, CreateCategoryDto, UpdateCategoryDto } from "./catalog.dto";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
@@ -12,9 +12,31 @@ import { UserRole } from "@app/shared";
 export class CatalogController {
   constructor(private readonly service: CatalogService) {}
 
+  @Get("manage")
+  @Roles(UserRole.OWNER)
+  manage(@CurrentUser() user: { tenantId: string }) {
+    return this.service.manage(user.tenantId);
+  }
+
   @Get()
   findAll(@CurrentUser() user: { tenantId: string }) {
     return this.service.findAll(user.tenantId);
+  }
+
+  @Post("categories")
+  @Roles(UserRole.OWNER)
+  createCategory(@CurrentUser() user: { tenantId: string }, @Body() dto: CreateCategoryDto) {
+    return this.service.createCategory(user.tenantId, dto);
+  }
+
+  @Patch("categories/:id")
+  @Roles(UserRole.OWNER)
+  updateCategory(
+    @CurrentUser() user: { tenantId: string },
+    @Param("id") id: string,
+    @Body() dto: UpdateCategoryDto,
+  ) {
+    return this.service.updateCategory(user.tenantId, id, dto);
   }
 
   @Post("products")

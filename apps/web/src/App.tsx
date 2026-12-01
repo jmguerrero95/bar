@@ -9,6 +9,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import ShiftGate from "./components/ShiftGate";
 import TableMapPage from "./features/tables/TableMapPage";
 import OrderPage from "./features/orders/OrderPage";
+import CatalogPage from "./features/catalog/CatalogPage";
 import KdsPage from "./features/kds/KdsPage";
 import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
@@ -56,6 +57,7 @@ export default function App() {
               </ShiftGate>
             }
           />
+          <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/kds" element={<KdsPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/shift" element={<ShiftsPage />} />

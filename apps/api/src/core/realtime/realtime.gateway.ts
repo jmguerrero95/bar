@@ -9,6 +9,7 @@ import { Injectable } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
+import { getJwtSecret } from "../auth/jwt-secret.util";
 
 @Injectable()
 @WebSocketGateway({
@@ -31,7 +32,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         (client.handshake.headers.authorization || "").replace(/^Bearer\s+/i, "");
       if (!token) throw new Error("no token");
       const payload = await this.jwt.verifyAsync<{ sub: string }>(token, {
-        secret: this.config.get<string>("JWT_SECRET") ?? "dev-secret",
+        secret: getJwtSecret(this.config),
       });
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },

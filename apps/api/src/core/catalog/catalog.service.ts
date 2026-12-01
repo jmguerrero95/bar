@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { CreateProductDto, UpdateProductDto, AdjustStockDto } from "./catalog.dto";
+import { CreateProductDto, UpdateProductDto, AdjustStockDto, CreateCategoryDto, UpdateCategoryDto } from "./catalog.dto";
 
 @Injectable()
 export class CatalogService {
@@ -18,6 +18,47 @@ export class CatalogService {
       },
     });
     return categories;
+  }
+
+  async manage(tenantId: string) {
+    const categories = await this.prisma.category.findMany({
+      where: { tenantId },
+      orderBy: { sortOrder: "asc" },
+      include: {
+        products: {
+          orderBy: { name: "asc" },
+        },
+      },
+    });
+    return categories;
+  }
+
+  async createCategory(tenantId: string, dto: CreateCategoryDto) {
+    const existing = await this.prisma.category.findUnique({
+      where: { tenantId_name: { tenantId, name: dto.name } },
+    });
+    if (existing) throw new ConflictException("Ya existe una categoría con ese nombre");
+    return this.prisma.category.create({
+      data: {
+        tenantId,
+        name: dto.name,
+        sortOrder: dto.sortOrder ?? 0,
+        isActive: true,
+      },
+    });
+  }
+
+  async updateCategory(tenantId: string, id: string, dto: UpdateCategoryDto) {
+    const existing = await this.prisma.category.findFirst({ where: { id, tenantId } });
+    if (!existing) throw new NotFoundException("Categoría no encontrada");
+    return this.prisma.category.update({
+      where: { id },
+      data: {
+        name: dto.name,
+        sortOrder: dto.sortOrder,
+        isActive: dto.isActive,
+      },
+    });
   }
 
   async createProduct(tenantId: string, dto: CreateProductDto) {

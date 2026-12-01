@@ -24,8 +24,15 @@ export const UpdateProductSchema = z.object({
 export type UpdateProductDto = z.infer<typeof UpdateProductSchema>;
 
 export const AdjustStockSchema = z.object({
-  stock: z.number().int(),
+  stock: z.number().int().min(0),
 });
+
+export const UpdateCategorySchema = z.object({
+  name: z.string().min(1).optional(),
+  sortOrder: z.number().int().optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateCategoryDto = z.infer<typeof UpdateCategorySchema>;
 export type AdjustStockDto = z.infer<typeof AdjustStockSchema>;
 
 export const CreateCategorySchema = z.object({

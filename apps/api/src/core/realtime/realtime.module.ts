@@ -3,6 +3,7 @@ import { JwtModule } from "@nestjs/jwt";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { PrismaModule } from "../prisma/prisma.module";
 import { RealtimeGateway } from "./realtime.gateway";
+import { getJwtSecret } from "../auth/jwt-secret.util";
 
 @Module({
   imports: [
@@ -11,7 +12,7 @@ import { RealtimeGateway } from "./realtime.gateway";
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>("JWT_SECRET") ?? "dev-secret",
+        secret: getJwtSecret(config),
         signOptions: { expiresIn: "7d" },
       }),
     }),

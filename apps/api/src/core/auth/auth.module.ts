@@ -6,6 +6,7 @@ import { PrismaModule } from "../prisma/prisma.module";
 import { AuthService } from "./auth.service";
 import { AuthController } from "./auth.controller";
 import { JwtStrategy } from "./jwt.strategy";
+import { getJwtSecret } from "./jwt-secret.util";
 import { JwtAuthGuard } from "./jwt-auth.guard";
 import { RolesGuard } from "./roles.guard";
 
@@ -17,7 +18,7 @@ import { RolesGuard } from "./roles.guard";
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>("JWT_SECRET") ?? "dev-secret",
+        secret: getJwtSecret(config),
         signOptions: { expiresIn: "7d" },
       }),
     }),
