@@ -2,8 +2,8 @@ import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSocketEvent } from "../../lib/socket";
 import { TABLE_STATUS_LABELS } from "../../lib/labels";
-import { formatCop, formatElapsed } from "../../lib/utils";
-import { Plus, Clock, Users, AlertTriangle } from "lucide-react";
+import { formatCop, formatElapsed, formatItemsCount } from "../../lib/utils";
+import { Plus, Clock, Users, AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
@@ -112,7 +112,7 @@ export default function TableMapPage() {
           if (t.status === "FREE") openTable(t);
           else if (t.orderId) navigate(`/orders/${t.orderId}`);
         }}
-        className="p-4 cursor-pointer hover:shadow-md transition-all relative overflow-hidden"
+        className={`p-4 cursor-pointer hover:shadow-md transition-all relative overflow-hidden min-h-[148px] flex flex-col justify-between ${t.status === "FREE" ? "bg-white/70 dark:bg-[#111827]/60 border-dashed border-slate-300 dark:border-slate-700/80" : ""}`}
       >
         <div className={`absolute top-0 left-0 right-0 h-1 ${STATUS_STRIPE[t.status]}`} />
         <div className="flex items-center justify-between mb-2">
@@ -135,7 +135,7 @@ export default function TableMapPage() {
             <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
               <Clock className="w-3 h-3" />
               <span className="tabular-nums">{formatElapsed(t.openedAt)}</span>
-              <span>· {t.itemsCount} ítems</span>
+              <span>· {formatItemsCount(t.itemsCount)}</span>
               {t.pendingKdsCount > 0 && (
                 <Badge tone="info">{t.pendingKdsCount} en barra</Badge>
               )}
@@ -189,15 +189,21 @@ export default function TableMapPage() {
               </button>
             );
           })}
-          <select
-            value={zoneFilter}
-            onChange={(e) => setZoneFilter(e.target.value as "ALL" | "MAIN" | "BAR")}
-            className="px-3 py-1.5 rounded-full text-xs font-medium border bg-white text-zinc-600 border-slate-200 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
-          >
-            <option value="ALL">Todas las zonas</option>
-            <option value="MAIN">Salón</option>
-            <option value="BAR">Barra</option>
-          </select>
+          <div className="flex gap-1">
+            {(["ALL", "MAIN", "BAR"] as const).map((z) => (
+              <button
+                key={z}
+                onClick={() => setZoneFilter(z)}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                  zoneFilter === z
+                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
+                    : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
+                }`}
+              >
+                {z === "ALL" ? "Todas" : z === "MAIN" ? "Salón" : "Barra"}
+              </button>
+            ))}
+          </div>
         </div>
 
         {zoneFilter === "ALL" ? (
@@ -269,13 +275,16 @@ export default function TableMapPage() {
                 onClick={() => t.orderId && navigate(`/orders/${t.orderId}`)}
                 className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 transition text-left"
               >
-                <div>
+                <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium">{t.name}</div>
                   <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                    {formatElapsed(t.openedAt)} · {t.itemsCount} ítems
+                    {formatElapsed(t.openedAt)} · {formatItemsCount(t.itemsCount)}
                   </div>
                 </div>
-                <div className="text-sm font-bold tabular-nums">{formatCop(t.totalCop)}</div>
+                <div className="flex items-center gap-2">
+                  <div className="text-sm font-bold tabular-nums">{formatCop(t.totalCop)}</div>
+                  <ChevronRight className="w-4 h-4 text-zinc-400" />
+                </div>
               </button>
             ))}
           </div>

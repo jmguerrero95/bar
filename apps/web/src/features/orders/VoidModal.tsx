@@ -1,28 +1,40 @@
 import { useState } from "react";
+import { Delete, Lock } from "lucide-react";
 import api from "../../lib/api";
+import { formatCop } from "../../lib/utils";
+import { Button } from "../../components/ui/Button";
+import { Modal } from "../../components/ui/Modal";
+import { toast } from "sonner";
 
 const REASONS = [
-  "Error de digitación",
-  "Cliente canceló",
-  "Botella rota / derrame",
-  "Cortesía",
+  { value: "Error de digitación", restores: true },
+  { value: "Cliente canceló", restores: true },
+  { value: "Botella rota / derrame", restores: false },
+  { value: "Cortesía", restores: false },
 ];
 
 export default function VoidModal({
   orderId,
   itemId,
+  productName,
+  quantity,
+  totalCop,
   onClose,
   onDone,
 }: {
   orderId: string;
   itemId: string;
+  productName: string;
+  quantity: number;
+  totalCop: number;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [reason, setReason] = useState(REASONS[0]);
+  const [reason, setReason] = useState(REASONS[0].value);
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
 
   async function submit() {
     setLoading(true);
@@ -32,6 +44,7 @@ export default function VoidModal({
         adminPin: pin,
         reason,
       });
+      toast.success("Item anulado");
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
@@ -40,51 +53,82 @@ export default function VoidModal({
     }
   }
 
+  function pressKey(k: string) {
+    if (k === "del") setPin((p) => p.slice(0, -1));
+    else if (pin.length < 6) setPin((p) => p + k);
+  }
+
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-zinc-900 rounded-xl p-6 w-full max-w-sm space-y-3">
-        <h2 className="text-lg font-bold">Anular item</h2>
-        {error && <div className="text-red-400 text-sm">{error}</div>}
+    <Modal open={true} onClose={onClose} title="Anular item">
+      <div className="space-y-4">
+        {error && <div className="text-sm text-rose-500">{error}</div>}
+        <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800">
+          <div className="text-sm font-medium">
+            {quantity}× {productName}
+          </div>
+          <div className="text-lg font-bold tabular-nums mt-1">{formatCop(totalCop)}</div>
+        </div>
+
         <div>
-          <label className="block text-sm mb-1">Motivo</label>
-          <select
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
-          >
+          <div className="text-xs text-zinc-500 mb-1.5">Motivo</div>
+          <div className="grid grid-cols-2 gap-2">
             {REASONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
+              <button
+                key={r.value}
+                onClick={() => setReason(r.value)}
+                className={`p-2.5 rounded-xl border text-left text-xs transition ${
+                  reason === r.value
+                    ? "border-amber-500 bg-amber-500/10"
+                    : "border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600"
+                }`}
+              >
+                <div className="font-medium">{r.value}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">
+                  {r.restores ? "Devuelve stock" : "Pérdida física"}
+                </div>
+              </button>
             ))}
-          </select>
+          </div>
         </div>
+
         <div>
-          <label className="block text-sm mb-1">PIN Admin</label>
-          <input
-            type="password"
-            inputMode="numeric"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
-          />
+          <div className="text-xs text-zinc-500 mb-1.5 flex items-center gap-1">
+            <Lock className="w-3 h-3" />
+            PIN de administrador
+          </div>
+          <div className="flex justify-center gap-2 mb-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className={`w-3 h-3 rounded-full ${i < pin.length ? "bg-amber-500" : "bg-slate-200 dark:bg-zinc-700"}`}
+              />
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"].map((k, i) => {
+              if (k === "") return <div key={i} />;
+              return (
+                <button
+                  key={i}
+                  onClick={() => pressKey(k)}
+                  className="py-3 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 font-semibold text-lg"
+                >
+                  {k === "del" ? <Delete className="w-5 h-5 mx-auto" /> : k}
+                </button>
+              );
+            })}
+          </div>
         </div>
+
         <div className="flex gap-2">
-          <button
-            onClick={onClose}
-            className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700"
-          >
+          <Button variant="secondary" onClick={onClose} className="flex-1">
             Cancelar
-          </button>
-          <button
-            onClick={submit}
-            disabled={loading}
-            className="flex-1 py-2 rounded bg-red-600 hover:bg-red-500 disabled:opacity-50"
-          >
+          </Button>
+          <Button variant="danger" onClick={submit} disabled={loading || pin.length < 4} className="flex-1">
             {loading ? "..." : "Anular"}
-          </button>
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

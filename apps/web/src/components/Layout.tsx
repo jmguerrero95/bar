@@ -1,8 +1,10 @@
 import * as React from "react";
-import { Link, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { useSocketContext } from "../lib/socket";
+import { useSocketContext, useSocketEvent } from "../lib/socket";
 import { useTheme } from "../lib/theme";
+import api from "../lib/api";
+import { useEffect, useState } from "react";
 import { USER_ROLE_LABELS } from "../lib/labels";
 import { cn } from "../lib/utils";
 import {
@@ -36,6 +38,37 @@ export default function Layout() {
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const items = user ? NAV[user.role] ?? [] : [];
+  const [occupiedCount, setOccupiedCount] = useState(0);
+  const [kdsCount, setKdsCount] = useState(0);
+
+  async function fetchCounts() {
+    try {
+      const t = await api.get("/tables");
+      setOccupiedCount(t.data.filter((x: { status: string }) => x.status !== "FREE").length);
+    } catch {
+      /* ignore */
+    }
+    try {
+      const k = await api.get("/kds/queue");
+      const pending = (k.data as { items: { status: string }[] }[]).reduce(
+        (s, g) => s + g.items.filter((i) => i.status === "PENDING").length,
+        0,
+      );
+      setKdsCount(pending);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    fetchCounts();
+  }, []);
+
+  useSocketEvent("table:updated", () => fetchCounts());
+  useSocketEvent("order:updated", () => fetchCounts());
+  useSocketEvent("kds:round_created", () => fetchCounts());
+  useSocketEvent("kds:item_ready", () => fetchCounts());
+  useSocketEvent("reconnect", () => fetchCounts());
 
   function handleLogout() {
     logout();
@@ -54,7 +87,12 @@ export default function Layout() {
       {/* Sidebar desktop */}
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-slate-950 text-slate-100 h-screen sticky top-0 border-r border-slate-800">
         <div className="p-5 border-b border-slate-800">
-          <div className="font-display font-bold text-lg tracking-tight">Bar Tomadero</div>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
+              <UtensilsCrossed className="w-5 h-5" />
+            </div>
+            <div className="font-display font-bold text-lg tracking-tight">Bar Tomadero</div>
+          </div>
           <div className="text-xs text-slate-400 mt-0.5">{user?.tenantName}</div>
           <div className="mt-3 flex items-center gap-1.5 text-xs">
             <span
@@ -67,16 +105,45 @@ export default function Layout() {
           </div>
         </div>
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {items.map((it) => (
-            <Link
-              key={it.to}
-              to={it.to}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-slate-300 hover:bg-slate-800/60 hover:text-white transition"
-            >
-              <it.icon className="w-4 h-4" />
-              <span>{it.label}</span>
-            </Link>
-          ))}
+          {items.map((it) => {
+            const badge =
+              it.label === "Mesas" && occupiedCount > 0
+                ? occupiedCount
+                : it.label === "KDS" && kdsCount > 0
+                  ? kdsCount
+                  : null;
+            const kdsHot = it.label === "KDS";
+            return (
+              <NavLink
+                key={it.to}
+                to={it.to}
+                end={it.to === "/"}
+                className={({ isActive }) =>
+                  cn(
+                    "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition border-l-2",
+                    isActive
+                      ? "bg-amber-500/15 text-amber-400 border-amber-400 font-semibold"
+                      : "text-slate-300 border-transparent hover:bg-slate-800/60 hover:text-white",
+                  )
+                }
+              >
+                <it.icon className="w-4 h-4" />
+                <span className="flex-1">{it.label}</span>
+                {badge !== null && (
+                  <span
+                    className={cn(
+                      "text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-[18px] text-center",
+                      kdsHot
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-slate-700 text-slate-200",
+                    )}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
         <div className="p-4 border-t border-slate-800 space-y-3">
           <button
@@ -130,14 +197,20 @@ export default function Layout() {
       {/* Mobile bottom nav */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex justify-around py-2">
         {items.map((it) => (
-          <Link
+          <NavLink
             key={it.to}
             to={it.to}
-            className="flex flex-col items-center gap-0.5 px-3 py-1 text-slate-400 hover:text-white"
+            end={it.to === "/"}
+            className={({ isActive }) =>
+              cn(
+                "flex flex-col items-center gap-0.5 px-3 py-1",
+                isActive ? "text-amber-400" : "text-slate-400 hover:text-white",
+              )
+            }
           >
             <it.icon className="w-5 h-5" />
             <span className="text-[10px]">{it.label}</span>
-          </Link>
+          </NavLink>
         ))}
       </nav>
     </div>

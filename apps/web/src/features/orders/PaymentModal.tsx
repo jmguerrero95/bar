@@ -1,5 +1,9 @@
 import { useState } from "react";
 import api from "../../lib/api";
+import { formatCop } from "../../lib/utils";
+import { Button } from "../../components/ui/Button";
+import { Modal } from "../../components/ui/Modal";
+import { toast } from "sonner";
 
 export default function PaymentModal({
   order,
@@ -14,26 +18,58 @@ export default function PaymentModal({
   const [cash, setCash] = useState(String(remaining));
   const [nequi, setNequi] = useState("0");
   const [card, setCard] = useState("0");
+  const [activeMethod, setActiveMethod] = useState<"CASH" | "NEQUI" | "CARD">("CASH");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const cashN = Number(cash) || 0;
+  const nequiN = Number(nequi) || 0;
+  const cardN = Number(card) || 0;
+  const totalIngresado = cashN + nequiN + cardN;
+  const change = Math.max(0, cashN - Math.max(0, remaining - nequiN - cardN));
+  const restante = Math.max(0, remaining - totalIngresado);
+
+  const quickCash = [10000, 20000, 50000, 100000];
+
+  function setMethodAmount(method: "CASH" | "NEQUI" | "CARD", val: string) {
+    if (method === "CASH") setCash(val);
+    else if (method === "NEQUI") setNequi(val);
+    else setCard(val);
+  }
+
+  function getMethodAmount(method: "CASH" | "NEQUI" | "CARD") {
+    return method === "CASH" ? cash : method === "NEQUI" ? nequi : card;
+  }
+
+  function addCash(amount: number) {
+    setCash(String((Number(cash) || 0) + amount));
+  }
+
+  function splitEqual(n: number) {
+    const part = Math.ceil(remaining / n);
+    setMethodAmount(activeMethod, String(part));
+  }
 
   async function submit() {
     setLoading(true);
     setError(null);
     const payments: { method: string; amountCop: number }[] = [];
-    const c = Number(cash) || 0;
-    const n = Number(nequi) || 0;
-    const d = Number(card) || 0;
-    if (c > 0) payments.push({ method: "CASH", amountCop: c });
-    if (n > 0) payments.push({ method: "NEQUI", amountCop: n });
-    if (d > 0) payments.push({ method: "CARD", amountCop: d });
+    if (cashN > 0) payments.push({ method: "CASH", amountCop: cashN });
+    if (nequiN > 0) payments.push({ method: "NEQUI", amountCop: nequiN });
+    if (cardN > 0) payments.push({ method: "CARD", amountCop: cardN });
     if (payments.length === 0) {
       setError("Ingresa un monto");
       setLoading(false);
       return;
     }
     try {
-      await api.post(`/orders/${order.id}/payments`, { payments });
+      const res = await api.post(`/orders/${order.id}/payments`, { payments });
+      const changeCop = res.data?.changeCop ?? 0;
+      if (changeCop > 0) {
+        toast.success(`Pago registrado · Entregar vueltas: ${formatCop(changeCop)}`, { duration: 6000 });
+      } else {
+        toast.success("Pago registrado");
+      }
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
@@ -42,73 +78,122 @@ export default function PaymentModal({
     }
   }
 
-  function splitEqual(n: number) {
-    const part = Math.ceil(remaining / n);
-    setCash(String(part));
-  }
+  const methodTabs: { key: "CASH" | "NEQUI" | "CARD"; label: string }[] = [
+    { key: "CASH", label: "Efectivo" },
+    { key: "NEQUI", label: "Nequi" },
+    { key: "CARD", label: "Datáfono" },
+  ];
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-zinc-900 rounded-xl p-6 w-full max-w-sm space-y-3">
-        <h2 className="text-lg font-bold">Cobrar</h2>
-        <p className="text-sm text-zinc-400">
-          Restante: ${remaining.toLocaleString("es-CO")}
-        </p>
-        {error && <div className="text-red-400 text-sm">{error}</div>}
-        <div className="grid grid-cols-3 gap-2 text-sm">
-          {[2, 3, 4].map((n) => (
+    <Modal open={true} onClose={onClose} title="Cobrar">
+      <div className="space-y-4">
+        <div className="text-center">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400">Saldo pendiente</div>
+          <div className="text-3xl font-bold tabular-nums">{formatCop(remaining)}</div>
+        </div>
+
+        {error && <div className="text-sm text-rose-500">{error}</div>}
+
+        <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
+          {methodTabs.map((m) => (
             <button
-              key={n}
-              onClick={() => splitEqual(n)}
-              className="py-1 rounded bg-zinc-800 hover:bg-zinc-700"
+              key={m.key}
+              onClick={() => setActiveMethod(m.key)}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                activeMethod === m.key ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"
+              }`}
             >
-              ÷{n}
+              {m.label}
             </button>
           ))}
         </div>
+
         <div>
-          <label className="block text-sm mb-1">Efectivo</label>
+          <label className="block text-xs text-zinc-500 mb-1.5">Monto ({methodTabs.find((m) => m.key === activeMethod)?.label})</label>
           <input
             type="number"
-            value={cash}
-            onChange={(e) => setCash(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
+            value={getMethodAmount(activeMethod)}
+            onChange={(e) => setMethodAmount(activeMethod, e.target.value)}
+            className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
           />
         </div>
-        <div>
-          <label className="block text-sm mb-1">Nequi</label>
-          <input
-            type="number"
-            value={nequi}
-            onChange={(e) => setNequi(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
-          />
+
+        {activeMethod === "CASH" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => setMethodAmount("CASH", String(remaining))}
+                className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              >
+                Exacto
+              </button>
+              {quickCash.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => addCash(q)}
+                  className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                >
+                  +{formatCop(q)}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              {[2, 3, 4].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => splitEqual(n)}
+                  className="flex-1 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                >
+                  ÷{n}
+                </button>
+              ))}
+              <button
+                onClick={() => setMethodAmount(activeMethod, String(remaining))}
+                className="flex-1 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              >
+                Restante
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(activeMethod === "NEQUI" || activeMethod === "CARD") && (
+          <button
+            onClick={() => setMethodAmount(activeMethod, String(remaining))}
+            className="w-full py-2 rounded-lg text-sm bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+          >
+            Poner restante
+          </button>
+        )}
+
+        <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 space-y-1 text-sm border border-slate-200 dark:border-zinc-800">
+          <div className="flex justify-between">
+            <span className="text-zinc-500 dark:text-zinc-400">Total ingresado</span>
+            <span className="tabular-nums font-medium">{formatCop(totalIngresado)}</span>
+          </div>
+          {restante > 0 && (
+            <div className="flex justify-between">
+              <span className="text-zinc-500 dark:text-zinc-400">Saldo restante</span>
+              <span className="tabular-nums text-amber-600 dark:text-amber-400">{formatCop(restante)}</span>
+            </div>
+          )}
+          {change > 0 && (
+            <div className="flex justify-between font-semibold text-emerald-600 dark:text-emerald-400">
+              <span>Vueltas a entregar</span>
+              <span className="tabular-nums">{formatCop(change)}</span>
+            </div>
+          )}
         </div>
-        <div>
-          <label className="block text-sm mb-1">Datáfono (Tarjeta)</label>
-          <input
-            type="number"
-            value={card}
-            onChange={(e) => setCard(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
-          />
-        </div>
+
         <div className="flex gap-2">
-          <button
-            onClick={onClose}
-            className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700"
-          >
+          <Button variant="secondary" onClick={onClose} className="flex-1">
             Cancelar
-          </button>
-          <button
-            onClick={submit}
-            disabled={loading}
-            className="flex-1 py-2 rounded bg-green-600 hover:bg-green-500 disabled:opacity-50"
-          >
-            {loading ? "..." : "Confirmar"}
-          </button>
+          </Button>
+          <Button variant="primary" onClick={submit} disabled={loading} className="flex-1">
+            {loading ? "..." : "Confirmar pago"}
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

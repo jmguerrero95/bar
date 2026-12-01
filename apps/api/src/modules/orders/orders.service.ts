@@ -417,4 +417,43 @@ export class OrdersService {
 
     return { success: true };
   }
+
+  async cancel(tenantId: string, orderId: string) {
+    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
+    if (!order) throw new NotFoundException("Comanda no encontrada");
+    if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+
+    const items = await this.prisma.orderItem.findMany({ where: { tenantId, orderId } });
+    const hasActive = items.some((i) => i.status !== "VOIDED");
+    if (hasActive || order.paidCop !== 0) {
+      throw new ConflictException("No se puede liberar una comanda con productos activos o abonos. Anula o cobra primero.");
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({
+        where: { id: orderId },
+        data: { status: "CANCELLED", closedAt: new Date() },
+      });
+      if (order.tableId) {
+        await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
+      }
+    });
+
+    this.realtime.emitToTenant(tenantId, "order:updated", {
+      orderId,
+      tableId: order.tableId,
+      totalCop: 0,
+      paidCop: 0,
+      status: "CANCELLED",
+    });
+    if (order.tableId) {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
+        tableId: order.tableId,
+        status: "FREE",
+        orderId: null,
+        totalCop: 0,
+      });
+    }
+    return { success: true };
+  }
 }

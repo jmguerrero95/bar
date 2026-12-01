@@ -70,4 +70,13 @@ export class OrdersController {
   ) {
     return this.service.voidItem(user.tenantId, user.id, id, itemId, dto);
   }
+
+  @Post(":id/cancel")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  cancel(
+    @CurrentUser() user: { tenantId: string },
+    @Param("id") id: string,
+  ) {
+    return this.service.cancel(user.tenantId, id);
+  }
 }

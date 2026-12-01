@@ -9,6 +9,10 @@ export function formatCop(amount: number): string {
   return `$ ${amount.toLocaleString("es-CO", { maximumFractionDigits: 0 })}`;
 }
 
+export function formatItemsCount(n: number): string {
+  return n === 1 ? "1 ítem" : `${n} ítems`;
+}
+
 export function formatElapsed(isoDate: string | null): string {
   if (!isoDate) return "";
   const diff = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000));
