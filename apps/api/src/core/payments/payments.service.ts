@@ -3,6 +3,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { SOCKET_EVENTS } from "@app/shared";
 import { CreatePaymentsDto } from "./payments.dto";
+import { PaymentMethod } from "@app/shared";
 
 @Injectable()
 export class PaymentsService {
@@ -16,17 +17,38 @@ export class PaymentsService {
     if (!order) throw new NotFoundException("Comanda no encontrada");
     if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
 
-    const totalPaid = dto.payments.reduce((s, p) => s + p.amountCop, 0);
+    const remaining = order.totalCop - order.paidCop;
+
+    // Cap payments to remaining balance; cash overpayment becomes change (vueltas)
+    let runningRemaining = remaining;
+    let changeCop = 0;
+    const applied: { method: string; amountCop: number; reference?: string }[] = [];
+    for (const p of dto.payments) {
+      if (runningRemaining <= 0) {
+        if (p.method === "CASH") changeCop += p.amountCop;
+        continue;
+      }
+      const appliedAmount = Math.min(p.amountCop, runningRemaining);
+      if (p.method === "CASH" && p.amountCop > appliedAmount) {
+        changeCop += p.amountCop - appliedAmount;
+      }
+      if (appliedAmount > 0) {
+        applied.push({ method: p.method, amountCop: appliedAmount, reference: p.reference });
+      }
+      runningRemaining -= appliedAmount;
+    }
+
+    const totalPaid = applied.reduce((s, p) => s + p.amountCop, 0);
 
     await this.prisma.$transaction(async (tx) => {
-      for (const p of dto.payments) {
+      for (const p of applied) {
         await tx.payment.create({
           data: {
             tenantId,
             orderId,
             cashShiftId: order.cashShiftId,
             receivedById: userId,
-            method: p.method,
+            method: p.method as PaymentMethod,
             amountCop: p.amountCop,
             reference: p.reference,
           },
@@ -49,7 +71,7 @@ export class PaymentsService {
 
     const updatedOrder = await this.prisma.order.findUnique({ where: { id: orderId } });
 
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.realtime.emitToTenant(tenantId, "order:updated", {
       orderId,
       tableId: order.tableId,
       totalCop: updatedOrder?.totalCop ?? order.totalCop,
@@ -58,7 +80,7 @@ export class PaymentsService {
     });
 
     if (updatedOrder?.status === "PAID" && order.tableId) {
-      this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: order.tableId,
         status: "FREE",
         orderId: null,
@@ -66,6 +88,6 @@ export class PaymentsService {
       });
     }
 
-    return updatedOrder;
+    return { ...updatedOrder, changeCop };
   }
 }

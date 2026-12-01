@@ -1,0 +1,65 @@
+import { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
+import type { ReactNode } from "react";
+import { io, Socket } from "socket.io-client";
+import { SOCKET_EVENTS } from "@app/shared";
+
+interface SocketContextValue {
+  connected: boolean;
+  subscribe: (event: string, handler: (payload: unknown) => void) => () => void;
+}
+
+const Ctx = createContext<SocketContextValue>({
+  connected: false,
+  subscribe: () => () => {},
+});
+
+export function SocketProvider({ token, children }: { token: string | null; children: ReactNode }) {
+  const socketRef = useRef<Socket | null>(null);
+  const handlersRef = useRef<Map<string, Set<(p: unknown) => void>>>(new Map());
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    const socket = io("/", { auth: { token }, transports: ["websocket", "polling"], reconnection: true });
+    socketRef.current = socket;
+
+    socket.on("connect", () => setConnected(true));
+    socket.on("disconnect", () => setConnected(false));
+    socket.on("reconnect", () => setConnected(true));
+
+    const allEvents = [...Object.values(SOCKET_EVENTS), "reconnect"];
+    allEvents.forEach((ev) => {
+      socket.on(ev, (payload: unknown) => {
+        handlersRef.current.get(ev)?.forEach((h) => h(payload));
+        if (ev === "reconnect") handlersRef.current.get("reconnect")?.forEach((h) => h(null));
+      });
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+      setConnected(false);
+    };
+  }, [token]);
+
+  const subscribe = useCallback((event: string, handler: (payload: unknown) => void) => {
+    if (!handlersRef.current.has(event)) handlersRef.current.set(event, new Set());
+    handlersRef.current.get(event)!.add(handler);
+    return () => {
+      handlersRef.current.get(event)?.delete(handler);
+    };
+  }, []);
+
+  return <Ctx.Provider value={{ connected, subscribe }}>{children}</Ctx.Provider>;
+}
+
+export function useSocketContext() {
+  return useContext(Ctx);
+}
+
+export function useSocketEvent(event: string, handler: (payload: unknown) => void) {
+  const { subscribe } = useSocketContext();
+  useEffect(() => {
+    return subscribe(event, handler);
+  }, [subscribe, event, handler]);
+}

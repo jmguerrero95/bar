@@ -42,7 +42,7 @@ export default function VoidModal({
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-slate-900 rounded-xl p-6 w-full max-w-sm space-y-3">
+      <div className="bg-zinc-900 rounded-xl p-6 w-full max-w-sm space-y-3">
         <h2 className="text-lg font-bold">Anular item</h2>
         {error && <div className="text-red-400 text-sm">{error}</div>}
         <div>
@@ -50,7 +50,7 @@ export default function VoidModal({
           <select
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
           >
             {REASONS.map((r) => (
               <option key={r} value={r}>
@@ -66,13 +66,13 @@ export default function VoidModal({
             inputMode="numeric"
             value={pin}
             onChange={(e) => setPin(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
           />
         </div>
         <div className="flex gap-2">
           <button
             onClick={onClose}
-            className="flex-1 py-2 rounded bg-slate-800 hover:bg-slate-700"
+            className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700"
           >
             Cancelar
           </button>

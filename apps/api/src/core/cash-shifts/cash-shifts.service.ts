@@ -1,10 +1,15 @@
 import { Injectable, ConflictException, BadRequestException, ForbiddenException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { SOCKET_EVENTS } from "@app/shared";
 import { OpenShiftDto, CreateMovementDto, CloseShiftDto } from "./cash-shifts.dto";
 
 @Injectable()
 export class CashShiftsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
   async current(tenantId: string) {
     const shift = await this.prisma.cashShift.findFirst({
@@ -22,7 +27,7 @@ export class CashShiftsService {
       where: { tenantId, status: "OPEN" },
     });
     if (existing) throw new ConflictException("Ya existe un turno abierto");
-    return this.prisma.cashShift.create({
+    const shift = await this.prisma.cashShift.create({
       data: {
         tenantId,
         openedById: userId,
@@ -30,6 +35,11 @@ export class CashShiftsService {
         status: "OPEN",
       },
     });
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.SHIFT_UPDATED, {
+      shiftId: shift.id,
+      status: shift.status,
+    });
+    return shift;
   }
 
   async movement(tenantId: string, userId: string, dto: CreateMovementDto) {
@@ -109,6 +119,11 @@ export class CashShiftsService {
         discrepancyCardCop,
         notes: dto.notes,
       },
+    });
+
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.SHIFT_UPDATED, {
+      shiftId: updated.id,
+      status: updated.status,
     });
 
     if (role === "CASHIER") {

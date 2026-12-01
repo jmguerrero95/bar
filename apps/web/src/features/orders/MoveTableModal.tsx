@@ -34,13 +34,13 @@ export default function MoveTableModal({
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-slate-900 rounded-xl p-6 w-full max-w-sm space-y-3">
+      <div className="bg-zinc-900 rounded-xl p-6 w-full max-w-sm space-y-3">
         <h2 className="text-lg font-bold">Mover Mesa</h2>
         {error && <div className="text-red-400 text-sm">{error}</div>}
         <select
           value={target}
           onChange={(e) => setTarget(e.target.value)}
-          className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+          className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
         >
           <option value="">Selecciona mesa destino</option>
           {tables.map((t) => (
@@ -50,7 +50,7 @@ export default function MoveTableModal({
           ))}
         </select>
         <div className="flex gap-2">
-          <button onClick={onClose} className="flex-1 py-2 rounded bg-slate-800 hover:bg-slate-700">
+          <button onClick={onClose} className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700">
             Cancelar
           </button>
           <button

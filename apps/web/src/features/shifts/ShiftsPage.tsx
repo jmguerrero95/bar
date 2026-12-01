@@ -1,10 +1,34 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../lib/auth";
 import api from "../../lib/api";
+import { toast } from "sonner";
 
 export default function ShiftsPage() {
   const { user } = useAuth();
-  const [shift, setShift] = useState<any>(null);
+  interface Shift {
+    id: string;
+    status: string;
+    baseCashCop: number;
+  }
+  interface ShiftHistory {
+    id: string;
+    closedAt: string;
+    expectedCashCop: number | null;
+    expectedNequiCop: number | null;
+    expectedCardCop: number | null;
+    countedCashCop: number | null;
+    countedNequiCop: number | null;
+    countedCardCop: number | null;
+    discrepancyCashCop: number | null;
+    discrepancyNequiCop: number | null;
+    discrepancyCardCop: number | null;
+  }
+  interface CloseResult {
+    id: string;
+    status: string;
+    closedAt: string | null;
+  }
+  const [shift, setShift] = useState<Shift | null>(null);
   const [baseCash, setBaseCash] = useState("0");
   const [expenseAmount, setExpenseAmount] = useState("");
   const [expenseReason, setExpenseReason] = useState("");
@@ -13,8 +37,8 @@ export default function ShiftsPage() {
   const [countedNequi, setCountedNequi] = useState("");
   const [countedCard, setCountedCard] = useState("");
   const [notes, setNotes] = useState("");
-  const [result, setResult] = useState<any>(null);
-  const [history, setHistory] = useState<any[]>([]);
+  const [result, setResult] = useState<CloseResult | null>(null);
+  const [history, setHistory] = useState<ShiftHistory[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -53,7 +77,7 @@ export default function ShiftsPage() {
       await api.post("/shifts/open", { baseCashCop: Number(baseCash) || 0 });
       fetchShift();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -66,9 +90,9 @@ export default function ShiftsPage() {
       });
       setExpenseAmount("");
       setExpenseReason("");
-      alert("Registrado");
+      toast.success("Registrado");
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -84,7 +108,7 @@ export default function ShiftsPage() {
       fetchShift();
       fetchHistory();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -97,13 +121,13 @@ export default function ShiftsPage() {
 
       {!shift ? (
         canOpen ? (
-          <div className="bg-slate-900 rounded-xl p-4 space-y-3">
+          <div className="bg-zinc-900 rounded-xl p-4 space-y-3">
             <h2 className="font-semibold">Abrir Turno</h2>
             <input
               type="number"
               value={baseCash}
               onChange={(e) => setBaseCash(e.target.value)}
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
               placeholder="Efectivo base"
             />
             <button
@@ -118,25 +142,25 @@ export default function ShiftsPage() {
         )
       ) : (
         <>
-          <div className="bg-slate-900 rounded-xl p-4">
-            <div className="text-sm text-slate-400">Turno abierto</div>
+          <div className="bg-zinc-900 rounded-xl p-4">
+            <div className="text-sm text-zinc-400">Turno abierto</div>
             <div className="font-mono text-xs">{shift.id}</div>
             <div>Base: ${shift.baseCashCop?.toLocaleString("es-CO")}</div>
           </div>
 
           {/* Petty cash */}
-          <div className="bg-slate-900 rounded-xl p-4 space-y-3">
+          <div className="bg-zinc-900 rounded-xl p-4 space-y-3">
             <h2 className="font-semibold">Salidas / Entradas de Caja</h2>
             <div className="flex gap-2">
               <button
                 onClick={() => setExpenseType("EXPENSE")}
-                className={`flex-1 py-1 rounded ${expenseType === "EXPENSE" ? "bg-red-600" : "bg-slate-800"}`}
+                className={`flex-1 py-1 rounded ${expenseType === "EXPENSE" ? "bg-red-600" : "bg-zinc-800"}`}
               >
                 Gasto
               </button>
               <button
                 onClick={() => setExpenseType("INCOME")}
-                className={`flex-1 py-1 rounded ${expenseType === "INCOME" ? "bg-green-600" : "bg-slate-800"}`}
+                className={`flex-1 py-1 rounded ${expenseType === "INCOME" ? "bg-green-600" : "bg-zinc-800"}`}
               >
                 Ingreso
               </button>
@@ -146,26 +170,26 @@ export default function ShiftsPage() {
               value={expenseAmount}
               onChange={(e) => setExpenseAmount(e.target.value)}
               placeholder="Monto"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <input
               value={expenseReason}
               onChange={(e) => setExpenseReason(e.target.value)}
               placeholder="Motivo"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <button
               onClick={addMovement}
-              className="w-full py-2 rounded bg-slate-800 hover:bg-slate-700 min-h-12"
+              className="w-full py-2 rounded bg-zinc-800 hover:bg-zinc-700 min-h-12"
             >
               Registrar
             </button>
           </div>
 
           {/* Blind close */}
-          <div className="bg-slate-900 rounded-xl p-4 space-y-3">
+          <div className="bg-zinc-900 rounded-xl p-4 space-y-3">
             <h2 className="font-semibold">Cierre de Caja Ciega</h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Ingresa solo los totales contados. No verás los esperados.
             </p>
             <input
@@ -173,27 +197,27 @@ export default function ShiftsPage() {
               value={countedCash}
               onChange={(e) => setCountedCash(e.target.value)}
               placeholder="Contado Efectivo"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <input
               type="number"
               value={countedNequi}
               onChange={(e) => setCountedNequi(e.target.value)}
               placeholder="Contado Nequi"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <input
               type="number"
               value={countedCard}
               onChange={(e) => setCountedCard(e.target.value)}
               placeholder="Contado Tarjeta"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Notas"
-              className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+              className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
             />
             <button
               onClick={closeShift}
@@ -202,7 +226,7 @@ export default function ShiftsPage() {
               Cerrar Turno
             </button>
             {result && (
-              <div className="text-sm text-slate-300 mt-2">
+              <div className="text-sm text-zinc-300 mt-2">
                 Turno cerrado: {result.status}
               </div>
             )}
@@ -212,12 +236,12 @@ export default function ShiftsPage() {
 
       {/* History (owner) */}
       {isOwner && history.length > 0 && (
-        <div className="bg-slate-900 rounded-xl p-4">
+        <div className="bg-zinc-900 rounded-xl p-4">
           <h2 className="font-semibold mb-2">Historial de Turnos</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-slate-400">
+                <tr className="text-zinc-400">
                   <th className="text-left py-1">Cerrado</th>
                   <th className="text-right py-1">Esperado</th>
                   <th className="text-right py-1">Contado</th>
@@ -228,7 +252,7 @@ export default function ShiftsPage() {
                 {history.map((h) => {
                   const diff = (h.discrepancyCashCop ?? 0) + (h.discrepancyNequiCop ?? 0) + (h.discrepancyCardCop ?? 0);
                   return (
-                    <tr key={h.id} className="border-t border-slate-800">
+                    <tr key={h.id} className="border-t border-zinc-800">
                       <td className="py-1">{new Date(h.closedAt).toLocaleString()}</td>
                       <td className="text-right">
                         ${((h.expectedCashCop ?? 0) + (h.expectedNequiCop ?? 0) + (h.expectedCardCop ?? 0)).toLocaleString("es-CO")}

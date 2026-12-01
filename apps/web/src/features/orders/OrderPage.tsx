@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useAuth } from "../../lib/auth";
 import VoidModal from "./VoidModal";
 import PaymentModal from "./PaymentModal";
 import PreCheckModal from "./PreCheckModal";
 import MoveTableModal from "./MoveTableModal";
 import MergeTableModal from "./MergeTableModal";
-import { useSocket } from "../../hooks/useSocket";
+import { useSocketEvent } from "../../lib/socket";
+import { ORDER_ITEM_STATUS_LABELS } from "../../lib/labels";
+import { formatCop } from "../../lib/utils";
 import api from "../../lib/api";
+import { toast } from "sonner";
 
 interface OrderItem {
   id: string;
@@ -49,7 +51,6 @@ interface Category {
 
 export default function OrderPage() {
   const { id } = useParams();
-  const { token } = useAuth();
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [catalog, setCatalog] = useState<Category[]>([]);
@@ -75,7 +76,7 @@ export default function OrderPage() {
       }
       setOrder(o);
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -94,9 +95,8 @@ export default function OrderPage() {
     fetchCatalog();
   }, [id]);
 
-  useSocket(token, (event) => {
-    if (event === "order:updated" || event === "reconnect") fetchOrder();
-  });
+  useSocketEvent("order:updated", () => fetchOrder());
+  useSocketEvent("reconnect", () => fetchOrder());
 
   function addPending(p: Product) {
     setPending((prev) => {
@@ -132,7 +132,7 @@ export default function OrderPage() {
       setPending({});
       await fetchOrder();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     } finally {
       setSubmitting(false);
     }
@@ -146,24 +146,24 @@ export default function OrderPage() {
   return (
     <div className="max-w-3xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold">
-          Comanda #{order.orderNumber} {order.tableId ? "" : "(Barra)"}
+        <h1 className="text-xl font-bold tracking-tight">
+          {order.tableId ? `Mesa` : "Barra Rápida"} · Comanda #{order.orderNumber}
         </h1>
-        <button onClick={() => navigate("/")} className="text-sm text-slate-400">
+        <button onClick={() => navigate("/")} className="text-sm text-zinc-400">
           ← Mesas
         </button>
       </div>
 
       {/* Items */}
-      <div className="bg-slate-900 rounded-xl p-3 space-y-2">
+      <div className="bg-zinc-900 rounded-xl p-3 space-y-2">
         <h2 className="font-semibold">Items</h2>
         {order.items.length === 0 && (
-          <p className="text-slate-500 text-sm">Sin items aún.</p>
+          <p className="text-zinc-500 text-sm">Sin items aún.</p>
         )}
         {order.items.map((it) => (
           <div
             key={it.id}
-            className={`flex items-center justify-between py-2 border-b border-slate-800 last:border-0 ${
+            className={`flex items-center justify-between py-2 border-b border-zinc-800 last:border-0 ${
               it.status === "VOIDED" ? "opacity-40 line-through" : ""
             }`}
           >
@@ -171,14 +171,12 @@ export default function OrderPage() {
               <div className="text-sm font-medium">
                 {it.quantity}× {it.productName ?? it.product?.name}
               </div>
-              {it.notes && <div className="text-xs text-slate-400">{it.notes}</div>}
-              <div className="text-xs text-slate-500">
-                R{it.roundNumber} · {it.status}
+              {it.notes && <div className="text-xs text-zinc-400">{it.notes}</div>}
+              <div className="text-xs text-zinc-500">
+                R{it.roundNumber} · {ORDER_ITEM_STATUS_LABELS[it.status] ?? it.status}
               </div>
             </div>
-            <div className="text-sm font-semibold">
-              ${it.totalPriceCop.toLocaleString("es-CO")}
-            </div>
+            <div className="text-sm font-semibold tabular-nums">{formatCop(it.totalPriceCop)}</div>
             {it.status !== "VOIDED" && order.status === "OPEN" && (
               <button
                 onClick={() => setShowVoid(it.id)}
@@ -191,24 +189,24 @@ export default function OrderPage() {
         ))}
         <div className="flex justify-between pt-2 font-bold">
           <span>Total</span>
-          <span>${order.totalCop.toLocaleString("es-CO")}</span>
+          <span className="tabular-nums">{formatCop(order.totalCop)}</span>
         </div>
-        <div className="text-xs text-slate-400">
-          Pagado: ${order.paidCop.toLocaleString("es-CO")}
+        <div className="text-xs text-zinc-400">
+          Pagado: <span className="tabular-nums">{formatCop(order.paidCop)}</span>
         </div>
       </div>
 
       {order.status === "OPEN" && (
         <>
           {/* Catalog */}
-          <div className="bg-slate-900 rounded-xl p-3">
+          <div className="bg-zinc-900 rounded-xl p-3">
             <div className="flex gap-2 overflow-x-auto pb-2 mb-2">
               {catalog.map((c) => (
                 <button
                   key={c.id}
                   onClick={() => setActiveCat(c.id)}
                   className={`px-3 py-1 rounded-full text-sm whitespace-nowrap min-h-8 ${
-                    activeCat === c.id ? "bg-blue-600" : "bg-slate-800"
+                    activeCat === c.id ? "bg-blue-600" : "bg-zinc-800"
                   }`}
                 >
                   {c.name}
@@ -220,10 +218,10 @@ export default function OrderPage() {
                 <button
                   key={p.id}
                   onClick={() => addPending(p)}
-                  className="bg-slate-800 hover:bg-slate-700 rounded-lg p-3 text-left min-h-12"
+                  className="bg-zinc-800 hover:bg-zinc-700 rounded-lg p-3 text-left min-h-12"
                 >
                   <div className="text-sm font-medium">{p.name}</div>
-                  <div className="text-xs text-slate-400">
+                  <div className="text-xs text-zinc-400">
                     ${p.priceCop.toLocaleString("es-CO")}
                   </div>
                 </button>
@@ -233,21 +231,21 @@ export default function OrderPage() {
 
           {/* Pending round */}
           {pendingList.length > 0 && (
-            <div className="bg-slate-900 rounded-xl p-3 space-y-2">
+            <div className="bg-zinc-900 rounded-xl p-3 space-y-2">
               <h2 className="font-semibold">Ronda nueva</h2>
               {pendingList.map((p) => (
                 <div key={p.product.id} className="flex items-center gap-2">
                   <span className="flex-1 text-sm">{p.product.name}</span>
                   <button
                     onClick={() => setPendingQty(p.product.id, p.qty - 1)}
-                    className="w-8 h-8 rounded bg-slate-800"
+                    className="w-8 h-8 rounded bg-zinc-800"
                   >
                     -
                   </button>
                   <span className="w-6 text-center">{p.qty}</span>
                   <button
                     onClick={() => setPendingQty(p.product.id, p.qty + 1)}
-                    className="w-8 h-8 rounded bg-slate-800"
+                    className="w-8 h-8 rounded bg-zinc-800"
                   >
                     +
                   </button>
@@ -260,7 +258,7 @@ export default function OrderPage() {
                         [p.product.id]: { ...prev[p.product.id], notes: e.target.value },
                       }))
                     }
-                    className="w-24 px-2 py-1 rounded bg-slate-800 text-xs"
+                    className="w-24 px-2 py-1 rounded bg-zinc-800 text-xs"
                   />
                 </div>
               ))}
@@ -278,7 +276,7 @@ export default function OrderPage() {
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setShowPreCheck(true)}
-              className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 min-h-12"
+              className="px-4 py-2 rounded bg-zinc-800 hover:bg-zinc-700 min-h-12"
             >
               Modo Cliente
             </button>
@@ -290,13 +288,13 @@ export default function OrderPage() {
             </button>
             <button
               onClick={() => setShowMove(true)}
-              className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 min-h-12"
+              className="px-4 py-2 rounded bg-zinc-800 hover:bg-zinc-700 min-h-12"
             >
               Mover Mesa
             </button>
             <button
               onClick={() => setShowMerge(true)}
-              className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 min-h-12"
+              className="px-4 py-2 rounded bg-zinc-800 hover:bg-zinc-700 min-h-12"
             >
               Fusionar
             </button>

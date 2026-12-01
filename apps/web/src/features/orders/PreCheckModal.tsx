@@ -36,7 +36,7 @@ export default function PreCheckModal({
         <div className="flex gap-2">
           <button
             onClick={onClose}
-            className="flex-1 py-2 rounded bg-slate-200 hover:bg-slate-300"
+            className="flex-1 py-2 rounded bg-zinc-200 hover:bg-zinc-300"
           >
             Cerrar
           </button>

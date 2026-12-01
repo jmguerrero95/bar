@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useAuth } from "../../lib/auth";
-import { useSocket } from "../../hooks/useSocket";
+import { useSocketEvent } from "../../lib/socket";
 import api from "../../lib/api";
+import { toast } from "sonner";
 
 interface KdsItem {
   id: string;
@@ -37,7 +37,6 @@ function elapsed(sentAt: string): string {
 }
 
 export default function KdsPage() {
-  const { token } = useAuth();
   const [queue, setQueue] = useState<KdsGroup[]>([]);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -56,16 +55,12 @@ export default function KdsPage() {
     fetchQueue();
   }, [fetchQueue]);
 
-  useSocket(token, (event) => {
-    if (event === "kds:round_created") {
-      fetchQueue();
-      playBeep();
-    } else if (event === "kds:item_ready") {
-      fetchQueue();
-    } else if (event === "reconnect") {
-      fetchQueue();
-    }
+  useSocketEvent("kds:round_created", () => {
+    fetchQueue();
+    playBeep();
   });
+  useSocketEvent("kds:item_ready", () => fetchQueue());
+  useSocketEvent("reconnect", () => fetchQueue());
 
   // Wake lock
   useEffect(() => {
@@ -112,7 +107,7 @@ export default function KdsPage() {
       });
       fetchQueue();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -121,7 +116,7 @@ export default function KdsPage() {
       await api.patch(`/kds/items/${itemId}/ready`);
       fetchQueue();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Error");
+      toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
@@ -132,7 +127,7 @@ export default function KdsPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-3">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-3">
       <div className="flex items-center justify-between mb-3">
         <h1 className="text-xl font-bold">KDS Barra</h1>
         {!audioUnlocked && (
@@ -148,14 +143,14 @@ export default function KdsPage() {
         {queue.map((g) => (
           <div
             key={`${g.orderId}-${g.roundNumber}`}
-            className={`bg-slate-900 border-2 ${elapsedColor(g.sentAt)} rounded-xl p-3`}
+            className={`bg-zinc-900 border-2 ${elapsedColor(g.sentAt)} rounded-xl p-3`}
           >
             <div className="flex justify-between items-center mb-2">
               <div>
                 <div className="font-bold">
                   {g.tableName} · #{g.orderNumber}
                 </div>
-                <div className="text-xs text-slate-400">
+                <div className="text-xs text-zinc-400">
                   {g.waiterName} · R{g.roundNumber}
                 </div>
               </div>
@@ -176,7 +171,7 @@ export default function KdsPage() {
                   {it.status === "PENDING" && (
                     <button
                       onClick={() => markItemReady(it.id)}
-                      className="text-xs px-2 py-1 rounded bg-slate-800 min-h-8"
+                      className="text-xs px-2 py-1 rounded bg-zinc-800 min-h-8"
                     >
                       Listo
                     </button>
@@ -193,7 +188,7 @@ export default function KdsPage() {
           </div>
         ))}
         {queue.length === 0 && (
-          <div className="col-span-full text-center text-slate-500 py-10">
+          <div className="col-span-full text-center text-zinc-500 py-10">
             Sin pedidos pendientes
           </div>
         )}

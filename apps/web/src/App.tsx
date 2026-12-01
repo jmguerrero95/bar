@@ -1,9 +1,11 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./lib/auth";
-import { useSocket } from "./hooks/useSocket";
-import { useToast } from "./lib/toast";
+import { SocketProvider } from "./lib/socket";
+import { useSocketEvent } from "./lib/socket";
+import { toast } from "sonner";
 import LoginPage from "./features/auth/LoginPage";
 import Layout from "./components/Layout";
+import ShiftGate from "./components/ShiftGate";
 import TableMapPage from "./features/tables/TableMapPage";
 import OrderPage from "./features/orders/OrderPage";
 import KdsPage from "./features/kds/KdsPage";
@@ -11,26 +13,22 @@ import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
 
 function SocketBridge() {
-  const { token } = useAuth();
-  const { show } = useToast();
-  useSocket(token, (event, payload) => {
-    if (event === "kds:item_ready") {
-      const p = payload as { tableName?: string } | null;
-      show(`Mesa ${p?.tableName ?? ""} lista en barra`);
-      if (navigator.vibrate) navigator.vibrate(200);
-    }
+  useSocketEvent("kds:item_ready", (payload) => {
+    const p = payload as { tableName?: string } | null;
+    toast.info(`Mesa ${p?.tableName ?? ""} lista en barra`);
+    if (navigator.vibrate) navigator.vibrate(200);
   });
   return null;
 }
 
 function Protected() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   return (
-    <>
+    <SocketProvider token={token}>
       <SocketBridge />
       <Layout />
-    </>
+    </SocketProvider>
   );
 }
 
@@ -40,8 +38,22 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<Protected />}>
-          <Route path="/" element={<TableMapPage />} />
-          <Route path="/orders/:id" element={<OrderPage />} />
+          <Route
+            path="/"
+            element={
+              <ShiftGate>
+                <TableMapPage />
+              </ShiftGate>
+            }
+          />
+          <Route
+            path="/orders/:id"
+            element={
+              <ShiftGate>
+                <OrderPage />
+              </ShiftGate>
+            }
+          />
           <Route path="/kds" element={<KdsPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/shift" element={<ShiftsPage />} />

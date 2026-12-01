@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, BadRequestException } from "@nestjs/common";
+import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../prisma/prisma.service";
 import * as bcrypt from "bcrypt";
@@ -16,6 +16,7 @@ export class AuthService {
       where: { slug: dto.tenantSlug },
     });
     if (!tenant) throw new UnauthorizedException("Credenciales inválidas");
+    if (tenant.status === "SUSPENDED") throw new ForbiddenException("Establecimiento suspendido. Contacta a soporte.");
 
     const user = await this.prisma.user.findUnique({
       where: { tenantId_username: { tenantId: tenant.id, username: dto.username } },

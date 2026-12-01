@@ -49,9 +49,9 @@ export default function PaymentModal({
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-      <div className="bg-slate-900 rounded-xl p-6 w-full max-w-sm space-y-3">
+      <div className="bg-zinc-900 rounded-xl p-6 w-full max-w-sm space-y-3">
         <h2 className="text-lg font-bold">Cobrar</h2>
-        <p className="text-sm text-slate-400">
+        <p className="text-sm text-zinc-400">
           Restante: ${remaining.toLocaleString("es-CO")}
         </p>
         {error && <div className="text-red-400 text-sm">{error}</div>}
@@ -60,7 +60,7 @@ export default function PaymentModal({
             <button
               key={n}
               onClick={() => splitEqual(n)}
-              className="py-1 rounded bg-slate-800 hover:bg-slate-700"
+              className="py-1 rounded bg-zinc-800 hover:bg-zinc-700"
             >
               ÷{n}
             </button>
@@ -72,7 +72,7 @@ export default function PaymentModal({
             type="number"
             value={cash}
             onChange={(e) => setCash(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
           />
         </div>
         <div>
@@ -81,7 +81,7 @@ export default function PaymentModal({
             type="number"
             value={nequi}
             onChange={(e) => setNequi(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
           />
         </div>
         <div>
@@ -90,13 +90,13 @@ export default function PaymentModal({
             type="number"
             value={card}
             onChange={(e) => setCard(e.target.value)}
-            className="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700"
+            className="w-full px-3 py-2 rounded bg-zinc-800 border border-zinc-700"
           />
         </div>
         <div className="flex gap-2">
           <button
             onClick={onClose}
-            className="flex-1 py-2 rounded bg-slate-800 hover:bg-slate-700"
+            className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700"
           >
             Cancelar
           </button>

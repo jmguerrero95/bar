@@ -59,18 +59,18 @@ export class OrdersService {
   async create(tenantId: string, userId: string, dto: CreateOrderDto) {
     const shift = await this.getActiveShift(tenantId);
 
-    let table = null;
-    if (dto.type === "TABLE") {
-      if (!dto.tableId) throw new BadRequestException("tableId requerido");
-      table = await this.prisma.table.findFirst({ where: { id: dto.tableId, tenantId } });
-      if (!table) throw new NotFoundException("Mesa no encontrada");
-      if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
-    }
-
-    const count = await this.prisma.order.count({ where: { tenantId, cashShiftId: shift.id } });
-    const orderNumber = count + 1;
-
     const order = await this.prisma.$transaction(async (tx) => {
+      let table = null;
+      if (dto.type === "TABLE") {
+        if (!dto.tableId) throw new BadRequestException("tableId requerido");
+        table = await tx.table.findFirst({ where: { id: dto.tableId, tenantId } });
+        if (!table) throw new NotFoundException("Mesa no encontrada");
+        if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
+      }
+
+      const count = await tx.order.count({ where: { tenantId, cashShiftId: shift.id } });
+      const orderNumber = count + 1;
+
       const o = await tx.order.create({
         data: {
           tenantId,
@@ -86,18 +86,19 @@ export class OrdersService {
       if (table) {
         await tx.table.update({ where: { id: table.id }, data: { status: "OCCUPIED" } });
       }
-      return o;
+      return { order: o, table };
     });
 
+    const table = order.table;
     if (table) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: table.id,
         status: "OCCUPIED",
-        orderId: order.id,
+        orderId: order.order.id,
         totalCop: 0,
       });
     }
-    return order;
+    return order.order;
   }
 
   async addItems(tenantId: string, userId: string, orderId: string, dto: AddOrderItemsDto) {
@@ -324,6 +325,7 @@ export class OrdersService {
   async voidItem(tenantId: string, userId: string, orderId: string, itemId: string, dto: VoidItemDto) {
     const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
     if (!order) throw new NotFoundException("Comanda no encontrada");
+    if (order.status !== "OPEN") throw new BadRequestException("No se puede anular un ítem de una comanda cerrada");
     const item = await this.prisma.orderItem.findFirst({
       where: { id: itemId, tenantId, orderId },
       include: { product: true, addedBy: true },
@@ -360,7 +362,8 @@ export class OrdersService {
           reason: dto.reason,
         },
       });
-      if (item.product.trackInventory) {
+      const restoresStock = dto.reason === "Error de digitación" || dto.reason === "Cliente canceló";
+      if (item.product.trackInventory && restoresStock) {
         await tx.product.update({
           where: { id: item.productId },
           data: { stock: { increment: item.quantity } },

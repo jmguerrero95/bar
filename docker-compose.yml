@@ -6,8 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-bar}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bar}
       POSTGRES_DB: ${POSTGRES_DB:-bar}
-    ports:
-      - "${DB_PORT:-5432}:5432"
+    # ports not exposed to host in production; internal network only
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -28,8 +27,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "${API_PORT:-3000}:3000"
 
   web:
     build:
@@ -38,8 +35,6 @@ services:
     restart: unless-stopped
     depends_on:
       - api
-    ports:
-      - "${WEB_PORT:-5173}:80"
 
   nginx:
     image: nginx:1.31-alpine
