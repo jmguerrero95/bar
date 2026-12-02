@@ -25,9 +25,15 @@ function SocketBridge() {
   return null;
 }
 
-function OwnerOnly({ children }: { children: ReactNode }) {
+function RequireRoles({
+  roles,
+  children,
+}: {
+  roles: string[];
+  children: ReactNode;
+}) {
   const { user } = useAuth();
-  if (user?.role !== "OWNER") return <Navigate to="/" replace />;
+  if (!user || !roles.includes(user.role)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -68,28 +74,51 @@ export default function App() {
           <Route
             path="/orders/:id"
             element={
-              <ShiftGate>
-                <OrderPage />
-              </ShiftGate>
+              <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
+                <ShiftGate>
+                  <OrderPage />
+                </ShiftGate>
+              </RequireRoles>
             }
           />
           <Route
             path="/catalog"
             element={
-              <OwnerOnly>
+              <RequireRoles roles={["OWNER"]}>
                 <CatalogPage />
-              </OwnerOnly>
+              </RequireRoles>
             }
           />
-          <Route path="/kds" element={<KdsPage />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/shift" element={<ShiftsPage />} />
+          <Route
+            path="/kds"
+            element={
+              <RequireRoles roles={["OWNER", "BARTENDER"]}>
+                <KdsPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <RequireRoles roles={["OWNER"]}>
+                <DashboardPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/shift"
+            element={
+              <RequireRoles roles={["OWNER", "CASHIER"]}>
+                <ShiftsPage />
+              </RequireRoles>
+            }
+          />
           <Route
             path="/settings"
             element={
-              <OwnerOnly>
+              <RequireRoles roles={["OWNER"]}>
                 <SettingsPage />
-              </OwnerOnly>
+              </RequireRoles>
             }
           />
         </Route>

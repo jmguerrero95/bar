@@ -455,7 +455,17 @@ export default function CatalogPage() {
               {[6, 12, 24, 30].map((n) => (
                 <button
                   key={n}
-                  onClick={() => setStockDraft(String((Number(stockDraft) || stockModalProduct.stock) + n))}
+                  onClick={() => {
+                    const base =
+                      stockDraft.trim() === ""
+                        ? stockModalProduct.stock
+                        : Number(stockDraft);
+                    setStockDraft(
+                      String(
+                        (Number.isFinite(base) ? base : stockModalProduct.stock) + n,
+                      ),
+                    );
+                  }}
                   className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
                 >
                   +{n}

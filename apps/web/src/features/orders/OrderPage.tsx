@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { useAuth } from "../../lib/auth";
 import { useSocketEvent } from "../../lib/socket";
 import { ORDER_ITEM_STATUS_LABELS } from "../../lib/labels";
 import { formatCop, formatElapsed } from "../../lib/utils";
@@ -85,6 +86,8 @@ const STATUS_BADGE: Record<string, "warning" | "success" | "danger" | "neutral">
 export default function OrderPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canCharge = user?.role === "OWNER" || user?.role === "CASHIER";
   const [order, setOrder] = useState<Order | null>(null);
   const [catalog, setCatalog] = useState<Category[]>([]);
   const [activeCat, setActiveCat] = useState<string>("");
@@ -474,14 +477,20 @@ export default function OrderPage() {
               </div>
 
               {order.status === "OPEN" ? (
-                <Button
-                  onClick={() => setShowPay(true)}
-                  disabled={remaining <= 0}
-                  className="w-full"
-                  size="lg"
-                >
-                  Cobrar {formatCop(remaining)}
-                </Button>
+                canCharge ? (
+                  <Button
+                    onClick={() => setShowPay(true)}
+                    disabled={remaining <= 0}
+                    className="w-full"
+                    size="lg"
+                  >
+                    Cobrar {formatCop(remaining)}
+                  </Button>
+                ) : (
+                  <div className="text-center text-sm text-zinc-500 dark:text-zinc-400 py-2">
+                    Solicita cobro en caja
+                  </div>
+                )
               ) : (
                 <div className="text-center text-sm text-zinc-500 dark:text-zinc-400 py-2">
                   Comanda {order.status === "PAID" ? "pagada" : "cancelada"}
@@ -507,10 +516,14 @@ export default function OrderPage() {
               <Send className="w-4 h-4" />
               Enviar ({pendingQty})
             </Button>
-          ) : (
+          ) : canCharge ? (
             <Button onClick={() => setShowPay(true)} disabled={remaining <= 0} size="lg">
               Cobrar
             </Button>
+          ) : (
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 text-right">
+              Solicita cobro en caja
+            </span>
           )}
         </div>
       </div>

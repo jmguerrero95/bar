@@ -36,23 +36,34 @@ function createHarness(options?: {
     openedAt: new Date("2026-12-02T12:00:00.000Z"),
   };
 
+  const cashShift = {
+    findFirst: vi.fn().mockResolvedValue(shift),
+    create: vi.fn().mockImplementation(
+      ({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({ ...shift, ...data }),
+    ),
+    update: vi.fn().mockImplementation(
+      ({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({ ...shift, ...data }),
+    ),
+  };
+  const order = {
+    count: vi.fn().mockResolvedValue(options?.openOrders ?? 0),
+  };
+  const payment = {
+    findMany: vi.fn().mockResolvedValue(options?.payments ?? []),
+  };
+  const cashMovement = {
+    findMany: vi.fn().mockResolvedValue(options?.movements ?? []),
+  };
+
+  const tx = { cashShift, order, payment, cashMovement };
+
   const prisma = {
-    cashShift: {
-      findFirst: vi.fn().mockResolvedValue(shift),
-      update: vi.fn().mockImplementation(
-        ({ data }: { data: Record<string, unknown> }) =>
-          Promise.resolve({ ...shift, ...data }),
-      ),
-    },
-    order: {
-      count: vi.fn().mockResolvedValue(options?.openOrders ?? 0),
-    },
-    payment: {
-      findMany: vi.fn().mockResolvedValue(options?.payments ?? []),
-    },
-    cashMovement: {
-      findMany: vi.fn().mockResolvedValue(options?.movements ?? []),
-    },
+    ...tx,
+    $transaction: vi.fn(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    ),
   };
 
   const realtime = { emitToTenant: vi.fn() };
@@ -74,6 +85,19 @@ function closeDto(overrides: Partial<CloseShiftDto> = {}): CloseShiftDto {
     ...overrides,
   };
 }
+
+describe("CashShiftsService.open", () => {
+  it("bloquea un segundo turno abierto dentro de la transacción", async () => {
+    const { service, prisma } = createHarness();
+
+    await expect(
+      service.open("tenant-1", "user-1", { baseCashCop: 10000 }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.cashShift.create).not.toHaveBeenCalled();
+  });
+});
 
 describe("CashShiftsService.close", () => {
   it("bloquea el cierre cuando hay comandas abiertas", async () => {

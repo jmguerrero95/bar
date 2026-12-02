@@ -65,6 +65,7 @@ export class OrdersService {
         if (!dto.tableId) throw new BadRequestException("tableId requerido");
         table = await tx.table.findFirst({ where: { id: dto.tableId, tenantId } });
         if (!table) throw new NotFoundException("Mesa no encontrada");
+        if (!table.isActive) throw new BadRequestException("La mesa está desactivada");
         if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
       }
 
@@ -238,19 +239,24 @@ export class OrdersService {
   }
 
   async move(tenantId: string, orderId: string, dto: MoveTableDto) {
-    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
-    if (!order || order.status !== "OPEN") throw new BadRequestException("Comanda no disponible");
-    const target = await this.prisma.table.findFirst({ where: { id: dto.targetTableId, tenantId } });
-    if (!target || target.status !== "FREE") throw new ConflictException("Mesa destino no disponible");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order || order.status !== "OPEN") throw new BadRequestException("Comanda no disponible");
+      const target = await tx.table.findFirst({ where: { id: dto.targetTableId, tenantId } });
+      if (!target) throw new NotFoundException("Mesa no encontrada");
+      if (!target.isActive) throw new BadRequestException("La mesa está desactivada");
+      if (target.status !== "FREE") throw new ConflictException("Mesa destino no disponible");
 
-    const sourceTableId = order.tableId;
-    await this.prisma.$transaction(async (tx) => {
+      const sourceTableId = order.tableId;
       await tx.order.update({ where: { id: orderId }, data: { tableId: target.id } });
       await tx.table.update({ where: { id: target.id }, data: { status: "OCCUPIED" } });
       if (sourceTableId) {
         await tx.table.update({ where: { id: sourceTableId }, data: { status: "FREE" } });
       }
+      return { order, target, sourceTableId };
     });
+
+    const { order, target, sourceTableId } = result;
 
     this.realtime.emitToTenant(tenantId, "table:updated", {
       tableId: target.id,
@@ -277,13 +283,13 @@ export class OrdersService {
   }
 
   async merge(tenantId: string, sourceOrderId: string, dto: MergeOrderDto) {
-    const source = await this.prisma.order.findFirst({ where: { id: sourceOrderId, tenantId } });
-    const target = await this.prisma.order.findFirst({ where: { id: dto.targetOrderId, tenantId } });
-    if (!source || source.status !== "OPEN") throw new BadRequestException("Comanda origen no disponible");
-    if (!target || target.status !== "OPEN") throw new BadRequestException("Comanda destino no disponible");
-    if (source.id === target.id) throw new BadRequestException("No se puede fusionar la misma comanda");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const source = await tx.order.findFirst({ where: { id: sourceOrderId, tenantId } });
+      const target = await tx.order.findFirst({ where: { id: dto.targetOrderId, tenantId } });
+      if (!source || source.status !== "OPEN") throw new BadRequestException("Comanda origen no disponible");
+      if (!target || target.status !== "OPEN") throw new BadRequestException("Comanda destino no disponible");
+      if (source.id === target.id) throw new BadRequestException("No se puede fusionar la misma comanda");
 
-    await this.prisma.$transaction(async (tx) => {
       // move items
       await tx.orderItem.updateMany({ where: { tenantId, orderId: source.id }, data: { orderId: target.id } });
       // move payments
@@ -292,12 +298,17 @@ export class OrdersService {
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId: target.id } });
       const subtotal = allItems.filter((i) => i.status !== "VOIDED").reduce((s, i) => s + i.totalPriceCop, 0);
       const paid = await tx.payment.aggregate({ where: { tenantId, orderId: target.id }, _sum: { amountCop: true } });
+      const newTotal = Math.max(0, subtotal - target.discountCop);
+      const newPaid = paid._sum.amountCop ?? 0;
+      const autoClose = newPaid > 0 && newPaid >= newTotal;
+
       await tx.order.update({
         where: { id: target.id },
         data: {
           subtotalCop: subtotal,
-          totalCop: subtotal - target.discountCop,
-          paidCop: paid._sum.amountCop ?? 0,
+          totalCop: newTotal,
+          paidCop: newPaid,
+          ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
         },
       });
       // cancel source
@@ -305,7 +316,14 @@ export class OrdersService {
       if (source.tableId) {
         await tx.table.update({ where: { id: source.tableId }, data: { status: "FREE" } });
       }
+      if (autoClose && target.tableId) {
+        await tx.table.update({ where: { id: target.tableId }, data: { status: "FREE" } });
+      }
+
+      return { source, target, autoClose };
     });
+
+    const { source, target, autoClose } = result;
 
     if (source.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
@@ -326,25 +344,15 @@ export class OrdersService {
     if (target.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: target.tableId,
-        status: "OCCUPIED",
-        orderId: target.id,
-        totalCop: updatedTarget?.totalCop ?? 0,
+        status: autoClose ? "FREE" : "OCCUPIED",
+        orderId: autoClose ? null : target.id,
+        totalCop: autoClose ? 0 : (updatedTarget?.totalCop ?? 0),
       });
     }
     return updatedTarget;
   }
 
   async voidItem(tenantId: string, userId: string, orderId: string, itemId: string, dto: VoidItemDto) {
-    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-    if (order.status !== "OPEN") throw new BadRequestException("No se puede anular un ítem de una comanda cerrada");
-    const item = await this.prisma.orderItem.findFirst({
-      where: { id: itemId, tenantId, orderId },
-      include: { product: true, addedBy: true },
-    });
-    if (!item) throw new NotFoundException("Item no encontrado");
-    if (item.status === "VOIDED") throw new BadRequestException("El item ya fue anulado");
-
     // verify admin PIN
     const owners = await this.prisma.user.findMany({
       where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
@@ -360,9 +368,34 @@ export class OrdersService {
 
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
-    await this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") throw new BadRequestException("No se puede anular un ítem de una comanda cerrada");
+      const item = await tx.orderItem.findFirst({
+        where: { id: itemId, tenantId, orderId },
+        include: { product: true, addedBy: true },
+      });
+      if (!item) throw new NotFoundException("Item no encontrado");
+      if (item.status === "VOIDED") throw new BadRequestException("El item ya fue anulado");
+
+      // Recalculate totals before mutating: a blocked void must not leave any trace.
+      const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
+      const subtotal = allItems
+        .filter((i) => i.status !== "VOIDED" && i.id !== itemId)
+        .reduce((s, i) => s + i.totalPriceCop, 0);
+      const orderRec = await tx.order.findUnique({ where: { id: orderId } });
+      const paidCop = orderRec?.paidCop ?? 0;
+      const newTotal = Math.max(0, subtotal - (orderRec?.discountCop ?? 0));
+
+      if (newTotal < paidCop) {
+        throw new ConflictException("No puedes anular un ítem que ya fue cubierto por pagos registrados");
+      }
+
+      const autoClose = paidCop > 0 && newTotal <= paidCop;
+
       await tx.orderItem.update({ where: { id: itemId }, data: { status: "VOIDED" } });
-      await tx.voidLog.create({
+      const voidLog = await tx.voidLog.create({
         data: {
           tenantId,
           orderId,
@@ -381,21 +414,29 @@ export class OrdersService {
           data: { stock: { increment: item.quantity } },
         });
       }
-      // recalc totals
-      const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
-      const subtotal = allItems.filter((i) => i.status !== "VOIDED").reduce((s, i) => s + i.totalPriceCop, 0);
-      const orderRec = await tx.order.findUnique({ where: { id: orderId } });
+
       await tx.order.update({
         where: { id: orderId },
-        data: { subtotalCop: subtotal, totalCop: subtotal - (orderRec?.discountCop ?? 0) },
+        data: {
+          subtotalCop: subtotal,
+          totalCop: newTotal,
+          ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
+        },
       });
+
+      if (autoClose && order.tableId) {
+        await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
+      }
+
+      return { item, order, voidLogId: voidLog.id, newTotal, paidCop, autoClose };
     });
 
+    const { item, order, voidLogId, newTotal, paidCop, autoClose } = result;
+
     const table = order.tableId ? await this.prisma.table.findUnique({ where: { id: order.tableId } }) : null;
-    const updatedOrder = await this.prisma.order.findUnique({ where: { id: orderId } });
 
     this.realtime.emitToTenant(tenantId, "void:created", {
-      voidLogId: (await this.prisma.voidLog.findFirst({ where: { tenantId, orderItemId: itemId }, orderBy: { createdAt: "desc" } }))?.id ?? "",
+      voidLogId,
       tableName: table?.name ?? "Barra",
       productName: item.product.name,
       amountCop: item.totalPriceCop,
@@ -408,17 +449,17 @@ export class OrdersService {
     this.realtime.emitToTenant(tenantId, "order:updated", {
       orderId,
       tableId: order.tableId,
-      totalCop: updatedOrder?.totalCop ?? 0,
-      paidCop: updatedOrder?.paidCop ?? 0,
-      status: updatedOrder?.status ?? "OPEN",
+      totalCop: newTotal,
+      paidCop,
+      status: autoClose ? "PAID" : order.status,
     });
 
     if (order.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: order.tableId,
-        status: "OCCUPIED",
-        orderId,
-        totalCop: updatedOrder?.totalCop ?? 0,
+        status: autoClose ? "FREE" : "OCCUPIED",
+        orderId: autoClose ? null : orderId,
+        totalCop: autoClose ? 0 : newTotal,
       });
     }
 
