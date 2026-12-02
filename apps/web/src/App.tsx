@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./lib/auth";
 import { SocketProvider } from "./lib/socket";
@@ -13,6 +14,7 @@ import CatalogPage from "./features/catalog/CatalogPage";
 import KdsPage from "./features/kds/KdsPage";
 import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
+import SettingsPage from "./features/settings/SettingsPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -21,6 +23,24 @@ function SocketBridge() {
     if (navigator.vibrate) navigator.vibrate(200);
   });
   return null;
+}
+
+function RequireRoles({
+  roles,
+  children,
+}: {
+  roles: string[];
+  children: ReactNode;
+}) {
+  const { user } = useAuth();
+  if (!user || !roles.includes(user.role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function HomeRedirect({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role === "BARTENDER") return <Navigate to="/kds" replace />;
+  return <>{children}</>;
 }
 
 function Protected() {
@@ -44,23 +64,63 @@ export default function App() {
           <Route
             path="/"
             element={
-              <ShiftGate>
-                <TableMapPage />
-              </ShiftGate>
+              <HomeRedirect>
+                <ShiftGate>
+                  <TableMapPage />
+                </ShiftGate>
+              </HomeRedirect>
             }
           />
           <Route
             path="/orders/:id"
             element={
-              <ShiftGate>
-                <OrderPage />
-              </ShiftGate>
+              <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
+                <ShiftGate>
+                  <OrderPage />
+                </ShiftGate>
+              </RequireRoles>
             }
           />
-          <Route path="/catalog" element={<CatalogPage />} />
-          <Route path="/kds" element={<KdsPage />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/shift" element={<ShiftsPage />} />
+          <Route
+            path="/catalog"
+            element={
+              <RequireRoles roles={["OWNER"]}>
+                <CatalogPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/kds"
+            element={
+              <RequireRoles roles={["OWNER", "BARTENDER"]}>
+                <KdsPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <RequireRoles roles={["OWNER"]}>
+                <DashboardPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/shift"
+            element={
+              <RequireRoles roles={["OWNER", "CASHIER"]}>
+                <ShiftsPage />
+              </RequireRoles>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <RequireRoles roles={["OWNER"]}>
+                <SettingsPage />
+              </RequireRoles>
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import api from "./api";
 
 export interface AuthUser {
   id: string;
@@ -36,14 +37,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     else localStorage.removeItem("user");
   }, [user]);
 
-  const login = (t: string, u: AuthUser) => {
+  const login = useCallback((t: string, u: AuthUser) => {
     setToken(t);
     setUser(u);
-  };
-  const logout = () => {
+  }, []);
+
+  const logout = useCallback(() => {
     setToken(null);
     setUser(null);
-  };
+  }, []);
+
+  // Any 401/403 handled by the api client forces a real logout.
+  useEffect(() => {
+    const handleExpired = () => logout();
+    window.addEventListener("auth:expired", handleExpired);
+    return () => window.removeEventListener("auth:expired", handleExpired);
+  }, [logout]);
+
+  // Re-sync the stored user (role, name, tenant) with the server on startup.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    api
+      .get("/auth/me")
+      .then((res) => {
+        if (cancelled) return;
+        const data = res.data as {
+          id: string;
+          name: string;
+          username: string;
+          role: string;
+          tenantId: string;
+          tenantName: string;
+        };
+        setUser({
+          id: data.id,
+          name: data.name,
+          username: data.username,
+          role: data.role,
+          tenantId: data.tenantId,
+          tenantName: data.tenantName,
+        });
+      })
+      .catch(() => {
+        // The api interceptor already cleared the session on 401/403.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   return (
     <AuthContext.Provider value={{ user, token, login, logout }}>

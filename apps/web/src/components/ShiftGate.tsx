@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../lib/auth";
+import { useSocketEvent } from "../lib/socket";
 import api from "../lib/api";
 import { Button } from "./ui/Button";
 import { Wallet } from "lucide-react";
@@ -20,21 +21,24 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
 
-  async function fetchShift() {
-    setLoading(true);
+  async function fetchShift(showLoading = true) {
+    if (showLoading) setLoading(true);
     try {
       const res = await api.get("/shifts/current");
       setShift(res.data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   }
 
   useEffect(() => {
     fetchShift();
   }, []);
+
+  useSocketEvent("shift:updated", () => fetchShift(false));
+  useSocketEvent("reconnect", () => fetchShift(false));
 
   async function handleOpen() {
     setOpening(true);

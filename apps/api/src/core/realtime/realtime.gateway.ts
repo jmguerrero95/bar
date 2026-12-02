@@ -36,8 +36,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
+        include: { tenant: true },
       });
-      if (!user || !user.isActive) throw new Error("invalid user");
+      if (!user || !user.isActive || user.tenant.status === "SUSPENDED") {
+        throw new Error("invalid user");
+      }
       client.data.user = { id: user.id, tenantId: user.tenantId, role: user.role };
       client.join(`tenant:${user.tenantId}`);
     } catch {

@@ -10,8 +10,8 @@ export default defineConfig({
       manifest: {
         name: "Bar Tomadero",
         short_name: "Bar",
-        theme_color: "#09090b",
-        background_color: "#09090b",
+        theme_color: "#020617",
+        background_color: "#020617",
         display: "standalone",
         start_url: "/",
         icons: [

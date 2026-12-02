@@ -80,6 +80,9 @@ export default function KdsPage() {
     playBeep();
   });
   useSocketEvent("kds:item_ready", () => fetchQueue());
+  useSocketEvent("void:created", () => fetchQueue());
+  useSocketEvent("order:updated", () => fetchQueue());
+  useSocketEvent("table:updated", () => fetchQueue());
   useSocketEvent("reconnect", () => fetchQueue());
 
   useEffect(() => {

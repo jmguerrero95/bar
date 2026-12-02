@@ -90,6 +90,9 @@ export class KdsService {
       include: { order: { include: { table: true } } },
     });
     const ids = items.map((i) => i.id);
+    if (ids.length === 0) {
+      return { success: true, itemIds: [] };
+    }
     await this.prisma.orderItem.updateMany({
       where: { id: { in: ids } },
       data: { status: "READY", readyAt: new Date() },

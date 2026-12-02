@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
@@ -39,6 +40,7 @@ interface Category {
 
 export default function CatalogPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState("");
   const [activeCat, setActiveCat] = useState<string>("ALL");
@@ -52,21 +54,6 @@ export default function CatalogPage() {
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
   const [stockDraft, setStockDraft] = useState("");
 
-  if (user?.role !== "OWNER") {
-    return (
-      <Card className="max-w-md mx-auto p-8 text-center space-y-3">
-        <Package className="w-10 h-10 mx-auto text-zinc-400" />
-        <div className="font-semibold">Acceso restringido</div>
-        <div className="text-sm text-zinc-500 dark:text-zinc-400">
-          Solo el dueño puede administrar el menú.
-        </div>
-        <Button variant="secondary" onClick={() => (window.location.href = "/")}>
-          Volver al Salón
-        </Button>
-      </Card>
-    );
-  }
-
   async function fetchCatalog() {
     try {
       const res = await api.get("/catalog/manage");
@@ -77,10 +64,14 @@ export default function CatalogPage() {
   }
 
   useEffect(() => {
+    if (user?.role !== "OWNER") return;
     fetchCatalog();
-  }, []);
+  }, [user?.role]);
 
-  useSocketEvent("reconnect", () => fetchCatalog());
+  useSocketEvent("reconnect", () => {
+    if (user?.role !== "OWNER") return;
+    fetchCatalog();
+  });
 
   const activeCats = categories.filter((c) => c.isActive);
   const totalProducts = categories.reduce((s, c) => s + c.products.length, 0);
@@ -105,6 +96,21 @@ export default function CatalogPage() {
     }
     return list;
   }, [categories, activeCat, showInactive, lowStockOnly, search]);
+
+  if (user?.role !== "OWNER") {
+    return (
+      <Card className="max-w-md mx-auto p-8 text-center space-y-3">
+        <Package className="w-10 h-10 mx-auto text-zinc-400" />
+        <div className="font-semibold">Acceso restringido</div>
+        <div className="text-sm text-zinc-500 dark:text-zinc-400">
+          Solo el dueño puede administrar el menú.
+        </div>
+        <Button variant="secondary" onClick={() => navigate("/")}>
+          Volver al Salón
+        </Button>
+      </Card>
+    );
+  }
 
   async function toggleProductActive(p: Product) {
     try {
@@ -449,7 +455,17 @@ export default function CatalogPage() {
               {[6, 12, 24, 30].map((n) => (
                 <button
                   key={n}
-                  onClick={() => setStockDraft(String((Number(stockDraft) || stockModalProduct.stock) + n))}
+                  onClick={() => {
+                    const base =
+                      stockDraft.trim() === ""
+                        ? stockModalProduct.stock
+                        : Number(stockDraft);
+                    setStockDraft(
+                      String(
+                        (Number.isFinite(base) ? base : stockModalProduct.stock) + n,
+                      ),
+                    );
+                  }}
                   className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
                 >
                   +{n}

@@ -99,6 +99,7 @@ export default function PaymentModal({
             <button
               key={m.key}
               onClick={() => {
+                if (m.key === activeMethod) return;
                 const others = methodTabs.filter((x) => x.key !== m.key && x.key !== activeMethod);
                 const prevAmount = Number(getMethodAmount(activeMethod)) || 0;
                 const otherSum = others.reduce((s, x) => s + (Number(getMethodAmount(x.key)) || 0), 0);
