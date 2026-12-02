@@ -23,4 +23,4 @@ ENV NODE_ENV=production
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate && npm install -g typescript@5.9.3
 COPY --from=build /app ./
 EXPOSE 3000
-CMD ["sh", "-c", "cd apps/api && node dist/main"]
+CMD ["sh", "-c", "cd apps/api && pnpm exec prisma migrate deploy --schema=prisma/schema.prisma && node dist/main"]

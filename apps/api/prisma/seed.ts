@@ -44,20 +44,24 @@ async function main() {
     });
   }
 
-  // Tables
-  const tableNames: string[] = [];
-  for (let i = 1; i <= 10; i++) tableNames.push(`Mesa ${i}`);
-  tableNames.push("Barra 1", "Barra 2");
+  // Tables (Mesa 1-10 => Salón Principal, Barra 1-2 => Barra)
+  const tablesData: { name: string; zone: string; capacity: number }[] = [];
+  for (let i = 1; i <= 10; i++) {
+    tablesData.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
+  }
+  tablesData.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
+  tablesData.push({ name: "Barra 2", zone: "Barra", capacity: 2 });
   let num = 1;
-  for (const name of tableNames) {
+  for (const t of tablesData) {
     await prisma.table.upsert({
       where: { tenantId_number: { tenantId: tenant.id, number: num } },
-      update: { name, isActive: true },
+      update: { name: t.name, zone: t.zone, capacity: t.capacity, isActive: true },
       create: {
         tenantId: tenant.id,
-        name,
+        name: t.name,
         number: num,
-        capacity: name.startsWith("Mesa") ? 4 : 2,
+        capacity: t.capacity,
+        zone: t.zone,
         status: "FREE",
         isActive: true,
       },

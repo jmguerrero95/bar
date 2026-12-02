@@ -98,6 +98,7 @@ model Tenant {
   orderItems    OrderItem[]
   payments      Payment[]
   voidLogs      VoidLog[]
+  auditLogs     AuditLog[]
 
   @@map("tenants")
 }
@@ -123,6 +124,7 @@ model User {
   receivedPayments   Payment[]      @relation("PaymentReceivedBy")
   requestedVoids     VoidLog[]      @relation("VoidRequestedBy")
   authorizedVoids    VoidLog[]      @relation("VoidAuthorizedBy")
+  auditLogs          AuditLog[]
 
   @@unique([tenantId, username])
   @@index([tenantId])
@@ -183,6 +185,7 @@ model Table {
   name      String // e.g. "Mesa 1", "Barra 2", "VIP 1"
   number    Int
   capacity  Int         @default(4)
+  zone      String      @default("Salón Principal")
   status    TableStatus @default(FREE)
   isActive  Boolean     @default(true)
   createdAt DateTime    @default(now())
@@ -362,4 +365,26 @@ model VoidLog {
   @@index([tenantId])
   @@index([tenantId, createdAt])
   @@map("void_logs")
+}
+
+// ==========================================
+// CORE: AUDIT TRAIL
+// ==========================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String?
+  action    String // e.g. "USER_CREATED", "USER_DEACTIVATED", "PIN_CHANGED", "TABLE_CREATED", "PRODUCT_PRICE_CHANGED"
+  entity    String // e.g. "User", "Table", "Product", "Order"
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, entity])
+  @@map("audit_logs")
 }

@@ -3,6 +3,7 @@ import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify
 import { ValidationPipe } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import { ConfigService } from "@nestjs/config";
+import helmet from "@fastify/helmet";
 import { AppModule } from "./app.module";
 import { ZodValidationPipe } from "nestjs-zod";
 
@@ -13,6 +14,8 @@ async function bootstrap() {
   );
 
   const config = app.get(ConfigService);
+
+  await app.register(helmet, { contentSecurityPolicy: false });
 
   app.enableCors({
     origin: true,

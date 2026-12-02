@@ -22,7 +22,7 @@ interface Table {
   waiterName: string | null;
   itemsCount: number;
   pendingKdsCount: number;
-  zone: "BAR" | "MAIN";
+  zone: string;
   capacity: number;
 }
 
@@ -43,7 +43,7 @@ export default function TableMapPage() {
   const [tables, setTables] = useState<Table[]>([]);
   const [openOrders, setOpenOrders] = useState<{ id: string; type: string; status: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number; openedAt: string }[]>([]);
   const [filter, setFilter] = useState<"ALL" | "FREE" | "OCCUPIED">("ALL");
-  const [zoneFilter, setZoneFilter] = useState<"ALL" | "MAIN" | "BAR">("ALL");
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [tick, setTick] = useState(0);
 
   const fetchTables = useCallback(async () => {
@@ -99,17 +99,27 @@ export default function TableMapPage() {
     return true;
   });
 
-  const mainTables = filtered.filter((t) => t.zone === "MAIN");
-  const barTables = filtered.filter((t) => t.zone === "BAR");
+  const zones = Array.from(new Set(tables.map((t) => t.zone))).sort((a, b) => {
+    if (a === "Salón Principal") return -1;
+    if (b === "Salón Principal") return 1;
+    return a.localeCompare(b);
+  });
+  const tablesByZone = zones.map((zone) => ({
+    zone,
+    tables: filtered.filter((t) => t.zone === zone),
+  }));
+
+  const quickBarOrders = openOrders.filter((o) => o.type === "QUICK_BAR" && o.status === "OPEN");
 
   const occupied = tables.filter((t) => t.status !== "FREE").length;
-  const openMoney = tables.reduce((s, t) => s + (t.totalCop - t.paidCop), 0);
+  const tablesOpenMoney = tables.reduce((s, t) => s + (t.totalCop - t.paidCop), 0);
+  const quickBarOpenMoney = quickBarOrders.reduce((s, o) => s + (o.totalCop - o.paidCop), 0);
+  const openMoney = tablesOpenMoney + quickBarOpenMoney;
   const emptyOpen = tables.filter((t) => t.status !== "FREE" && t.totalCop === 0).length;
 
   const activeOrders = tables
     .filter((t) => t.status !== "FREE" && t.orderId)
     .sort((a, b) => (b.totalCop - b.paidCop) - (a.totalCop - a.paidCop));
-  const quickBarOrders = openOrders.filter((o) => o.type === "QUICK_BAR" && o.status === "OPEN");
 
   function renderTable(t: Table) {
     const noConsumption = t.status !== "FREE" && t.totalCop === 0;
@@ -155,7 +165,7 @@ export default function TableMapPage() {
         ) : (
           <div className="text-sm text-zinc-400 dark:text-zinc-500 mt-3 flex items-center gap-1">
             <Plus className="w-4 h-4" />
-            {t.zone === "BAR" ? "Abrir barra" : "Abrir mesa"}
+            {t.zone.toLowerCase().includes("barra") ? "Abrir barra" : "Abrir mesa"}
           </div>
         )}
       </Card>
@@ -197,8 +207,8 @@ export default function TableMapPage() {
               </button>
             );
           })}
-          <div className="flex gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
-            {(["ALL", "MAIN", "BAR"] as const).map((z) => (
+          <div className="flex flex-wrap gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
+            {["ALL", ...zones].map((z) => (
               <button
                 key={z}
                 onClick={() => setZoneFilter(z)}
@@ -208,27 +218,27 @@ export default function TableMapPage() {
                     : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
                 }`}
               >
-                {z === "ALL" ? "Todas" : z === "MAIN" ? "Salón" : "Barra"}
+                {z === "ALL" ? "Todas" : z}
               </button>
             ))}
           </div>
         </div>
 
         {zoneFilter === "ALL" ? (
-          <>
-            <section>
-              <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3">Salón Principal</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {mainTables.map(renderTable)}
-              </div>
-            </section>
-            <section>
-              <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3">Barra</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {barTables.map(renderTable)}
-              </div>
-            </section>
-          </>
+          <div className="space-y-5">
+            {tablesByZone
+              .filter((group) => group.tables.length > 0)
+              .map((group) => (
+                <section key={group.zone}>
+                  <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3">
+                    {group.zone}
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {group.tables.map(renderTable)}
+                  </div>
+                </section>
+              ))}
+          </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {filtered.map(renderTable)}
@@ -272,11 +282,41 @@ export default function TableMapPage() {
         <Card className="p-4">
           <h3 className="font-semibold mb-3">Cuentas Activas</h3>
           <div className="space-y-2 max-h-80 overflow-auto">
-                        {activeOrders.length === 0 && quickBarOrders.length === 0 && (
+            {activeOrders.length === 0 && quickBarOrders.length === 0 && (
               <div className="text-sm text-zinc-500 dark:text-zinc-400 py-6 text-center">
-                Sin mesas abiertas
+                Sin cuentas abiertas
               </div>
             )}
+
+            {quickBarOrders.length > 0 && (
+              <div className="space-y-2">
+                {quickBarOrders.map((o) => (
+                  <button
+                    key={o.id}
+                    onClick={() => navigate(`/orders/${o.id}`)}
+                    className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 transition text-left"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium flex items-center gap-2">
+                        <Badge tone="info">Barra Rápida</Badge>
+                        <span>#{o.orderNumber}</span>
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {formatCop(o.totalCop)} · {formatElapsed(o.openedAt)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <ChevronRight className="w-4 h-4 text-zinc-400" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {quickBarOrders.length > 0 && activeOrders.length > 0 && (
+              <div className="border-t border-slate-200 dark:border-slate-800" />
+            )}
+
             {activeOrders.map((t) => (
               <button
                 key={t.id}
@@ -295,35 +335,6 @@ export default function TableMapPage() {
                 </div>
               </button>
             ))}
-            {quickBarOrders.length > 0 && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-                  Barra Rápida
-                </div>
-                {quickBarOrders.map((o) => (
-                  <button
-                    key={o.id}
-                    onClick={() => navigate(`/orders/${o.id}`)}
-                    className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 transition text-left"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium flex items-center gap-2">
-                        Barra Rápida
-                        <Badge tone="info">Barra Rápida</Badge>
-                      </div>
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        {formatElapsed(o.openedAt)} · Comanda #{o.orderNumber}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="text-sm font-bold tabular-nums">{formatCop(o.totalCop)}</div>
-                      <ChevronRight className="w-4 h-4 text-zinc-400" />
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-
           </div>
         </Card>
       </aside>

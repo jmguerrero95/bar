@@ -48,11 +48,11 @@ export class CatalogController {
   @Patch("products/:id")
   @Roles(UserRole.OWNER)
   updateProduct(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { tenantId: string; id: string },
     @Param("id") id: string,
     @Body() dto: UpdateProductDto,
   ) {
-    return this.service.updateProduct(user.tenantId, id, dto);
+    return this.service.updateProduct(user.tenantId, user.id, id, dto);
   }
 
   @Patch("products/:id/stock")

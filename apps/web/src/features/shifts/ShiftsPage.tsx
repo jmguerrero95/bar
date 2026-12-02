@@ -71,7 +71,7 @@ export default function ShiftsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [shift, setShift] = useState<Shift | null>(null);
-  const [openOrders, setOpenOrders] = useState<{ id: string; type: string; orderNumber: number; tableName: string | null; totalCop: number }[]>([]);
+  const [openOrders, setOpenOrders] = useState<{ id: string; type: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [baseCash, setBaseCash] = useState("0");
   const [expenseType, setExpenseType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
@@ -431,7 +431,7 @@ export default function ShiftsPage() {
                     className="w-full flex items-center justify-between text-sm py-1.5 px-2 rounded-lg hover:bg-amber-500/10 transition"
                   >
                     <span>
-                      {o.type === "QUICK_BAR" ? `Barra Rápida #${o.orderNumber}` : (o.tableName ?? "Mesa")} · {formatCop(o.totalCop)}
+                      {o.type === "QUICK_BAR" ? `Barra Rápida #${o.orderNumber}` : (o.tableName ?? "Mesa")} · {formatCop(Math.max(o.totalCop - o.paidCop, 0))}
                     </span>
                     <span className="text-amber-600 dark:text-amber-400">→</span>
                   </button>

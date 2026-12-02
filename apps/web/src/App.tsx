@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./lib/auth";
 import { SocketProvider } from "./lib/socket";
@@ -13,6 +14,7 @@ import CatalogPage from "./features/catalog/CatalogPage";
 import KdsPage from "./features/kds/KdsPage";
 import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
+import SettingsPage from "./features/settings/SettingsPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -21,6 +23,12 @@ function SocketBridge() {
     if (navigator.vibrate) navigator.vibrate(200);
   });
   return null;
+}
+
+function OwnerOnly({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role !== "OWNER") return <Navigate to="/" replace />;
+  return <>{children}</>;
 }
 
 function Protected() {
@@ -61,6 +69,14 @@ export default function App() {
           <Route path="/kds" element={<KdsPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/shift" element={<ShiftsPage />} />
+          <Route
+            path="/settings"
+            element={
+              <OwnerOnly>
+                <SettingsPage />
+              </OwnerOnly>
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

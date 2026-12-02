@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Param, Body, UseGuards, Query } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { OrdersService } from "./orders.service";
 import { CreateOrderDto, AddOrderItemsDto, MoveTableDto, MergeOrderDto, VoidItemDto } from "./orders.dto";
 import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
@@ -61,6 +62,7 @@ export class OrdersController {
   }
 
   @Post(":id/items/:itemId/void")
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   voidItem(
     @CurrentUser() user: { tenantId: string; id: string },

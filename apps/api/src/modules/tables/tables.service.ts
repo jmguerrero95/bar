@@ -1,20 +1,26 @@
 import { Injectable, NotFoundException, ConflictException } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
+import { AuditService } from "../../core/audit/audit.service";
 import { SOCKET_EVENTS } from "@app/shared";
-import { UpdateTableStatusDto } from "./tables.dto";
+import {
+  CreateTableDto,
+  UpdateTableDto,
+  UpdateTableStatusDto,
+} from "./tables.dto";
 
 @Injectable()
 export class TablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly audit: AuditService,
   ) {}
 
   async findAll(tenantId: string) {
     const tables = await this.prisma.table.findMany({
       where: { tenantId, isActive: true },
-      orderBy: { number: "asc" },
+      orderBy: [{ zone: "asc" }, { number: "asc" }],
       include: {
         orders: {
           where: { status: "OPEN" },
@@ -30,13 +36,13 @@ export class TablesService {
         .filter((i) => i.status !== "VOIDED")
         .reduce((s, i) => s + i.quantity, 0);
       const pendingKdsCount = items.filter((i) => i.status === "PENDING").length;
-      const zone = t.name.toLowerCase().includes("barra") ? "BAR" : "MAIN";
       return {
         id: t.id,
         name: t.name,
         number: t.number,
         capacity: t.capacity,
         status: t.status,
+        zone: t.zone,
         orderId: order?.id ?? null,
         openedAt: order?.openedAt ?? null,
         totalCop: order?.totalCop ?? 0,
@@ -44,9 +50,150 @@ export class TablesService {
         waiterName: order?.waiter?.name ?? null,
         itemsCount,
         pendingKdsCount,
-        zone,
       };
     });
+  }
+
+  async manage(tenantId: string) {
+    const tables = await this.prisma.table.findMany({
+      where: { tenantId },
+      orderBy: [{ zone: "asc" }, { number: "asc" }],
+      include: {
+        orders: {
+          where: { status: "OPEN" },
+          select: { id: true, totalCop: true, paidCop: true },
+          take: 1,
+        },
+      },
+    });
+    return tables.map((t) => {
+      const order = t.orders[0];
+      return {
+        id: t.id,
+        name: t.name,
+        number: t.number,
+        capacity: t.capacity,
+        zone: t.zone,
+        isActive: t.isActive,
+        status: t.status,
+        hasOpenOrder: Boolean(order),
+        orderId: order?.id ?? null,
+        totalCop: order?.totalCop ?? 0,
+        paidCop: order?.paidCop ?? 0,
+      };
+    });
+  }
+
+  async create(tenantId: string, userId: string, dto: CreateTableDto) {
+    const existing = await this.prisma.table.findUnique({
+      where: { tenantId_number: { tenantId, number: dto.number } },
+    });
+    if (existing) {
+      throw new ConflictException("Ya existe una mesa con ese número");
+    }
+
+    const table = await this.prisma.table.create({
+      data: {
+        tenantId,
+        name: dto.name,
+        number: dto.number,
+        capacity: dto.capacity,
+        zone: dto.zone,
+      },
+    });
+
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+      tableId: table.id,
+      status: table.status,
+      orderId: null,
+      totalCop: 0,
+    });
+
+    await this.audit.log({
+      tenantId,
+      userId,
+      action: "TABLE_CREATED",
+      entity: "Table",
+      entityId: table.id,
+      metadata: {
+        name: table.name,
+        number: table.number,
+        zone: table.zone,
+        capacity: table.capacity,
+      },
+    });
+
+    return table;
+  }
+
+  async update(tenantId: string, userId: string, id: string, dto: UpdateTableDto) {
+    const existing = await this.prisma.table.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) throw new NotFoundException("Mesa no encontrada");
+
+    if (dto.number !== undefined && dto.number !== existing.number) {
+      const duplicate = await this.prisma.table.findUnique({
+        where: { tenantId_number: { tenantId, number: dto.number } },
+      });
+      if (duplicate) {
+        throw new ConflictException("Ya existe una mesa con ese número");
+      }
+    }
+
+    if (dto.isActive === false) {
+      const openOrder = await this.prisma.order.findFirst({
+        where: { tenantId, tableId: id, status: "OPEN" },
+      });
+      if (openOrder) {
+        throw new ConflictException("No puedes desactivar una mesa con comanda abierta");
+      }
+    }
+
+    const updated = await this.prisma.table.update({
+      where: { id },
+      data: {
+        name: dto.name,
+        number: dto.number,
+        capacity: dto.capacity,
+        zone: dto.zone,
+        isActive: dto.isActive,
+      },
+    });
+
+    const openOrder = await this.prisma.order.findFirst({
+      where: { tenantId, tableId: updated.id, status: "OPEN" },
+    });
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+      tableId: updated.id,
+      status: updated.status,
+      orderId: openOrder?.id ?? null,
+      totalCop: openOrder?.totalCop ?? 0,
+    });
+
+    const action =
+      dto.isActive === false
+        ? "TABLE_DEACTIVATED"
+        : dto.isActive === true && !existing.isActive
+          ? "TABLE_ACTIVATED"
+          : "TABLE_UPDATED";
+
+    await this.audit.log({
+      tenantId,
+      userId,
+      action,
+      entity: "Table",
+      entityId: updated.id,
+      metadata: {
+        name: updated.name,
+        number: updated.number,
+        zone: updated.zone,
+        capacity: updated.capacity,
+        isActive: updated.isActive,
+      },
+    });
+
+    return updated;
   }
 
   async updateStatus(tenantId: string, id: string, dto: UpdateTableStatusDto) {
