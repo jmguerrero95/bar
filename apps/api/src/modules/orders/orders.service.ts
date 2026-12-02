@@ -98,6 +98,13 @@ export class OrdersService {
         totalCop: 0,
       });
     }
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId: order.order.id,
+      tableId: order.order.tableId,
+      totalCop: 0,
+      paidCop: 0,
+      status: "OPEN",
+    });
     return order.order;
   }
 

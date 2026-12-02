@@ -10,7 +10,7 @@ import { ZodValidationPipe } from "nestjs-zod";
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    new FastifyAdapter({ trustProxy: true }),
   );
 
   const config = app.get(ConfigService);

@@ -8,7 +8,7 @@ export type OpenShiftDto = z.infer<typeof OpenShiftSchema>;
 
 export const CreateMovementSchema = z.object({
   type: CashMovementTypeSchema,
-  amountCop: z.number().int().min(0),
+  amountCop: z.number().int().min(1, "El monto debe ser mayor a 0"),
   reason: z.string().min(1),
 });
 export type CreateMovementDto = z.infer<typeof CreateMovementSchema>;

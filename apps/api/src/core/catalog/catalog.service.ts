@@ -55,6 +55,14 @@ export class CatalogService {
   async updateCategory(tenantId: string, id: string, dto: UpdateCategoryDto) {
     const existing = await this.prisma.category.findFirst({ where: { id, tenantId } });
     if (!existing) throw new NotFoundException("Categoría no encontrada");
+    if (dto.name !== undefined && dto.name !== existing.name) {
+      const duplicate = await this.prisma.category.findUnique({
+        where: { tenantId_name: { tenantId, name: dto.name } },
+      });
+      if (duplicate && duplicate.id !== id) {
+        throw new ConflictException("Ya existe una categoría con ese nombre");
+      }
+    }
     return this.prisma.category.update({
       where: { id },
       data: {

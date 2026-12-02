@@ -118,32 +118,33 @@ export class UsersService {
     if (dto.pin !== undefined) {
       data.pinHash = dto.pin === null ? null : await bcrypt.hash(dto.pin, 10);
     }
+    // A user who is no longer an OWNER must not keep an admin PIN.
+    if (nextRole !== "OWNER") {
+      data.pinHash = null;
+    }
 
     const updated = await this.prisma.user.update({ where: { id }, data });
 
+    const nameChanged = dto.name !== undefined && dto.name !== existing.name;
+    const roleChanged = dto.role !== undefined && dto.role !== existing.role;
+    const activeChanged =
+      dto.isActive !== undefined && dto.isActive !== existing.isActive;
+    const passwordChanged = dto.password !== undefined;
+    const pinChanged =
+      dto.pin !== undefined ||
+      (nextRole !== "OWNER" && existing.pinHash !== null);
+
     const changed: string[] = [];
-    if (dto.name !== undefined && dto.name !== existing.name) changed.push("name");
-    if (dto.role !== undefined && dto.role !== existing.role) changed.push("role");
-    if (dto.isActive !== undefined && dto.isActive !== existing.isActive) changed.push("isActive");
-    if (dto.password !== undefined) changed.push("password");
-    if (dto.pin !== undefined) changed.push("pin");
+    if (nameChanged) changed.push("name");
+    if (roleChanged) changed.push("role");
+    if (activeChanged) changed.push("isActive");
+    if (passwordChanged) changed.push("password");
+    if (pinChanged) changed.push("pin");
 
-    const baseMeta: Prisma.InputJsonValue = {
-      name: updated.name,
-      username: updated.username,
-      changed,
-    };
+    let hasSpecificAction = false;
 
-    await this.audit.log({
-      tenantId,
-      userId: actorId,
-      action: "USER_UPDATED",
-      entity: "User",
-      entityId: updated.id,
-      metadata: baseMeta,
-    });
-
-    if (dto.isActive !== undefined && dto.isActive !== existing.isActive) {
+    if (activeChanged) {
+      hasSpecificAction = true;
       await this.audit.log({
         tenantId,
         userId: actorId,
@@ -154,18 +155,20 @@ export class UsersService {
       });
     }
 
-    if (dto.role !== undefined && dto.role !== existing.role) {
+    if (roleChanged) {
+      hasSpecificAction = true;
       await this.audit.log({
         tenantId,
         userId: actorId,
         action: "USER_ROLE_CHANGED",
         entity: "User",
         entityId: updated.id,
-        metadata: { name: updated.name, from: existing.role, to: dto.role },
+        metadata: { name: updated.name, from: existing.role, to: nextRole },
       });
     }
 
-    if (dto.password !== undefined) {
+    if (passwordChanged) {
+      hasSpecificAction = true;
       await this.audit.log({
         tenantId,
         userId: actorId,
@@ -176,14 +179,34 @@ export class UsersService {
       });
     }
 
-    if (dto.pin !== undefined) {
+    if (pinChanged) {
+      hasSpecificAction = true;
       await this.audit.log({
         tenantId,
         userId: actorId,
         action: "PIN_CHANGED",
         entity: "User",
         entityId: updated.id,
-        metadata: { name: updated.name, username: updated.username, cleared: dto.pin === null },
+        metadata: {
+          name: updated.name,
+          username: updated.username,
+          cleared: dto.pin === null || nextRole !== "OWNER",
+        },
+      });
+    }
+
+    if (nameChanged || !hasSpecificAction) {
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: "USER_UPDATED",
+        entity: "User",
+        entityId: updated.id,
+        metadata: {
+          name: updated.name,
+          username: updated.username,
+          changed,
+        },
       });
     }
 

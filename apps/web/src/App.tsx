@@ -31,6 +31,12 @@ function OwnerOnly({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function HomeRedirect({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role === "BARTENDER") return <Navigate to="/kds" replace />;
+  return <>{children}</>;
+}
+
 function Protected() {
   const { user, token } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
@@ -52,9 +58,11 @@ export default function App() {
           <Route
             path="/"
             element={
-              <ShiftGate>
-                <TableMapPage />
-              </ShiftGate>
+              <HomeRedirect>
+                <ShiftGate>
+                  <TableMapPage />
+                </ShiftGate>
+              </HomeRedirect>
             }
           />
           <Route
@@ -65,7 +73,14 @@ export default function App() {
               </ShiftGate>
             }
           />
-          <Route path="/catalog" element={<CatalogPage />} />
+          <Route
+            path="/catalog"
+            element={
+              <OwnerOnly>
+                <CatalogPage />
+              </OwnerOnly>
+            }
+          />
           <Route path="/kds" element={<KdsPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/shift" element={<ShiftsPage />} />

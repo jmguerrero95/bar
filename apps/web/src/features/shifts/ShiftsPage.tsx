@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
+import { useSocketEvent } from "../../lib/socket";
 import { formatCop, formatElapsed } from "../../lib/utils";
 import {
   Wallet,
@@ -89,15 +90,15 @@ export default function ShiftsPage() {
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
   const isOwner = user?.role === "OWNER";
 
-  async function fetchShift() {
-    setLoading(true);
+  async function fetchShift(showLoading = false) {
+    if (showLoading) setLoading(true);
     try {
       const res = await api.get("/shifts/current");
       setShift(res.data);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   }
 
@@ -120,11 +121,22 @@ export default function ShiftsPage() {
     }
   }
 
-  useEffect(() => {
+  function refreshAll() {
     fetchShift();
+    fetchOpenOrders();
+    fetchHistory();
+  }
+
+  useEffect(() => {
+    fetchShift(true);
     fetchHistory();
     fetchOpenOrders();
   }, []);
+
+  useSocketEvent("order:updated", refreshAll);
+  useSocketEvent("table:updated", refreshAll);
+  useSocketEvent("shift:updated", refreshAll);
+  useSocketEvent("reconnect", refreshAll);
 
   async function openShift() {
     try {
@@ -137,15 +149,16 @@ export default function ShiftsPage() {
   }
 
   async function addMovement() {
-    if (!expenseAmount || !expenseReason) {
-      toast.error("Monto y motivo obligatorios");
+    const amount = Number(expenseAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || expenseReason.trim().length === 0) {
+      toast.error("Ingresa un monto mayor a 0 y un motivo");
       return;
     }
     try {
       await api.post("/shifts/movements", {
         type: expenseType,
-        amountCop: Number(expenseAmount),
-        reason: expenseReason,
+        amountCop: amount,
+        reason: expenseReason.trim(),
       });
       toast.success("Movimiento registrado");
       setExpenseAmount("");
@@ -179,78 +192,77 @@ export default function ShiftsPage() {
 
   const declaredTotal = (Number(countedCash) || 0) + (Number(countedNequi) || 0) + (Number(countedCard) || 0);
 
-  if (!shift) {
-    if (!canOpen) {
-      return (
-        <Card className="max-w-lg mx-auto p-8 text-center space-y-3">
-          <Wallet className="w-10 h-10 mx-auto text-zinc-400" />
-          <div className="font-semibold">No hay turno abierto</div>
-          <div className="text-sm text-zinc-500 dark:text-zinc-400">
-            Contacta al cajero o administrador para abrir un turno.
-          </div>
-        </Card>
-      );
-    }
-    return (
-      <Card className="max-w-lg mx-auto p-8 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
-            <Wallet className="w-5 h-5 text-amber-500" />
-          </div>
-          <div>
-            <h2 className="text-lg font-semibold">Abrir Turno de Caja</h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">Ingresa el efectivo base</p>
-          </div>
+  const shiftContent = !canOpen ? (
+    <Card className="max-w-lg mx-auto p-8 text-center space-y-3">
+      <Wallet className="w-10 h-10 mx-auto text-zinc-400" />
+      <div className="font-semibold">No hay turno abierto</div>
+      <div className="text-sm text-zinc-500 dark:text-zinc-400">
+        Contacta al cajero o administrador para abrir un turno.
+      </div>
+    </Card>
+  ) : (
+    <Card className="max-w-lg mx-auto p-8 space-y-4">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+          <Wallet className="w-5 h-5 text-amber-500" />
         </div>
-        <div className="flex flex-wrap gap-2">
-          {["0", "100000", "200000", "500000"].map((v) => (
-            <button
-              key={v}
-              onClick={() => setBaseCash(v)}
-              className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
-            >
-              ${Number(v).toLocaleString("es-CO")}
-            </button>
-          ))}
+        <div>
+          <h2 className="text-lg font-semibold">Abrir Turno de Caja</h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Ingresa el efectivo base</p>
         </div>
-        <input
-          type="number"
-          value={baseCash}
-          onChange={(e) => setBaseCash(e.target.value)}
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-          placeholder="Efectivo base"
-        />
-        <Button onClick={openShift} className="w-full" size="lg">
-          Abrir Turno de Caja
-        </Button>
-      </Card>
-    );
-  }
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {["0", "100000", "200000", "500000"].map((v) => (
+          <button
+            key={v}
+            onClick={() => setBaseCash(v)}
+            className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+          >
+            ${Number(v).toLocaleString("es-CO")}
+          </button>
+        ))}
+      </div>
+      <input
+        type="number"
+        value={baseCash}
+        onChange={(e) => setBaseCash(e.target.value)}
+        className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+        placeholder="Efectivo base"
+      />
+      <Button onClick={openShift} className="w-full" size="lg">
+        Abrir Turno de Caja
+      </Button>
+    </Card>
+  );
 
-  const movements = shift.cashMovements ?? [];
+  const movements = shift?.cashMovements ?? [];
 
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-bold tracking-tight font-display">Turno de Caja</h1>
 
-      {/* Banner */}
-      <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Turno abierto
-          </span>
-          <div className="text-sm">
-            <span className="text-zinc-500 dark:text-zinc-400">Abierto por </span>
-            <span className="font-medium">{shift.openedBy?.name ?? "—"}</span>
-            <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(shift.openedAt)}</span>
+      {/* Banner / sin turno */}
+      {!shift ? (
+        shiftContent
+      ) : (
+        <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Turno abierto
+            </span>
+            <div className="text-sm">
+              <span className="text-zinc-500 dark:text-zinc-400">Abierto por </span>
+              <span className="font-medium">{shift.openedBy?.name ?? "—"}</span>
+              <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(shift.openedAt)}</span>
+            </div>
           </div>
-        </div>
-        <div className="text-sm">
-          <span className="text-zinc-500 dark:text-zinc-400">Base inicial: </span>
-          <span className="font-bold tabular-nums">{formatCop(shift.baseCashCop)}</span>
-        </div>
-      </Card>
+          <div className="text-sm">
+            <span className="text-zinc-500 dark:text-zinc-400">Base inicial: </span>
+            <span className="font-bold tabular-nums">{formatCop(shift.baseCashCop)}</span>
+          </div>
+        </Card>
+      )}
 
       {result && (
         <Card className="p-4 border-emerald-500/30 bg-emerald-500/5">
@@ -285,6 +297,7 @@ export default function ShiftsPage() {
         </Card>
       )}
 
+      {shift && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: petty cash */}
         <Card className="lg:col-span-6 p-4 space-y-4">
@@ -444,6 +457,7 @@ export default function ShiftsPage() {
           </Button>
         </Card>
       </div>
+      )}
 
       {/* History (owner) */}
       {isOwner && history.length > 0 && (

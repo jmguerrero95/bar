@@ -218,7 +218,7 @@ export default function DashboardPage() {
                   formatter={(v) => formatCop(Number(v))}
                   contentStyle={{
                     backgroundColor: "var(--tooltip-bg, #fff)",
-                    border: "1px solid #e2e8f0",
+                    border: "1px solid var(--tooltip-border, #e2e8f0)",
                     borderRadius: "8px",
                     fontSize: "12px",
                   }}

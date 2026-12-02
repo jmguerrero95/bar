@@ -45,7 +45,8 @@ export default function LoginPage() {
     try {
       const res = await api.post("/auth/login", parsed.data);
       login(res.data.accessToken, res.data.user);
-      navigate("/");
+      const role: string | undefined = res.data?.user?.role;
+      navigate(role === "BARTENDER" ? "/kds" : "/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al iniciar sesión");
     } finally {

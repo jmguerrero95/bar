@@ -6,10 +6,14 @@
   color-scheme: light;
   --font-sans: "Inter", system-ui, sans-serif;
   --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --tooltip-bg: #ffffff;
+  --tooltip-border: #e2e8f0;
 }
 
 .dark {
   color-scheme: dark;
+  --tooltip-bg: #111827;
+  --tooltip-border: #334155;
 }
 
 html {
