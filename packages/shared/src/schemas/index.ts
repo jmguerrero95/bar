@@ -5,3 +5,4 @@ export * from "./tables";
 export * from "./users";
 export * from "./orders";
 export * from "./payments";
+export * from "./platform";

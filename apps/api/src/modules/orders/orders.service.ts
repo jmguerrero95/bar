@@ -1,8 +1,18 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
+import { AuditService } from "../../core/audit/audit.service";
 import { SOCKET_EVENTS } from "@app/shared";
-import { CreateOrderDto, AddOrderItemsDto, MoveTableDto, MergeOrderDto, VoidItemDto } from "./orders.dto";
+import {
+  CreateOrderDto,
+  AddOrderItemsDto,
+  MoveTableDto,
+  MergeOrderDto,
+  VoidItemDto,
+  ApplyDiscountDto,
+  UpdateTipDto,
+  SplitOrderDto,
+} from "./orders.dto";
 import * as bcrypt from "bcrypt";
 
 @Injectable()
@@ -10,7 +20,19 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly audit: AuditService,
   ) {}
+
+  /**
+   * Single source of truth for order totals.
+   * totalCop = (subtotal - discount) + voluntary tip, never below zero.
+   */
+  private computeTotals(subtotalCop: number, discountCop: number, tipCop: number) {
+    const effectiveDiscount = Math.min(discountCop, subtotalCop);
+    const effectiveTip = subtotalCop === 0 ? 0 : tipCop;
+    const totalCop = Math.max(0, subtotalCop - effectiveDiscount) + effectiveTip;
+    return { effectiveDiscount, effectiveTip, totalCop };
+  }
 
   private async getActiveShift(tenantId: string) {
     const shift = await this.prisma.cashShift.findFirst({
@@ -110,10 +132,6 @@ export class OrdersService {
   }
 
   async addItems(tenantId: string, userId: string, orderId: string, dto: AddOrderItemsDto) {
-    const order = await this.prisma.order.findFirst({ where: { id: orderId, tenantId } });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-    if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
-
     const shift = await this.getActiveShift(tenantId);
 
     let nextRound = 1;
@@ -123,7 +141,11 @@ export class OrdersService {
 
     const createdItems: { id: string; productId: string; quantity: number; unitPriceCop: number; totalPriceCop: number; notes?: string | null; roundNumber: number }[] = [];
 
-    await this.prisma.$transaction(async (tx) => {
+    const order = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!current) throw new NotFoundException("Comanda no encontrada");
+      if (current.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+
       const agg = await tx.orderItem.aggregate({
         where: { tenantId, orderId },
         _max: { roundNumber: true },
@@ -173,15 +195,18 @@ export class OrdersService {
         }
       }
 
-      // recalculate totals
+      // recalculate totals with the shared formula
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
       const subtotal = allItems
         .filter((i) => i.status !== "VOIDED")
         .reduce((s, i) => s + i.totalPriceCop, 0);
+      const { totalCop } = this.computeTotals(subtotal, current.discountCop, current.tipCop);
       await tx.order.update({
         where: { id: orderId },
-        data: { subtotalCop: subtotal, totalCop: subtotal - order.discountCop },
+        data: { subtotalCop: subtotal, totalCop },
       });
+
+      return current;
     });
 
     // fetch updated order
@@ -298,7 +323,13 @@ export class OrdersService {
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId: target.id } });
       const subtotal = allItems.filter((i) => i.status !== "VOIDED").reduce((s, i) => s + i.totalPriceCop, 0);
       const paid = await tx.payment.aggregate({ where: { tenantId, orderId: target.id }, _sum: { amountCop: true } });
-      const newTotal = Math.max(0, subtotal - target.discountCop);
+      const combinedDiscount = source.discountCop + target.discountCop;
+      const combinedTip = source.tipCop + target.tipCop;
+      const { effectiveDiscount, effectiveTip, totalCop: newTotal } = this.computeTotals(
+        subtotal,
+        combinedDiscount,
+        combinedTip,
+      );
       const newPaid = paid._sum.amountCop ?? 0;
       const autoClose = newPaid > 0 && newPaid >= newTotal;
 
@@ -306,6 +337,8 @@ export class OrdersService {
         where: { id: target.id },
         data: {
           subtotalCop: subtotal,
+          discountCop: effectiveDiscount,
+          tipCop: effectiveTip,
           totalCop: newTotal,
           paidCop: newPaid,
           ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
@@ -386,7 +419,14 @@ export class OrdersService {
         .reduce((s, i) => s + i.totalPriceCop, 0);
       const orderRec = await tx.order.findUnique({ where: { id: orderId } });
       const paidCop = orderRec?.paidCop ?? 0;
-      const newTotal = Math.max(0, subtotal - (orderRec?.discountCop ?? 0));
+      // A fully voided order must not keep a discount or a voluntary tip.
+      const discount = subtotal === 0 ? 0 : (orderRec?.discountCop ?? 0);
+      const tip = subtotal === 0 ? 0 : (orderRec?.tipCop ?? 0);
+      const { effectiveDiscount, effectiveTip, totalCop: newTotal } = this.computeTotals(
+        subtotal,
+        discount,
+        tip,
+      );
 
       if (newTotal < paidCop) {
         throw new ConflictException("No puedes anular un ítem que ya fue cubierto por pagos registrados");
@@ -419,6 +459,8 @@ export class OrdersService {
         where: { id: orderId },
         data: {
           subtotalCop: subtotal,
+          discountCop: effectiveDiscount,
+          tipCop: effectiveTip,
           totalCop: newTotal,
           ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
         },
@@ -464,6 +506,311 @@ export class OrdersService {
     }
 
     return { success: true };
+  }
+
+  async updateTip(tenantId: string, orderId: string, dto: UpdateTipDto) {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+      if (order.subtotalCop === 0 && dto.tipCop > 0) {
+        throw new BadRequestException("Agrega productos antes de incluir propina");
+      }
+
+      const { totalCop } = this.computeTotals(
+        order.subtotalCop,
+        order.discountCop,
+        dto.tipCop,
+      );
+      if (totalCop < order.paidCop) {
+        throw new ConflictException("La propina no puede reducir el total por debajo de lo ya pagado");
+      }
+
+      return tx.order.update({
+        where: { id: orderId },
+        data: { tipCop: dto.tipCop, totalCop },
+      });
+    });
+
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId,
+      tableId: updated.tableId,
+      totalCop: updated.totalCop,
+      paidCop: updated.paidCop,
+      status: updated.status,
+    });
+    if (updated.tableId) {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
+        tableId: updated.tableId,
+        status: "OCCUPIED",
+        orderId,
+        totalCop: updated.totalCop,
+      });
+    }
+
+    return updated;
+  }
+
+  async applyDiscount(
+    tenantId: string,
+    userId: string,
+    orderId: string,
+    dto: ApplyDiscountDto,
+  ) {
+    const owners = await this.prisma.user.findMany({
+      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
+    });
+    let authorized: { id: string; name: string } | null = null;
+    for (const owner of owners) {
+      if (owner.pinHash && (await bcrypt.compare(dto.adminPin, owner.pinHash))) {
+        authorized = { id: owner.id, name: owner.name };
+        break;
+      }
+    }
+    if (!authorized) throw new ForbiddenException("PIN de administrador inválido");
+
+    const requester = await this.prisma.user.findUnique({ where: { id: userId } });
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+      if (order.subtotalCop <= 0) {
+        throw new BadRequestException("No se puede aplicar descuento a una comanda sin productos");
+      }
+
+      let discountCop: number;
+      if (dto.type === "PERCENT") {
+        if (dto.value > 100) {
+          throw new BadRequestException("El porcentaje de descuento no puede superar 100%");
+        }
+        discountCop = Math.round((order.subtotalCop * dto.value) / 100);
+      } else {
+        if (dto.value > order.subtotalCop) {
+          throw new BadRequestException("El descuento no puede superar el subtotal de la comanda");
+        }
+        discountCop = dto.value;
+      }
+
+      // A full courtesy does not charge a voluntary tip.
+      const effectiveTip = discountCop === order.subtotalCop ? 0 : order.tipCop;
+      const { totalCop: newTotal } = this.computeTotals(
+        order.subtotalCop,
+        discountCop,
+        effectiveTip,
+      );
+
+      if (newTotal < order.paidCop) {
+        throw new ConflictException("El descuento dejaría el total por debajo de lo ya pagado");
+      }
+
+      const autoClose =
+        (newTotal === 0 && order.subtotalCop > 0) ||
+        (order.paidCop > 0 && newTotal <= order.paidCop);
+
+      const updated = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          discountCop,
+          discountReason: dto.reason,
+          tipCop: effectiveTip,
+          totalCop: newTotal,
+          ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
+        },
+      });
+
+      if (autoClose && order.tableId) {
+        await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
+      }
+
+      return { order, updated, discountCop, newTotal, autoClose };
+    });
+
+    await this.audit.log({
+      tenantId,
+      userId,
+      action: "ORDER_DISCOUNT_APPLIED",
+      entity: "Order",
+      entityId: orderId,
+      metadata: {
+        orderNumber: result.order.orderNumber,
+        discountCop: result.discountCop,
+        reason: dto.reason,
+        authorizedByName: authorized.name,
+        requestedByName: requester?.name ?? "",
+      },
+    });
+
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId,
+      tableId: result.order.tableId,
+      totalCop: result.updated.totalCop,
+      paidCop: result.updated.paidCop,
+      status: result.updated.status,
+    });
+    if (result.order.tableId) {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
+        tableId: result.order.tableId,
+        status: result.autoClose ? "FREE" : "OCCUPIED",
+        orderId: result.autoClose ? null : orderId,
+        totalCop: result.autoClose ? 0 : result.updated.totalCop,
+      });
+    }
+
+    return result.updated;
+  }
+
+  async split(tenantId: string, orderId: string, dto: SplitOrderDto) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const source = await tx.order.findFirst({
+        where: { id: orderId, tenantId },
+        include: { table: true },
+      });
+      if (!source) throw new NotFoundException("Comanda no encontrada");
+      if (source.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+      if (source.discountCop !== 0) {
+        throw new ConflictException("Retira el descuento antes de dividir la comanda");
+      }
+
+      const items = await tx.orderItem.findMany({
+        where: { tenantId, orderId, status: { not: "VOIDED" } },
+      });
+
+      // Accumulate quantities when the same item is sent twice.
+      const requested = new Map<string, number>();
+      for (const req of dto.items) {
+        requested.set(req.orderItemId, (requested.get(req.orderItemId) ?? 0) + req.quantity);
+      }
+
+      for (const [itemId, qty] of requested.entries()) {
+        const item = items.find((i) => i.id === itemId);
+        if (!item) throw new BadRequestException("El ítem seleccionado no pertenece a la comanda");
+        if (qty > item.quantity) {
+          throw new BadRequestException("La cantidad a separar supera la cantidad del ítem");
+        }
+      }
+
+      const remainingUnits = items.reduce(
+        (sum, item) => sum + item.quantity - (requested.get(item.id) ?? 0),
+        0,
+      );
+      if (remainingUnits <= 0) {
+        throw new BadRequestException("No puedes separar todos los productos; cobra la comanda completa");
+      }
+
+      const orderCount = await tx.order.count({
+        where: { tenantId, cashShiftId: source.cashShiftId },
+      });
+
+      const splitOrder = await tx.order.create({
+        data: {
+          tenantId,
+          tableId: null,
+          cashShiftId: source.cashShiftId,
+          waiterId: source.waiterId,
+          orderNumber: orderCount + 1,
+          type: "QUICK_BAR",
+          status: "OPEN",
+          notes: "División de " + (source.table?.name ?? "Comanda #" + source.orderNumber),
+        },
+      });
+
+      for (const item of items) {
+        const qty = requested.get(item.id) ?? 0;
+        if (qty <= 0) continue;
+
+        if (qty === item.quantity) {
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: { orderId: splitOrder.id },
+          });
+        } else {
+          const remainingQty = item.quantity - qty;
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: {
+              quantity: remainingQty,
+              totalPriceCop: item.unitPriceCop * remainingQty,
+            },
+          });
+          // Same round/status; no stock movement and no KDS event on a split.
+          await tx.orderItem.create({
+            data: {
+              tenantId,
+              orderId: splitOrder.id,
+              productId: item.productId,
+              addedById: item.addedById,
+              roundNumber: item.roundNumber,
+              quantity: qty,
+              unitPriceCop: item.unitPriceCop,
+              totalPriceCop: item.unitPriceCop * qty,
+              notes: item.notes,
+              status: item.status,
+              sentToKdsAt: item.sentToKdsAt,
+              readyAt: item.readyAt,
+            },
+          });
+        }
+      }
+
+      const sourceItems = await tx.orderItem.findMany({ where: { tenantId, orderId: source.id } });
+      const sourceSubtotal = sourceItems
+        .filter((i) => i.status !== "VOIDED")
+        .reduce((s, i) => s + i.totalPriceCop, 0);
+      const sourceTotals = this.computeTotals(sourceSubtotal, 0, source.tipCop);
+      if (sourceTotals.totalCop < source.paidCop) {
+        throw new ConflictException("La división dejaría la comanda original por debajo de lo ya pagado");
+      }
+
+      await tx.order.update({
+        where: { id: source.id },
+        data: {
+          subtotalCop: sourceSubtotal,
+          discountCop: sourceTotals.effectiveDiscount,
+          tipCop: sourceTotals.effectiveTip,
+          totalCop: sourceTotals.totalCop,
+        },
+      });
+
+      const splitItems = await tx.orderItem.findMany({ where: { tenantId, orderId: splitOrder.id } });
+      const splitSubtotal = splitItems
+        .filter((i) => i.status !== "VOIDED")
+        .reduce((s, i) => s + i.totalPriceCop, 0);
+      const splitTotals = this.computeTotals(splitSubtotal, 0, 0);
+      const updatedSplit = await tx.order.update({
+        where: { id: splitOrder.id },
+        data: { subtotalCop: splitSubtotal, totalCop: splitTotals.totalCop },
+      });
+
+      const updatedSource = await tx.order.findUnique({ where: { id: source.id } });
+
+      return { source: updatedSource ?? source, splitOrder: updatedSplit };
+    });
+
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId: result.source.id,
+      tableId: result.source.tableId,
+      totalCop: result.source.totalCop,
+      paidCop: result.source.paidCop,
+      status: result.source.status,
+    });
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId: result.splitOrder.id,
+      tableId: null,
+      totalCop: result.splitOrder.totalCop,
+      paidCop: result.splitOrder.paidCop,
+      status: result.splitOrder.status,
+    });
+    if (result.source.tableId) {
+      this.realtime.emitToTenant(tenantId, "table:updated", {
+        tableId: result.source.tableId,
+        status: "OCCUPIED",
+        orderId: result.source.id,
+        totalCop: result.source.totalCop,
+      });
+    }
+
+    return { sourceOrder: result.source, splitOrder: result.splitOrder };
   }
 
   async cancel(tenantId: string, orderId: string) {

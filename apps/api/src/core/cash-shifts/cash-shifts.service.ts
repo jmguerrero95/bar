@@ -116,6 +116,13 @@ export class CashShiftsService {
       const discrepancyNequiCop = dto.countedNequiCop - expectedNequiCop;
       const discrepancyCardCop = dto.countedCardCop - expectedCardCop;
 
+      // Voluntary tips collected on paid orders of this shift.
+      const paidOrders = await tx.order.findMany({
+        where: { tenantId, cashShiftId: shift.id, status: "PAID" },
+        select: { tipCop: true },
+      });
+      const tipsCop = paidOrders.reduce((sum, order) => sum + order.tipCop, 0);
+
       return tx.cashShift.update({
         where: { id: shift.id },
         data: {
@@ -125,6 +132,7 @@ export class CashShiftsService {
           expectedCashCop,
           expectedNequiCop,
           expectedCardCop,
+          tipsCop,
           countedCashCop: dto.countedCashCop,
           countedNequiCop: dto.countedNequiCop,
           countedCardCop: dto.countedCardCop,

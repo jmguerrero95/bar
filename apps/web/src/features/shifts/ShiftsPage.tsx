@@ -37,6 +37,8 @@ interface Shift {
 interface ShiftHistory {
   id: string;
   closedAt: string;
+  baseCashCop: number;
+  tipsCop: number;
   openedBy?: { id: string; name: string } | null;
   closedBy?: { id: string; name: string } | null;
   expectedCashCop: number | null;
@@ -474,6 +476,7 @@ export default function ShiftsPage() {
                   <th className="text-left py-2">Responsable</th>
                   <th className="text-right py-2">Esperado</th>
                   <th className="text-right py-2">Contado</th>
+                  <th className="text-right py-2">Propinas</th>
                   <th className="text-right py-2">Cuadre</th>
                   <th className="text-right py-2"></th>
                 </tr>
@@ -493,6 +496,9 @@ export default function ShiftsPage() {
                       </td>
                       <td className="py-2 text-right tabular-nums">{formatCop(exp)}</td>
                       <td className="py-2 text-right tabular-nums">{formatCop(cnt)}</td>
+                      <td className="py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                        {formatCop(h.tipsCop ?? 0)}
+                      </td>
                       <td className="py-2 text-right">
                         {diff === 0 ? (
                           <Badge tone="success">Cuadrado</Badge>
@@ -560,6 +566,12 @@ export default function ShiftsPage() {
           <div className="space-y-3">
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
               Abrió: {detailShift.openedBy?.name ?? "—"} · Cerró: {detailShift.closedBy?.name ?? "—"}
+            </div>
+            <div className="flex items-center justify-between text-sm rounded-xl bg-amber-500/5 border border-amber-500/20 px-3 py-2">
+              <span className="text-zinc-600 dark:text-zinc-300">Propinas voluntarias del turno</span>
+              <span className="font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                {formatCop(detailShift.tipsCop ?? 0)}
+              </span>
             </div>
             <div className="space-y-2">
               {[

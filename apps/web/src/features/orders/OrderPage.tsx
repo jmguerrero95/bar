@@ -15,6 +15,8 @@ import {
   Trash2,
   MessageSquarePlus,
   X,
+  Split,
+  Percent,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -26,6 +28,8 @@ import PaymentModal from "./PaymentModal";
 import PreCheckModal from "./PreCheckModal";
 import MoveTableModal from "./MoveTableModal";
 import MergeTableModal from "./MergeTableModal";
+import DiscountModal from "./DiscountModal";
+import SplitOrderModal from "./SplitOrderModal";
 
 interface OrderItem {
   id: string;
@@ -48,6 +52,10 @@ interface Order {
   table?: { name: string } | null;
   tableName?: string;
   status: string;
+  subtotalCop: number;
+  discountCop: number;
+  discountReason: string | null;
+  tipCop: number;
   totalCop: number;
   paidCop: number;
   items: OrderItem[];
@@ -100,6 +108,8 @@ export default function OrderPage() {
   const [showMove, setShowMove] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [showPreCheck, setShowPreCheck] = useState(false);
+  const [showDiscount, setShowDiscount] = useState(false);
+  const [showSplit, setShowSplit] = useState(false);
 
   async function fetchOrder() {
     try {
@@ -112,6 +122,16 @@ export default function OrderPage() {
         }));
       }
       setOrder(o);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Error");
+    }
+  }
+
+  async function applyTip(tipCop: number) {
+    if (!order) return;
+    try {
+      await api.patch(`/orders/${order.id}/tip`, { tipCop });
+      await fetchOrder();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     }
@@ -230,6 +250,24 @@ export default function OrderPage() {
           >
             <Receipt className="w-4 h-4" />
             Pre-cuenta
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setShowSplit(true)}
+            disabled={order.status !== "OPEN" || activeItems.length === 0}
+          >
+            <Split className="w-4 h-4" />
+            <span className="hidden sm:inline">Dividir</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setShowDiscount(true)}
+            disabled={order.status !== "OPEN" || activeItems.length === 0}
+          >
+            <Percent className="w-4 h-4" />
+            <span className="hidden sm:inline">Descuento</span>
           </Button>
           {order.tableId && order.status === "OPEN" && (
             <>
@@ -462,8 +500,79 @@ export default function OrderPage() {
 
             <div className="border-t border-slate-200 dark:border-slate-800 p-4 space-y-2">
               <div className="flex justify-between text-sm">
-                <span className="text-zinc-500 dark:text-zinc-400">Total consumo</span>
-                <span className="tabular-nums">{formatCop(order.totalCop)}</span>
+                <span className="text-zinc-500 dark:text-zinc-400">Subtotal</span>
+                <span className="tabular-nums">{formatCop(order.subtotalCop)}</span>
+              </div>
+              {order.discountCop > 0 && (
+                <div className="flex justify-between text-sm gap-3">
+                  <div className="min-w-0">
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      Descuento
+                    </span>
+                    {order.discountReason && (
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        {order.discountReason}
+                      </div>
+                    )}
+                  </div>
+                  <span className="tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                    -{formatCop(order.discountCop)}
+                  </span>
+                </div>
+              )}
+              {order.status === "OPEN" && activeItems.length > 0 && (
+                <div className="flex items-center justify-between text-sm gap-2">
+                  <div className="min-w-0">
+                    <span className="text-zinc-500 dark:text-zinc-400">Propina voluntaria</span>
+                    {order.tipCop > 0 && (
+                      <div className="text-[11px] text-amber-600 dark:text-amber-400 tabular-nums">
+                        {formatCop(order.tipCop)}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => applyTip(0)}
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                        order.tipCop === 0
+                          ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                          : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      0%
+                    </button>
+                    <button
+                      onClick={() =>
+                        applyTip(
+                          Math.round(
+                            Math.max(0, order.subtotalCop - order.discountCop) * 0.1,
+                          ),
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                        order.tipCop > 0 &&
+                        order.tipCop ===
+                          Math.round(
+                            Math.max(0, order.subtotalCop - order.discountCop) * 0.1,
+                          )
+                          ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                          : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      10%
+                    </button>
+                  </div>
+                </div>
+              )}
+              {order.tipCop === 0 && order.status !== "OPEN" && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-zinc-500 dark:text-zinc-400">Propina voluntaria</span>
+                  <span className="tabular-nums">{formatCop(order.tipCop)}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center pt-1">
+                <span className="font-semibold">Total</span>
+                <span className="text-lg font-bold tabular-nums">{formatCop(order.totalCop)}</span>
               </div>
               {order.paidCop > 0 && (
                 <div className="flex justify-between text-sm">
@@ -559,6 +668,26 @@ export default function OrderPage() {
         />
       )}
       {showPreCheck && <PreCheckModal order={order} onClose={() => setShowPreCheck(false)} />}
+      {showDiscount && (
+        <DiscountModal
+          order={order}
+          onClose={() => setShowDiscount(false)}
+          onDone={() => {
+            setShowDiscount(false);
+            fetchOrder();
+          }}
+        />
+      )}
+      {showSplit && (
+        <SplitOrderModal
+          order={order}
+          onClose={() => setShowSplit(false)}
+          onDone={() => {
+            setShowSplit(false);
+            fetchOrder();
+          }}
+        />
+      )}
       {showMove && (
         <MoveTableModal
           orderId={order.id}

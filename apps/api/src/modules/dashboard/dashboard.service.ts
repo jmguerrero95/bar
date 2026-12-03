@@ -13,6 +13,9 @@ export class DashboardService {
       return {
         activeShiftId: null,
         paidSalesCop: 0,
+        netSalesCop: 0,
+        tipsCop: 0,
+        discountsTotalCop: 0,
         openTabsCop: 0,
         byMethod: { CASH: 0, NEQUI: 0, CARD: 0, OTHER: 0 },
         expensesCop: 0,
@@ -42,6 +45,22 @@ export class DashboardService {
       where: { tenantId, cashShiftId: shift.id, type: "EXPENSE" },
     });
     const expensesCop = movements.reduce((s, m) => s + m.amountCop, 0);
+
+    const paidOrders = await this.prisma.order.findMany({
+      where: { tenantId, cashShiftId: shift.id, status: "PAID" },
+      select: { tipCop: true },
+    });
+    const tipsCop = paidOrders.reduce((sum, order) => sum + order.tipCop, 0);
+    const netSalesCop = Math.max(0, paidSalesCop - tipsCop);
+
+    const discountedOrders = await this.prisma.order.findMany({
+      where: { tenantId, cashShiftId: shift.id, status: { in: ["OPEN", "PAID"] } },
+      select: { discountCop: true },
+    });
+    const discountsTotalCop = discountedOrders.reduce(
+      (sum, order) => sum + order.discountCop,
+      0,
+    );
 
     const voids = await this.prisma.voidLog.findMany({
       where: { tenantId, createdAt: { gte: shift.openedAt } },
@@ -79,6 +98,9 @@ export class DashboardService {
     return {
       activeShiftId: shift.id,
       paidSalesCop,
+      netSalesCop,
+      tipsCop,
+      discountsTotalCop,
       openTabsCop,
       byMethod,
       expensesCop,

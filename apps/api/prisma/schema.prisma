@@ -210,6 +210,8 @@ model Order {
   status      OrderStatus @default(OPEN)
   subtotalCop Int         @default(0)
   discountCop Int         @default(0)
+  discountReason String?
+  tipCop      Int         @default(0)
   totalCop    Int         @default(0)
   paidCop     Int         @default(0)
   notes       String?
@@ -294,6 +296,7 @@ model CashShift {
   openedAt            DateTime        @default(now())
   closedAt            DateTime?
   baseCashCop         Int             @default(0)
+  tipsCop             Int             @default(0)
 
   // System calculated totals at close (hidden from cashier during blind close)
   expectedCashCop     Int?

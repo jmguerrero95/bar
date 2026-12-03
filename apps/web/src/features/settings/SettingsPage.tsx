@@ -85,6 +85,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   TABLE_ACTIVATED: "Mesa activada",
   TABLE_DEACTIVATED: "Mesa desactivada",
   PRODUCT_PRICE_CHANGED: "Precio actualizado",
+  ORDER_DISCOUNT_APPLIED: "Descuento aplicado",
 };
 
 const DEFAULT_ZONES = ["Salón Principal", "Barra", "Terraza", "VIP"];
@@ -124,6 +125,20 @@ function auditDetail(entry: AuditEntry): string {
     const from = metaString(meta, "from");
     const to = metaString(meta, "to");
     return `${from ? (USER_ROLE_LABELS[from] ?? from) : "—"} → ${to ? (USER_ROLE_LABELS[to] ?? to) : "—"}`;
+  }
+
+  if (entry.action === "ORDER_DISCOUNT_APPLIED") {
+    const orderNumber = metaNumber(meta, "orderNumber");
+    const discountCop = metaNumber(meta, "discountCop");
+    const reason = metaString(meta, "reason");
+    const authorizedByName = metaString(meta, "authorizedByName");
+    const parts = [
+      orderNumber !== null ? `Comanda #${orderNumber}` : "Comanda",
+      discountCop !== null ? formatCop(discountCop) : "—",
+      authorizedByName ? `autorizó ${authorizedByName}` : null,
+      reason ? `motivo: ${reason}` : null,
+    ].filter((part): part is string => Boolean(part));
+    return parts.join(" · ");
   }
 
   if (entry.action === "PIN_CHANGED") {

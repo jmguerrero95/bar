@@ -32,6 +32,9 @@ import { toast } from "sonner";
 interface Summary {
   activeShiftId: string | null;
   paidSalesCop: number;
+  netSalesCop: number;
+  tipsCop: number;
+  discountsTotalCop: number;
   openTabsCop: number;
   expensesCop: number;
   voidsCount: number;
@@ -162,10 +165,12 @@ export default function DashboardPage() {
             <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center">
               <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">Ventas Pagadas</div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">Ventas Netas</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.paidSalesCop ?? 0)}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Recaudado en turno actual</div>
+          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.netSalesCop ?? 0)}</div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+            Recaudado total: {formatCop(summary?.paidSalesCop ?? 0)} · Propinas: {formatCop(summary?.tipsCop ?? 0)}
+          </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center gap-3 mb-2">
@@ -199,6 +204,12 @@ export default function DashboardPage() {
             {summary?.voidsCount ?? 0} {summary?.voidsCount === 1 ? "anulación" : "anulaciones"} en el turno
           </div>
         </Card>
+      </div>
+
+      {/* Tips & discounts mini indicators */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="warning">Propinas del turno: {formatCop(summary?.tipsCop ?? 0)}</Badge>
+        <Badge tone="neutral">Descuentos aplicados: {formatCop(summary?.discountsTotalCop ?? 0)}</Badge>
       </div>
 
       {/* Analytics */}

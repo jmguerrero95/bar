@@ -1,0 +1,135 @@
+import axios from "axios";
+
+export const PLATFORM_TOKEN_KEY = "platform_token";
+export const PLATFORM_USER_KEY = "platform_user";
+
+const platformApi = axios.create({
+  baseURL: "/api/platform",
+  headers: { "Content-Type": "application/json" },
+});
+
+platformApi.interceptors.request.use((config) => {
+  const token = localStorage.getItem(PLATFORM_TOKEN_KEY);
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+function clearPlatformSession() {
+  localStorage.removeItem(PLATFORM_TOKEN_KEY);
+  localStorage.removeItem(PLATFORM_USER_KEY);
+  window.dispatchEvent(new Event("platform:expired"));
+}
+
+platformApi.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    const message =
+      err.response?.data?.message || err.message || "Error de red";
+    const status = err.response?.status;
+    const url: string = err.config?.url ?? "";
+    const isLoginRequest = url.includes("/login");
+
+    if (status === 401 && !isLoginRequest) {
+      clearPlatformSession();
+    }
+
+    return Promise.reject(new Error(message));
+  },
+);
+
+export interface PlatformUser {
+  username: string;
+  role: "SUPER_ADMIN";
+}
+
+export interface PlatformTenant {
+  id: string;
+  name: string;
+  slug: string;
+  status: "TRIAL" | "ACTIVE" | "SUSPENDED";
+  planType: "SMALL" | "MEDIUM" | "LARGE";
+  maxDevices: number;
+  maxStations: number;
+  features: Record<string, boolean> | null;
+  subscriptionEndsAt: string | null;
+  createdAt: string;
+  counts: {
+    users: number;
+    tables: number;
+    products: number;
+    orders: number;
+  };
+  hasOpenShift: boolean;
+}
+
+export interface CreateTenantPayload {
+  name: string;
+  slug: string;
+  planType: "SMALL" | "MEDIUM" | "LARGE";
+  status: "TRIAL" | "ACTIVE";
+  maxDevices: number;
+  maxStations: number;
+  ownerName: string;
+  ownerUsername: string;
+  ownerPassword: string;
+  ownerPin: string;
+  seedTemplate: boolean;
+}
+
+export interface UpdateTenantPayload {
+  name?: string;
+  status?: "TRIAL" | "ACTIVE" | "SUSPENDED";
+  planType?: "SMALL" | "MEDIUM" | "LARGE";
+  maxDevices?: number;
+  maxStations?: number;
+  subscriptionEndsAt?: string | null;
+}
+
+export interface ResetOwnerPayload {
+  password?: string;
+  pin?: string;
+}
+
+export const PLAN_LABELS: Record<PlatformTenant["planType"], string> = {
+  SMALL: "Pequeño",
+  MEDIUM: "Mediano",
+  LARGE: "Grande",
+};
+
+export const STATUS_LABELS: Record<PlatformTenant["status"], string> = {
+  TRIAL: "Prueba",
+  ACTIVE: "Activo",
+  SUSPENDED: "Suspendido",
+};
+
+export const STATUS_TONES: Record<
+  PlatformTenant["status"],
+  "warning" | "success" | "danger"
+> = {
+  TRIAL: "warning",
+  ACTIVE: "success",
+  SUSPENDED: "danger",
+};
+
+export function getPlatformUser(): PlatformUser | null {
+  const raw = localStorage.getItem(PLATFORM_USER_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as PlatformUser;
+  } catch {
+    localStorage.removeItem(PLATFORM_USER_KEY);
+    return null;
+  }
+}
+
+export function setPlatformSession(token: string, user: PlatformUser) {
+  localStorage.setItem(PLATFORM_TOKEN_KEY, token);
+  localStorage.setItem(PLATFORM_USER_KEY, JSON.stringify(user));
+}
+
+export function clearPlatformSessionSafe() {
+  localStorage.removeItem(PLATFORM_TOKEN_KEY);
+  localStorage.removeItem(PLATFORM_USER_KEY);
+}
+
+export default platformApi;
