@@ -214,6 +214,43 @@ describe("OrdersService.voidItem", () => {
       expect.objectContaining({ tableId: "table-1", status: "FREE" }),
     );
   });
+
+  it("auto-cierra la comanda cuando un descuento fijo cubre el saldo restante", async () => {
+    const { service, tx, realtime } = createVoidHarness({
+      order: baseOrder({ discountCop: 10000, totalCop: 0, paidCop: 0 }),
+      item: baseItem({ totalPriceCop: 6000 }),
+      // Quedan 4000 de consumo cubiertos por un descuento fijo de 10000.
+      remainingItems: [{ totalPriceCop: 4000, status: "PENDING" }],
+    });
+
+    const result = await service.voidItem(
+      "tenant-1",
+      "waiter-1",
+      "order-1",
+      "item-1",
+      voidDto,
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: "order-1" },
+      data: expect.objectContaining({
+        subtotalCop: 4000,
+        discountCop: 4000,
+        totalCop: 0,
+        status: "PAID",
+      }),
+    });
+    expect(tx.table.update).toHaveBeenCalledWith({
+      where: { id: "table-1" },
+      data: { status: "FREE" },
+    });
+    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+      "tenant-1",
+      "table:updated",
+      expect.objectContaining({ tableId: "table-1", status: "FREE" }),
+    );
+  });
 });
 
 describe("OrdersService.applyDiscount", () => {
@@ -365,6 +402,50 @@ describe("OrdersService.updateTip", () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(tx.order.update).not.toHaveBeenCalled();
+  });
+
+  it("auto-cierra la comanda y libera la mesa cuando el total iguala lo pagado", async () => {
+    const order = baseOrder({
+      subtotalCop: 5000,
+      totalCop: 5000,
+      paidCop: 5000,
+    });
+    const tx = {
+      order: {
+        findFirst: vi.fn().mockResolvedValue(order),
+        update: vi.fn().mockResolvedValue({
+          ...order,
+          status: "PAID",
+          tipCop: 0,
+          totalCop: 5000,
+        }),
+      },
+      table: {
+        update: vi.fn().mockResolvedValue({}),
+      },
+    };
+    const { service, realtime } = buildService(tx);
+
+    await service.updateTip("tenant-1", "order-1", { tipCop: 0 });
+
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: "order-1" },
+      data: expect.objectContaining({
+        tipCop: 0,
+        totalCop: 5000,
+        status: "PAID",
+        closedAt: expect.any(Date),
+      }),
+    });
+    expect(tx.table.update).toHaveBeenCalledWith({
+      where: { id: "table-1" },
+      data: { status: "FREE" },
+    });
+    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+      "tenant-1",
+      "table:updated",
+      expect.objectContaining({ tableId: "table-1", status: "FREE" }),
+    );
   });
 });
 
@@ -535,5 +616,104 @@ describe("OrdersService.split", () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(tx.orderItem.findMany).not.toHaveBeenCalled();
+  });
+
+  it("auto-cierra la comanda origen cuando el total restante iguala lo pagado", async () => {
+    const source = baseOrder({
+      subtotalCop: 13000,
+      totalCop: 13000,
+      paidCop: 5000,
+    });
+    const itemA = baseItem({
+      id: "item-a",
+      quantity: 2,
+      unitPriceCop: 5000,
+      totalPriceCop: 10000,
+    });
+    const itemB = baseItem({
+      id: "item-b",
+      productId: "product-2",
+      quantity: 1,
+      unitPriceCop: 3000,
+      totalPriceCop: 3000,
+    });
+    const splitCreated = {
+      ...source,
+      id: "split-1",
+      orderNumber: 2,
+      type: "QUICK_BAR",
+      tableId: null,
+      subtotalCop: 0,
+      totalCop: 0,
+    };
+
+    const tx = {
+      order: {
+        findFirst: vi.fn().mockResolvedValue(source),
+        count: vi.fn().mockResolvedValue(1),
+        create: vi.fn().mockResolvedValue(splitCreated),
+        update: vi.fn().mockImplementation(
+          ({ where, data }: { where: { id: string }; data: Partial<OrderRow> }) =>
+            Promise.resolve({
+              ...(where.id === "split-1" ? splitCreated : source),
+              ...data,
+            }),
+        ),
+        findUnique: vi.fn().mockResolvedValue({
+          ...source,
+          subtotalCop: 5000,
+          totalCop: 5000,
+          status: "PAID",
+        }),
+      },
+      orderItem: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([itemA, itemB])
+          .mockResolvedValueOnce([{ ...itemA, quantity: 1, totalPriceCop: 5000 }])
+          .mockResolvedValueOnce([
+            { totalPriceCop: 5000, status: "PENDING" },
+            { totalPriceCop: 3000, status: "PENDING" },
+          ]),
+        update: vi.fn().mockResolvedValue({}),
+        create: vi.fn().mockResolvedValue({}),
+      },
+      table: {
+        update: vi.fn().mockResolvedValue({}),
+      },
+    };
+
+    const { service, realtime } = buildService(tx);
+
+    const result = await service.split("tenant-1", "order-1", {
+      items: [
+        { orderItemId: "item-a", quantity: 1 },
+        { orderItemId: "item-b", quantity: 1 },
+      ],
+    });
+
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: "order-1" },
+      data: expect.objectContaining({
+        subtotalCop: 5000,
+        totalCop: 5000,
+        status: "PAID",
+        closedAt: expect.any(Date),
+      }),
+    });
+    expect(tx.table.update).toHaveBeenCalledWith({
+      where: { id: "table-1" },
+      data: { status: "FREE" },
+    });
+    expect(result.sourceOrder.status).toBe("PAID");
+    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+      "tenant-1",
+      "table:updated",
+      expect.objectContaining({
+        tableId: "table-1",
+        status: "FREE",
+        orderId: null,
+      }),
+    );
   });
 });

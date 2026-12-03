@@ -43,8 +43,12 @@ export default function PreCheckModal({
     order.paidCop > 0 ? `Abonado: ${formatCop(order.paidCop)}` : "",
     order.totalCop - order.paidCop > 0 ? `Saldo: ${formatCop(order.totalCop - order.paidCop)}` : "",
     "",
-    `Propina voluntaria sugerida 10% (Ley 1935/2018): ${formatCop(suggestedTip)}`,
-    `Total con servicio sugerido: ${formatCop(totalWithSuggested)}`,
+    order.tipCop === 0
+      ? `Propina voluntaria sugerida 10% (Ley 1935/2018): ${formatCop(suggestedTip)}`
+      : "",
+    order.tipCop === 0
+      ? `Total con servicio sugerido: ${formatCop(totalWithSuggested)}`
+      : "Incluye propina voluntaria · Ley 1935/2018",
   ]
     .filter(Boolean)
     .join("\n");
@@ -116,17 +120,25 @@ export default function PreCheckModal({
           )}
         </div>
         <div className="border-t border-dashed border-slate-300 dark:border-zinc-700 pt-2 space-y-1">
-          <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Propina sugerida 10%</span>
-            <span className="tabular-nums">{formatCop(suggestedTip)}</span>
-          </div>
-          <div className="flex justify-between text-xs font-semibold">
-            <span>Total con servicio</span>
-            <span className="tabular-nums">{formatCop(totalWithSuggested)}</span>
-          </div>
-          <div className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center pt-1">
-            Propina voluntaria · Ley 1935/2018
-          </div>
+          {order.tipCop === 0 ? (
+            <>
+              <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                <span>Propina sugerida 10%</span>
+                <span className="tabular-nums">{formatCop(suggestedTip)}</span>
+              </div>
+              <div className="flex justify-between text-xs font-semibold">
+                <span>Total con servicio</span>
+                <span className="tabular-nums">{formatCop(totalWithSuggested)}</span>
+              </div>
+              <div className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center pt-1">
+                Propina voluntaria · Ley 1935/2018
+              </div>
+            </>
+          ) : (
+            <div className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center pt-1">
+              Incluye propina voluntaria · Ley 1935/2018
+            </div>
+          )}
         </div>
       </div>
       <div className="flex gap-2">

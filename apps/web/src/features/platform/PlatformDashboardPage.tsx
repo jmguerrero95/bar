@@ -7,6 +7,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  Power,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -66,6 +67,9 @@ export default function PlatformDashboardPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editTenant, setEditTenant] = useState<PlatformTenant | null>(null);
   const [resetTenant, setResetTenant] = useState<PlatformTenant | null>(null);
+  const [statusTenant, setStatusTenant] = useState<PlatformTenant | null>(null);
+  const [statusChanging, setStatusChanging] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [createdInfo, setCreatedInfo] = useState<{
     tenantName: string;
     slug: string;
@@ -135,6 +139,28 @@ export default function PlatformDashboardPage() {
   function logout() {
     clearPlatformSessionSafe();
     navigate("/admin/login", { replace: true });
+  }
+
+  async function applyStatus(
+    tenant: PlatformTenant,
+    status: "ACTIVE" | "SUSPENDED",
+  ) {
+    setStatusChanging(true);
+    setStatusError(null);
+    try {
+      await platformApi.patch(`/tenants/${tenant.id}`, { status });
+      toast.success(
+        status === "SUSPENDED" ? "Local suspendido" : "Local activado",
+      );
+      setStatusTenant(null);
+      await fetchTenants(true);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : "Error al cambiar el estado",
+      );
+    } finally {
+      setStatusChanging(false);
+    }
   }
 
   return (
@@ -275,7 +301,7 @@ export default function PlatformDashboardPage() {
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 dark:bg-zinc-900/60">
                   <tr className="text-zinc-500 dark:text-zinc-400 text-xs uppercase tracking-wide">
@@ -343,12 +369,108 @@ export default function PlatformDashboardPage() {
                             <KeyRound className="w-3.5 h-3.5" />
                             Credenciales
                           </Button>
+                          <Button
+                            variant={
+                              tenant.status === "SUSPENDED" ? "primary" : "danger"
+                            }
+                            size="sm"
+                            disabled={statusChanging}
+                            onClick={() => {
+                              if (tenant.status === "SUSPENDED") {
+                                applyStatus(tenant, "ACTIVE");
+                              } else {
+                                setStatusError(null);
+                                setStatusTenant(tenant);
+                              }
+                            }}
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
+                          </Button>
                         </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {!loading && filtered.length > 0 && (
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filtered.map((tenant) => (
+                <div key={tenant.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{tenant.name}</div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {tenant.slug}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <Badge tone={STATUS_TONES[tenant.status]}>
+                        {STATUS_LABELS[tenant.status]}
+                      </Badge>
+                      {tenant.hasOpenShift && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Turno abierto
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    <div>
+                      Plan:{" "}
+                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                        {PLAN_LABELS[tenant.planType]}
+                      </span>
+                    </div>
+                    <div>
+                      Límites: {tenant.maxDevices} disp. · {tenant.maxStations} est.
+                    </div>
+                    <div>
+                      Uso: {tenant.counts.users} usuarios · {tenant.counts.tables} mesas
+                    </div>
+                    <div>Suscripción: {formatDate(tenant.subscriptionEndsAt)}</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setEditTenant(tenant)}
+                    >
+                      Editar
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setResetTenant(tenant)}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      Credenciales
+                    </Button>
+                    <Button
+                      variant={
+                        tenant.status === "SUSPENDED" ? "primary" : "danger"
+                      }
+                      size="sm"
+                      disabled={statusChanging}
+                      onClick={() => {
+                        if (tenant.status === "SUSPENDED") {
+                          applyStatus(tenant, "ACTIVE");
+                        } else {
+                          setStatusError(null);
+                          setStatusTenant(tenant);
+                        }
+                      }}
+                      className="col-span-2"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </Card>
@@ -386,6 +508,46 @@ export default function PlatformDashboardPage() {
           onClose={() => setResetTenant(null)}
           onSaved={() => fetchTenants(true)}
         />
+      )}
+
+      {statusTenant && (
+        <Modal
+          open={true}
+          onClose={() => {
+            if (!statusChanging) setStatusTenant(null);
+          }}
+          title={`Suspender ${statusTenant.name}`}
+        >
+          <div className="space-y-3">
+            <div className="text-sm text-zinc-600 dark:text-zinc-300">
+              Los usuarios conectados serán expulsados inmediatamente y el
+              local no podrá iniciar sesión hasta que lo actives de nuevo.
+            </div>
+            {statusError && (
+              <div className="text-sm text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
+                {statusError}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setStatusTenant(null)}
+                disabled={statusChanging}
+                className="flex-1"
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => applyStatus(statusTenant, "SUSPENDED")}
+                disabled={statusChanging}
+                className="flex-1"
+              >
+                {statusChanging ? "Suspendiendo..." : "Suspender local"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {createdInfo && (
@@ -733,6 +895,11 @@ function EditTenantModal({
       ? new Date(tenant.subscriptionEndsAt).toISOString().slice(0, 10)
       : "",
   );
+  const [features, setFeatures] = useState<Record<string, boolean>>(() => ({
+    ...(tenant.features ?? {}),
+    inventory: tenant.features?.inventory ?? true,
+    dian: tenant.features?.dian ?? false,
+  }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -748,6 +915,7 @@ function EditTenantModal({
       subscriptionEndsAt: subscriptionEndsAt
         ? new Date(`${subscriptionEndsAt}T23:59:59.000Z`).toISOString()
         : null,
+      features,
     };
     if (payload.name !== undefined && payload.name.length < 2) {
       setError("El nombre debe tener al menos 2 caracteres");
@@ -842,6 +1010,27 @@ function EditTenantModal({
             className={INPUT_CLASS}
             value={subscriptionEndsAt}
             onChange={(e) => setSubscriptionEndsAt(e.target.value)}
+          />
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+            Funciones del local
+          </div>
+          <FeatureSwitch
+            label="Inventario avanzado"
+            description="Descuento de stock por unidad vendida"
+            checked={features.inventory ?? false}
+            onChange={(value) =>
+              setFeatures((current) => ({ ...current, inventory: value }))
+            }
+          />
+          <FeatureSwitch
+            label="Facturación DIAN"
+            description="Facturación electrónica (no incluida en el MVP)"
+            checked={features.dian ?? false}
+            onChange={(value) =>
+              setFeatures((current) => ({ ...current, dian: value }))
+            }
           />
         </div>
         <div className="flex gap-2 pt-1">
@@ -959,5 +1148,45 @@ function ResetOwnerModal({
         </div>
       </form>
     </Modal>
+  );
+}
+
+function FeatureSwitch({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-zinc-900 px-3 py-2.5 cursor-pointer">
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+          {description}
+        </span>
+      </span>
+      <span
+        className={`relative w-11 h-6 shrink-0 rounded-full transition ${
+          checked ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="sr-only"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span
+          className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition ${
+            checked ? "translate-x-5" : ""
+          }`}
+        />
+      </span>
+    </label>
   );
 }

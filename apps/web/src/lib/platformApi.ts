@@ -83,6 +83,7 @@ export interface UpdateTenantPayload {
   maxDevices?: number;
   maxStations?: number;
   subscriptionEndsAt?: string | null;
+  features?: Record<string, boolean>;
 }
 
 export interface ResetOwnerPayload {

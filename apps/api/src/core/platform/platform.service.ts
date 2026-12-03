@@ -12,6 +12,7 @@ import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 import {
   PlatformLoginDto,
   CreateTenantDto,
@@ -78,17 +79,13 @@ export class PlatformService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   private safeEqual(a: string, b: string): boolean {
-    const bufferA = Buffer.from(a);
-    const bufferB = Buffer.from(b);
-    if (bufferA.length !== bufferB.length) {
-      // Keep a constant-time comparison even when lengths differ.
-      crypto.timingSafeEqual(bufferA, bufferA);
-      return false;
-    }
-    return crypto.timingSafeEqual(bufferA, bufferB);
+    const hashA = crypto.createHash("sha256").update(a).digest();
+    const hashB = crypto.createHash("sha256").update(b).digest();
+    return crypto.timingSafeEqual(hashA, hashB);
   }
 
   async login(dto: PlatformLoginDto) {
@@ -268,7 +265,13 @@ export class PlatformService {
     }
     if (dto.features !== undefined) data.features = dto.features;
 
-    return this.prisma.tenant.update({ where: { id }, data });
+    const updated = await this.prisma.tenant.update({ where: { id }, data });
+
+    if (dto.status === "SUSPENDED") {
+      this.realtime.disconnectTenant(id);
+    }
+
+    return updated;
   }
 
   async resetOwnerCredentials(tenantId: string, dto: ResetOwnerCredentialsDto) {

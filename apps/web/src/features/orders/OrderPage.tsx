@@ -255,7 +255,12 @@ export default function OrderPage() {
             variant="secondary"
             size="sm"
             onClick={() => setShowSplit(true)}
-            disabled={order.status !== "OPEN" || activeItems.length === 0}
+            disabled={
+              order.status !== "OPEN" ||
+              activeItems.length === 0 ||
+              activeItems.reduce((sum, item) => sum + item.quantity, 0) <= 1
+            }
+            title="Se requieren al menos 2 unidades para dividir"
           >
             <Split className="w-4 h-4" />
             <span className="hidden sm:inline">Dividir</span>
@@ -564,7 +569,7 @@ export default function OrderPage() {
                   </div>
                 </div>
               )}
-              {order.tipCop === 0 && order.status !== "OPEN" && (
+              {order.tipCop > 0 && order.status !== "OPEN" && (
                 <div className="flex justify-between text-sm">
                   <span className="text-zinc-500 dark:text-zinc-400">Propina voluntaria</span>
                   <span className="tabular-nums">{formatCop(order.tipCop)}</span>
@@ -672,9 +677,18 @@ export default function OrderPage() {
         <DiscountModal
           order={order}
           onClose={() => setShowDiscount(false)}
-          onDone={() => {
+          onDone={async () => {
             setShowDiscount(false);
-            fetchOrder();
+            await fetchOrder();
+            try {
+              const res = await api.get(`/orders/${id}`);
+              if (res.data.status === "PAID") {
+                toast.success("Comanda cerrada por cortesía");
+                navigate("/");
+              }
+            } catch {
+              /* ignore */
+            }
           }}
         />
       )}

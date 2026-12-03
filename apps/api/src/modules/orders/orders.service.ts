@@ -432,7 +432,8 @@ export class OrdersService {
         throw new ConflictException("No puedes anular un ítem que ya fue cubierto por pagos registrados");
       }
 
-      const autoClose = paidCop > 0 && newTotal <= paidCop;
+      const autoClose =
+        (subtotal > 0 && newTotal === 0) || (paidCop > 0 && newTotal <= paidCop);
 
       await tx.orderItem.update({ where: { id: itemId }, data: { status: "VOIDED" } });
       const voidLog = await tx.voidLog.create({
@@ -462,6 +463,7 @@ export class OrdersService {
           discountCop: effectiveDiscount,
           tipCop: effectiveTip,
           totalCop: newTotal,
+          ...(subtotal === 0 ? { discountReason: null } : {}),
           ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
         },
       });
@@ -526,10 +528,25 @@ export class OrdersService {
         throw new ConflictException("La propina no puede reducir el total por debajo de lo ya pagado");
       }
 
-      return tx.order.update({
+      const autoClose = order.paidCop > 0 && totalCop <= order.paidCop;
+
+      const updated = await tx.order.update({
         where: { id: orderId },
-        data: { tipCop: dto.tipCop, totalCop },
+        data: {
+          tipCop: dto.tipCop,
+          totalCop,
+          ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
+        },
       });
+
+      if (autoClose && order.tableId) {
+        await tx.table.update({
+          where: { id: order.tableId },
+          data: { status: "FREE" },
+        });
+      }
+
+      return updated;
     });
 
     this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
@@ -542,9 +559,9 @@ export class OrdersService {
     if (updated.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: updated.tableId,
-        status: "OCCUPIED",
-        orderId,
-        totalCop: updated.totalCop,
+        status: updated.status === "PAID" ? "FREE" : "OCCUPIED",
+        orderId: updated.status === "PAID" ? null : orderId,
+        totalCop: updated.status === "PAID" ? 0 : updated.totalCop,
       });
     }
 
@@ -612,7 +629,7 @@ export class OrdersService {
         where: { id: orderId },
         data: {
           discountCop,
-          discountReason: dto.reason,
+          discountReason: discountCop === 0 ? null : dto.reason,
           tipCop: effectiveTip,
           totalCop: newTotal,
           ...(autoClose ? { status: "PAID", closedAt: new Date() } : {}),
@@ -761,6 +778,8 @@ export class OrdersService {
       if (sourceTotals.totalCop < source.paidCop) {
         throw new ConflictException("La división dejaría la comanda original por debajo de lo ya pagado");
       }
+      const sourceAutoClose =
+        source.paidCop > 0 && sourceTotals.totalCop <= source.paidCop;
 
       await tx.order.update({
         where: { id: source.id },
@@ -769,8 +788,16 @@ export class OrdersService {
           discountCop: sourceTotals.effectiveDiscount,
           tipCop: sourceTotals.effectiveTip,
           totalCop: sourceTotals.totalCop,
+          ...(sourceAutoClose ? { status: "PAID", closedAt: new Date() } : {}),
         },
       });
+
+      if (sourceAutoClose && source.tableId) {
+        await tx.table.update({
+          where: { id: source.tableId },
+          data: { status: "FREE" },
+        });
+      }
 
       const splitItems = await tx.orderItem.findMany({ where: { tenantId, orderId: splitOrder.id } });
       const splitSubtotal = splitItems
@@ -784,7 +811,7 @@ export class OrdersService {
 
       const updatedSource = await tx.order.findUnique({ where: { id: source.id } });
 
-      return { source: updatedSource ?? source, splitOrder: updatedSplit };
+      return { source: updatedSource ?? source, splitOrder: updatedSplit, sourceAutoClose };
     });
 
     this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
@@ -804,9 +831,9 @@ export class OrdersService {
     if (result.source.tableId) {
       this.realtime.emitToTenant(tenantId, "table:updated", {
         tableId: result.source.tableId,
-        status: "OCCUPIED",
-        orderId: result.source.id,
-        totalCop: result.source.totalCop,
+        status: result.sourceAutoClose ? "FREE" : "OCCUPIED",
+        orderId: result.sourceAutoClose ? null : result.source.id,
+        totalCop: result.sourceAutoClose ? 0 : result.source.totalCop,
       });
     }
 

@@ -55,4 +55,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   emitToTenant(tenantId: string, event: string, payload: unknown) {
     this.server.to(`tenant:${tenantId}`).emit(event, payload);
   }
+
+  disconnectTenant(tenantId: string) {
+    this.server?.in(`tenant:${tenantId}`).disconnectSockets(true);
+  }
 }

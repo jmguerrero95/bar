@@ -193,6 +193,16 @@ export default function ShiftsPage() {
   if (loading) return <div className="p-4 text-zinc-400">Cargando...</div>;
 
   const declaredTotal = (Number(countedCash) || 0) + (Number(countedNequi) || 0) + (Number(countedCard) || 0);
+  const detailTotalRecaudado = detailShift
+    ? Math.max(
+        0,
+        (detailShift.expectedCashCop ?? 0) -
+          detailShift.baseCashCop +
+          (detailShift.expectedNequiCop ?? 0) +
+          (detailShift.expectedCardCop ?? 0),
+      )
+    : 0;
+  const detailNetSales = Math.max(0, detailTotalRecaudado - (detailShift?.tipsCop ?? 0));
 
   const shiftContent = !canOpen ? (
     <Card className="max-w-lg mx-auto p-8 text-center space-y-3">
@@ -567,11 +577,38 @@ export default function ShiftsPage() {
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
               Abrió: {detailShift.openedBy?.name ?? "—"} · Cerró: {detailShift.closedBy?.name ?? "—"}
             </div>
-            <div className="flex items-center justify-between text-sm rounded-xl bg-amber-500/5 border border-amber-500/20 px-3 py-2">
-              <span className="text-zinc-600 dark:text-zinc-300">Propinas voluntarias del turno</span>
-              <span className="font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                {formatCop(detailShift.tipsCop ?? 0)}
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-3 py-2">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Propinas voluntarias del turno
+                </div>
+                <div className="font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                  {formatCop(detailShift.tipsCop ?? 0)}
+                </div>
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  A repartir entre el equipo
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-slate-800 px-3 py-2">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Total recaudado (sin base)
+                </div>
+                <div className="font-bold tabular-nums">{formatCop(detailTotalRecaudado)}</div>
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Incluye ventas y propinas
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 px-3 py-2">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Venta neta estimada
+                </div>
+                <div className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {formatCop(detailNetSales)}
+                </div>
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Ventas sin propinas
+                </div>
+              </div>
             </div>
             <div className="space-y-2">
               {[

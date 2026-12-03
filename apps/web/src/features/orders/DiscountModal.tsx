@@ -46,14 +46,22 @@ export default function DiscountModal({
 
   useEffect(() => {
     function handler(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (isTyping) return;
       if (e.key >= "0" && e.key <= "9") {
         setPin((p) => (p.length < 6 ? p + e.key : p));
       } else if (e.key === "Backspace") {
         setPin((p) => p.slice(0, -1));
       } else if (e.key === "Enter" && pin.length >= 4) {
         submit();
-      } else if (e.key === "Escape") {
-        onClose();
       }
     }
     window.addEventListener("keydown", handler);
