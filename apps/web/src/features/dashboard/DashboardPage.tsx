@@ -36,6 +36,9 @@ interface Summary {
   byRegister?: { registerId: string; registerName: string; shiftId: string; paidSalesCop: number }[];
   paidSalesCop: number;
   netSalesCop: number;
+  cogsCop?: number;
+  grossProfitCop?: number;
+  grossMarginPct?: number;
   tipsCop: number;
   discountsTotalCop: number;
   openTabsCop: number;
@@ -218,6 +221,10 @@ export default function DashboardPage() {
 
       {/* Tips & discounts mini indicators */}
       <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="success">
+          Utilidad bruta: {formatCop(summary?.grossProfitCop ?? 0)} ({summary?.grossMarginPct ?? 0}%)
+        </Badge>
+        <Badge tone="neutral">Costo inventario (COGS): {formatCop(summary?.cogsCop ?? 0)}</Badge>
         <Badge tone="warning">Propinas del turno: {formatCop(summary?.tipsCop ?? 0)}</Badge>
         <Badge tone="neutral">Descuentos aplicados: {formatCop(summary?.discountsTotalCop ?? 0)}</Badge>
         {(summary?.byRegister?.length ?? 0) >= 2 &&

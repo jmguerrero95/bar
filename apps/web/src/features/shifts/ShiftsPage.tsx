@@ -45,6 +45,23 @@ interface RegisterInfo {
   isActive: boolean;
 }
 
+interface BottleTarget {
+  productId: string;
+  name: string;
+  categoryName: string;
+}
+
+interface ShiftBottleCountRow {
+  id: string;
+  productId: string;
+  expectedStock: number;
+  countedStock: number;
+  discrepancyUnits: number;
+  discrepancyCostCop: number;
+  discrepancySaleCop: number;
+  product: { id: string; name: string };
+}
+
 interface ShiftHistory {
   id: string;
   closedAt: string;
@@ -63,6 +80,7 @@ interface ShiftHistory {
   discrepancyCashCop: number | null;
   discrepancyNequiCop: number | null;
   discrepancyCardCop: number | null;
+  bottleCounts?: ShiftBottleCountRow[];
   notes: string | null;
 }
 
@@ -108,6 +126,8 @@ export default function ShiftsPage() {
   const [detailShift, setDetailShift] = useState<ShiftHistory | null>(null);
   const [hasThermalCashierPrinter, setHasThermalCashierPrinter] = useState(false);
   const [printingZ, setPrintingZ] = useState(false);
+  const [bottleTargets, setBottleTargets] = useState<BottleTarget[]>([]);
+  const [bottleDrafts, setBottleDrafts] = useState<Record<string, string>>({});
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
   const isOwner = user?.role === "OWNER";
@@ -176,12 +196,22 @@ export default function ShiftsPage() {
     fetchHistory();
   }, [fetchActive, fetchOpenOrders, fetchHistory]);
 
+  const fetchBottleTargets = useCallback(async () => {
+    try {
+      const res = await api.get("/shifts/bottle-targets");
+      setBottleTargets((res.data ?? []) as BottleTarget[]);
+    } catch {
+      setBottleTargets([]);
+    }
+  }, []);
+
   useEffect(() => {
     fetchActive(true);
     fetchHistory();
     fetchOpenOrders();
     fetchPrintersStatus();
-  }, [activeBranchId, fetchActive, fetchHistory, fetchOpenOrders, fetchPrintersStatus]);
+    fetchBottleTargets();
+  }, [activeBranchId, fetchActive, fetchHistory, fetchOpenOrders, fetchPrintersStatus, fetchBottleTargets]);
 
   useSocketEvent("order:updated", refreshAll);
   useSocketEvent("table:updated", refreshAll);
@@ -236,18 +266,27 @@ export default function ShiftsPage() {
   async function closeShift() {
     setShowConfirm(false);
     try {
+      const bottleCounts = bottleTargets
+        .filter((bt) => (bottleDrafts[bt.productId] ?? "").trim() !== "")
+        .map((bt) => ({
+          productId: bt.productId,
+          countedStock: Math.max(0, Math.trunc(Number(bottleDrafts[bt.productId]) || 0)),
+        }));
+
       const res = await api.post("/shifts/close", {
         ...(activeRegisterShift ? { cashRegisterId: activeRegisterShift.cashRegisterId } : {}),
         countedCashCop: Number(countedCash) || 0,
         countedNequiCop: Number(countedNequi) || 0,
         countedCardCop: Number(countedCard) || 0,
         notes,
+        ...(bottleCounts.length > 0 ? { bottleCounts } : {}),
       });
       setResult(res.data);
       setCountedCash("");
       setCountedNequi("");
       setCountedCard("");
       setNotes("");
+      setBottleDrafts({});
       toast.success("Turno cerrado");
       fetchActive();
       fetchHistory();
@@ -597,6 +636,40 @@ export default function ShiftsPage() {
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
               />
             </div>
+
+            {bottleTargets.length > 0 && (
+              <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
+                <div className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
+                  Conteo Ciego de Botellas Clave
+                </div>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Cuenta las botellas físicas cerradas en barra (el esperado permanece oculto).
+                </div>
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {bottleTargets.map((bt) => (
+                    <div
+                      key={bt.productId}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="truncate font-medium">{bt.name}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="0"
+                        value={bottleDrafts[bt.productId] ?? ""}
+                        onChange={(e) =>
+                          setBottleDrafts((prev) => ({
+                            ...prev,
+                            [bt.productId]: e.target.value,
+                          }))
+                        }
+                        className="w-20 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs tabular-nums text-right"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex justify-between text-sm border-t border-slate-200 dark:border-slate-800 pt-3">
               <span className="text-zinc-500 dark:text-zinc-400">Total declarado</span>
               <span className="font-bold tabular-nums">{formatCop(declaredTotal)}</span>
@@ -855,6 +928,48 @@ export default function ShiftsPage() {
             {detailShift.notes && (
               <div className="text-xs text-zinc-500 dark:text-zinc-400">
                 Notas: {detailShift.notes}
+              </div>
+            )}
+            {detailShift.bottleCounts && detailShift.bottleCounts.length > 0 && (
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 p-3 space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  Cuadre de Botellas Clave
+                </div>
+                <div className="space-y-1.5">
+                  {detailShift.bottleCounts.map((bc) => (
+                    <div
+                      key={bc.id}
+                      className="flex items-center justify-between text-xs border-b border-slate-100 dark:border-zinc-800 pb-1 last:border-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{bc.product.name}</div>
+                        <div className="text-[11px] text-zinc-500 tabular-nums">
+                          Esp: {bc.expectedStock} · Cont: {bc.countedStock}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <div
+                          className={
+                            bc.discrepancyUnits < 0
+                              ? "text-rose-500 font-bold"
+                              : bc.discrepancyUnits > 0
+                                ? "text-amber-500 font-semibold"
+                                : "text-emerald-500 font-semibold"
+                          }
+                        >
+                          {bc.discrepancyUnits > 0 ? "+" : ""}
+                          {bc.discrepancyUnits} bot.
+                        </div>
+                        {bc.discrepancyUnits < 0 && (
+                          <div className="text-[10px] text-rose-500">
+                            Costo: {formatCop(Math.abs(bc.discrepancyCostCop))} · Venta:{" "}
+                            {formatCop(Math.abs(bc.discrepancySaleCop))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             <div className="flex gap-2">

@@ -357,10 +357,42 @@ export class PrintingService {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, tenantId, branchId },
       include: {
-        tenant: { select: { name: true } },
-        branch: { select: { name: true, city: true, address: true, phone: true } },
+        tenant: {
+          select: {
+            name: true,
+            dianEnabled: true,
+            dianLegalName: true,
+            dianNit: true,
+            dianTaxType: true,
+            dianTaxRate: true,
+            dianResolution: true,
+            dianResolutionDate: true,
+            dianRangeFrom: true,
+            dianRangeTo: true,
+          },
+        },
+        branch: {
+          select: {
+            name: true,
+            city: true,
+            address: true,
+            phone: true,
+            dianEnabled: true,
+            dianLegalName: true,
+            dianNit: true,
+            dianTaxType: true,
+            dianTaxRate: true,
+            dianResolution: true,
+            dianResolutionDate: true,
+            dianRangeFrom: true,
+            dianRangeTo: true,
+          },
+        },
         table: { select: { name: true } },
         waiter: { select: { name: true } },
+        customer: {
+          select: { docType: true, docNumber: true, name: true },
+        },
         items: {
           where: { status: { not: "VOIDED" } },
           include: { product: { select: { name: true } } },
@@ -373,6 +405,14 @@ export class PrintingService {
 
     const netTotal = Math.max(0, order.subtotalCop - order.discountCop);
     const suggestedTipCop = order.tipCop === 0 ? Math.round(netTotal * 0.1) : 0;
+    const useBranchFiscal = order.branch.dianEnabled;
+    const dianTaxType = useBranchFiscal ? order.branch.dianTaxType : order.tenant.dianTaxType;
+    const dianTaxRate =
+      dianTaxType === "EXEMPT"
+        ? 0
+        : useBranchFiscal
+          ? order.branch.dianTaxRate
+          : order.tenant.dianTaxRate;
 
     return this.createAndDispatch(tenantId, branchId, printer, kind, {
       tenantName: order.tenant.name,
@@ -389,6 +429,25 @@ export class PrintingService {
       suggestedTipCop,
       totalCop: order.totalCop,
       paidCop: order.paidCop,
+      dianStatus: order.dianStatus,
+      dianNumber: order.dianNumber,
+      dianCude: order.dianCude,
+      dianQrCode: order.dianQrCode,
+      dianIssuedAt: order.dianIssuedAt?.toISOString() ?? null,
+      dianLegalName:
+        order.branch.dianLegalName || order.tenant.dianLegalName || order.tenant.name,
+      dianNit: order.branch.dianNit || order.tenant.dianNit || null,
+      dianTaxType,
+      dianTaxRate,
+      dianResolution: order.branch.dianResolution || order.tenant.dianResolution || null,
+      dianResolutionDate:
+        (order.branch.dianResolutionDate ?? order.tenant.dianResolutionDate)?.toISOString() ??
+        null,
+      dianRangeFrom: order.branch.dianRangeFrom ?? order.tenant.dianRangeFrom ?? null,
+      dianRangeTo: order.branch.dianRangeTo ?? order.tenant.dianRangeTo ?? null,
+      customerName: order.customer?.name ?? "Consumidor Final",
+      customerDocType: order.customer?.docType ?? "CC",
+      customerDocNumber: order.customer?.docNumber ?? "222222222222",
       items: order.items.map((item) => ({
         name: item.product.name,
         quantity: item.quantity,

@@ -1,6 +1,12 @@
-import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  Optional,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { DianService } from "../dian/dian.service";
 import { PaymentMethod, SOCKET_EVENTS } from "@app/shared";
 import { CreatePaymentsDto } from "./payments.dto";
 
@@ -9,6 +15,7 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    @Optional() private readonly dian?: DianService,
   ) {}
 
   async create(
@@ -116,12 +123,53 @@ export class PaymentsService {
         });
       }
 
+      let targetCustomerId = order.customerId;
+      if (dto.customerId) {
+        const existingCustomer = await tx.customer.findFirst({
+          where: { id: dto.customerId, tenantId },
+          select: { id: true },
+        });
+        if (!existingCustomer) {
+          throw new BadRequestException("Cliente seleccionado no existe en este local");
+        }
+        targetCustomerId = existingCustomer.id;
+      } else if (dto.customer) {
+        const docType = dto.customer.docType ?? "CC";
+        const docNumber = dto.customer.docNumber.trim();
+        const upsertedCustomer = await tx.customer.upsert({
+          where: {
+            tenantId_docType_docNumber: {
+              tenantId,
+              docType,
+              docNumber,
+            },
+          },
+          create: {
+            tenantId,
+            docType,
+            docNumber,
+            name: dto.customer.name.trim(),
+            email: dto.customer.email?.trim() || null,
+            phone: dto.customer.phone?.trim() || null,
+            address: dto.customer.address?.trim() || null,
+          },
+          update: {
+            name: dto.customer.name.trim(),
+            email: dto.customer.email !== undefined ? dto.customer.email.trim() || null : undefined,
+            phone: dto.customer.phone !== undefined ? dto.customer.phone.trim() || null : undefined,
+            address: dto.customer.address !== undefined ? dto.customer.address.trim() || null : undefined,
+          },
+        });
+        targetCustomerId = upsertedCustomer.id;
+      }
+
       const newPaid = order.paidCop + totalPaid;
       const close = newPaid >= order.totalCop;
       await tx.order.update({
         where: { id: orderId },
         data: {
           paidCop: newPaid,
+          customerId: targetCustomerId,
           status: close ? "PAID" : "OPEN",
           closedAt: close ? new Date() : null,
         },
@@ -152,6 +200,12 @@ export class PaymentsService {
         status: "FREE",
         orderId: null,
         totalCop: 0,
+      });
+    }
+
+    if (close && this.dian) {
+      void this.dian.syncOrderToDian(orderId).catch((err) => {
+        console.error("[PaymentsService] Error en emisión asíncrona DIAN", err);
       });
     }
 

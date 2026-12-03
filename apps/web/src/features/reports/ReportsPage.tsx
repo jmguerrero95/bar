@@ -29,15 +29,19 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { PageLoader } from "../../components/ui/Skeleton";
+import { PurchasesTab } from "./components/PurchasesTab";
 
 type Preset = "today" | "yesterday" | "7d" | "month" | "lastMonth" | "custom";
-type ReportSubTab = "products" | "staff" | "tips";
+type ReportSubTab = "products" | "staff" | "tips" | "purchases";
 type ExportDataset = "sales" | "shifts" | "staff" | "voids";
 
 interface OverviewResponse {
   range: { from: string; to: string };
   kpis: {
     netSalesCop: number;
+    cogsCop?: number;
+    grossProfitCop?: number;
+    grossMarginPct?: number;
     grossCollectedCop: number;
     tipsCop: number;
     discountsCop: number;
@@ -55,7 +59,14 @@ interface OverviewResponse {
   }[];
   byMethod: Record<string, number>;
   byCategory: { categoryName: string; quantity: number; totalCop: number }[];
-  topProducts: { productName: string; categoryName: string; quantity: number; totalCop: number }[];
+  topProducts: {
+    productName: string;
+    categoryName: string;
+    quantity: number;
+    totalCop: number;
+    costCop?: number;
+    marginPct?: number;
+  }[];
 }
 
 interface StaffRow {
@@ -485,6 +496,43 @@ export default function ReportsPage() {
         </Card>
       </div>
 
+      {/* Rentabilidad Real (COGS & Utilidad Bruta) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print-card">
+        <Card className="p-3 sm:p-4">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+            Costo de Inventario Vendido (COGS)
+          </div>
+          <div className="text-lg sm:text-xl font-bold tabular-nums">
+            {formatCop(kpis?.cogsCop ?? 0)}
+          </div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Basado en costo promedio ponderado histórico
+          </div>
+        </Card>
+        <Card className="p-3 sm:p-4">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+            Utilidad Bruta Real
+          </div>
+          <div className="text-lg sm:text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {formatCop(kpis?.grossProfitCop ?? 0)}
+          </div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Ventas Netas menos costo de mercancía
+          </div>
+        </Card>
+        <Card className="p-3 sm:p-4">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+            Margen Bruto Real
+          </div>
+          <div className="text-lg sm:text-xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+            {kpis?.grossMarginPct ?? 0}%
+          </div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Rentabilidad porcentual sobre ventas netas
+          </div>
+        </Card>
+      </div>
+
       {/* Serie diaria + Métodos + Categorías */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 print-card">
         <Card className="lg:col-span-7 p-4 no-print">
@@ -577,6 +625,7 @@ export default function ReportsPage() {
               ["products", "Top Productos"],
               ["staff", "Desempeño del Equipo"],
               ["tips", "Propinas"],
+              ["purchases", "Compras y Proveedores"],
             ] as [ReportSubTab, string][]
           ).map(([id, label]) => (
             <button
@@ -603,6 +652,8 @@ export default function ReportsPage() {
                   <th className="text-left py-2 px-2">Producto</th>
                   <th className="text-left py-2 px-2">Categoría</th>
                   <th className="text-right py-2 px-2">Unidades</th>
+                  <th className="text-right py-2 px-2">Costo</th>
+                  <th className="text-right py-2 px-2">Margen</th>
                   <th className="text-right py-2 pl-2">Total</th>
                 </tr>
               </thead>
@@ -615,12 +666,20 @@ export default function ReportsPage() {
                       <Badge tone="neutral">{p.categoryName}</Badge>
                     </td>
                     <td className="py-2 px-2 text-right tabular-nums">{p.quantity}</td>
+                    <td className="py-2 px-2 text-right tabular-nums text-zinc-500">
+                      {formatCop(p.costCop ?? 0)}
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums">
+                      <Badge tone={(p.marginPct ?? 0) >= 40 ? "success" : "neutral"}>
+                        {p.marginPct ?? 0}%
+                      </Badge>
+                    </td>
                     <td className="py-2 pl-2 text-right font-bold tabular-nums">{formatCop(p.totalCop)}</td>
                   </tr>
                 ))}
                 {(overview?.topProducts.length ?? 0) === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-xs">
+                    <td colSpan={7} className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-xs">
                       Sin ventas en el periodo seleccionado
                     </td>
                   </tr>
@@ -737,6 +796,8 @@ export default function ReportsPage() {
             </div>
           </div>
         )}
+
+        {subTab === "purchases" && <PurchasesTab branchId={branchFilter} />}
       </Card>
 
       {/* Consolidado completo para impresión / PDF */}

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Printer, X } from "lucide-react";
+import { CheckCircle2, FileCheck2, Loader2, Printer, Search, UserCheck, X } from "lucide-react";
 import api from "../../lib/api";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
 import { Button } from "../../components/ui/Button";
+import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
 import { toast } from "sonner";
 
@@ -11,6 +12,28 @@ interface OpenShiftOption {
   id: string;
   cashRegisterId: string;
   cashRegister?: { id: string; name: string } | null;
+}
+
+interface DianStatusSummary {
+  enabled: boolean;
+  configured: boolean;
+  environment: string;
+}
+
+interface CustomerOption {
+  id: string;
+  docType: "CC" | "NIT" | "CE" | "PASAPORTE";
+  docNumber: string;
+  name: string;
+  email: string | null;
+}
+
+interface DianOrderEvent {
+  orderId: string;
+  dianStatus: string;
+  dianNumber: string | null;
+  dianCude: string | null;
+  dianError: string | null;
 }
 
 export default function PaymentModal({
@@ -49,6 +72,18 @@ export default function PaymentModal({
   const [paidResult, setPaidResult] = useState<{ changeCop: number } | null>(null);
   const [printingReceipt, setPrintingReceipt] = useState(false);
 
+  // V2.0: DIAN & Customer billing state
+  const [dianEnabled, setDianEnabled] = useState(false);
+  const [withCustomer, setWithCustomer] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customerResults, setCustomerResults] = useState<CustomerOption[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [docType, setDocType] = useState<"CC" | "NIT" | "CE" | "PASAPORTE">("CC");
+  const [docNumber, setDocNumber] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [dianResult, setDianResult] = useState<DianOrderEvent | null>(null);
+
   const checkPrinters = useCallback(() => {
     api
       .get("/printers")
@@ -81,9 +116,45 @@ export default function PaymentModal({
         /* ignore */
       });
     checkPrinters();
+    api
+      .get("/dian/status")
+      .then((res) => {
+        const d = res.data as DianStatusSummary;
+        setDianEnabled(Boolean(d?.enabled));
+      })
+      .catch(() => setDianEnabled(false));
   }, [order.cashShiftId, checkPrinters]);
 
+  useEffect(() => {
+    if (!dianEnabled || !withCustomer) return;
+    const term = customerSearch.trim();
+    if (term.length < 2) {
+      setCustomerResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .get(`/customers?search=${encodeURIComponent(term)}`)
+        .then((res) => setCustomerResults((res.data ?? []) as CustomerOption[]))
+        .catch(() => setCustomerResults([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [dianEnabled, withCustomer, customerSearch]);
+
   useSocketEvent("printer:status", checkPrinters);
+  useSocketEvent("dian:updated", (payload: unknown) => {
+    if (typeof payload !== "object" || payload === null) return;
+    const ev = payload as Partial<DianOrderEvent>;
+    if (ev.orderId === order.id && typeof ev.dianStatus === "string") {
+      setDianResult({
+        orderId: ev.orderId,
+        dianStatus: ev.dianStatus,
+        dianNumber: typeof ev.dianNumber === "string" ? ev.dianNumber : null,
+        dianCude: typeof ev.dianCude === "string" ? ev.dianCude : null,
+        dianError: typeof ev.dianError === "string" ? ev.dianError : null,
+      });
+    }
+  });
 
   async function applyTip(nextTip: number) {
     setTipLoading(true);
@@ -219,9 +290,32 @@ export default function PaymentModal({
       const payload: {
         cashRegisterId?: string;
         payments: { method: string; amountCop: number }[];
+        customerId?: string;
+        customer?: {
+          docType: "CC" | "NIT" | "CE" | "PASAPORTE";
+          docNumber: string;
+          name: string;
+          email?: string;
+        };
       } = { payments };
       if (openShifts.length >= 2 && cashRegisterId) {
         payload.cashRegisterId = cashRegisterId;
+      }
+      if (dianEnabled && withCustomer) {
+        if (selectedCustomerId) {
+          payload.customerId = selectedCustomerId;
+        } else {
+          if (docNumber.trim().length < 4 || customerName.trim().length < 2) {
+            setError("Ingresa el documento y nombre del cliente para la factura electrónica");
+            return;
+          }
+          payload.customer = {
+            docType,
+            docNumber: docNumber.trim(),
+            name: customerName.trim(),
+            email: customerEmail.trim() || undefined,
+          };
+        }
       }
 
       const res = await api.post(`/orders/${order.id}/payments`, payload);
@@ -232,7 +326,16 @@ export default function PaymentModal({
         toast.success("Pago registrado");
       }
 
-      if (res.data?.status === "PAID" && hasThermalPrinter) {
+      if (res.data?.status === "PAID" && (hasThermalPrinter || dianEnabled)) {
+        if (dianEnabled) {
+          setDianResult({
+            orderId: order.id,
+            dianStatus: res.data?.dianStatus ?? "PENDING",
+            dianNumber: res.data?.dianNumber ?? null,
+            dianCude: res.data?.dianCude ?? null,
+            dianError: res.data?.dianError ?? null,
+          });
+        }
         setPaidResult({ changeCop });
         return;
       }
@@ -265,16 +368,48 @@ export default function PaymentModal({
               </div>
             )}
           </div>
+          {dianEnabled && dianResult && (
+            <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-left space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1.5">
+                  <FileCheck2 className="w-4 h-4 text-amber-500" />
+                  Factura Electrónica DIAN
+                </span>
+                {dianResult.dianStatus === "ISSUED" ? (
+                  <Badge tone="success">Emitida {dianResult.dianNumber ?? ""}</Badge>
+                ) : dianResult.dianStatus === "FAILED" ? (
+                  <Badge tone="danger">Requiere revisión</Badge>
+                ) : (
+                  <Badge tone="warning">
+                    <span className="inline-flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Emitiendo ante DIAN...
+                    </span>
+                  </Badge>
+                )}
+              </div>
+              {dianResult.dianCude && (
+                <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 break-all">
+                  CUDE: {dianResult.dianCude}
+                </div>
+              )}
+              {dianResult.dianError && (
+                <div className="text-xs text-rose-500">{dianResult.dianError}</div>
+              )}
+            </div>
+          )}
           <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              onClick={printReceipt}
-              disabled={printingReceipt}
-              className="flex-1"
-            >
-              <Printer className="w-4 h-4" />
-              {printingReceipt ? "Enviando..." : "Imprimir recibo"}
-            </Button>
+            {hasThermalPrinter && (
+              <Button
+                variant="secondary"
+                onClick={printReceipt}
+                disabled={printingReceipt}
+                className="flex-1"
+              >
+                <Printer className="w-4 h-4" />
+                {printingReceipt ? "Enviando..." : "Imprimir recibo"}
+              </Button>
+            )}
             <Button variant="primary" onClick={onDone} className="flex-1">
               Listo
             </Button>
@@ -499,6 +634,124 @@ export default function PaymentModal({
             </div>
           )}
         </div>
+
+        {dianEnabled && (
+          <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
+                <div className="text-xs">
+                  <div className="font-medium">Factura Electrónica a nombre de cliente</div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {withCustomer ? "Ingresa o busca cliente" : "Consumidor Final (222222222222)"}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setWithCustomer((v) => !v);
+                  setSelectedCustomerId(null);
+                }}
+                aria-label="Facturar con datos de cliente"
+                className={`relative w-10 h-5 rounded-full transition shrink-0 ${
+                  withCustomer ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
+                    withCustomer ? "left-5" : "left-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {withCustomer && (
+              <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-zinc-800">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={customerSearch}
+                    onChange={(e) => {
+                      setCustomerSearch(e.target.value);
+                      setSelectedCustomerId(null);
+                    }}
+                    placeholder="Buscar cliente registrado por cédula, NIT o nombre..."
+                    className="w-full pl-8 pr-3 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs"
+                  />
+                </div>
+                {customerResults.length > 0 && !selectedCustomerId && (
+                  <div className="max-h-28 overflow-y-auto rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 divide-y divide-slate-100 dark:divide-zinc-700">
+                    {customerResults.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCustomerId(c.id);
+                          setDocType(c.docType);
+                          setDocNumber(c.docNumber);
+                          setCustomerName(c.name);
+                          setCustomerEmail(c.email ?? "");
+                          setCustomerSearch(`${c.name} (${c.docNumber})`);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-amber-500/10 flex justify-between gap-2"
+                      >
+                        <span className="font-medium truncate">{c.name}</span>
+                        <span className="text-zinc-500 tabular-nums shrink-0">
+                          {c.docType} {c.docNumber}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2">
+                  <select
+                    value={docType}
+                    onChange={(e) => {
+                      setSelectedCustomerId(null);
+                      setDocType(e.target.value as "CC" | "NIT" | "CE" | "PASAPORTE");
+                    }}
+                    className="px-2 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs"
+                  >
+                    <option value="CC">C.C.</option>
+                    <option value="NIT">NIT</option>
+                    <option value="CE">C.E.</option>
+                    <option value="PASAPORTE">Pasaporte</option>
+                  </select>
+                  <input
+                    value={docNumber}
+                    onChange={(e) => {
+                      setSelectedCustomerId(null);
+                      setDocNumber(e.target.value);
+                    }}
+                    placeholder="Documento *"
+                    className="col-span-2 px-2.5 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs tabular-nums"
+                  />
+                </div>
+                <input
+                  value={customerName}
+                  onChange={(e) => {
+                    setSelectedCustomerId(null);
+                    setCustomerName(e.target.value);
+                  }}
+                  placeholder="Nombre completo o Razón Social *"
+                  className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs"
+                />
+                <input
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => {
+                    setSelectedCustomerId(null);
+                    setCustomerEmail(e.target.value);
+                  }}
+                  placeholder="Correo electrónico (para envío de factura DIAN)"
+                  className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex gap-2">
           <Button variant="secondary" onClick={onClose} className="flex-1">

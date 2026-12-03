@@ -31,6 +31,15 @@ export class CashShiftsController {
     return this.service.active(user.tenantId, branch.id);
   }
 
+  @Get("bottle-targets")
+  @Roles(UserRole.OWNER, UserRole.CASHIER)
+  bottleTargets(
+    @CurrentUser() user: { tenantId: string },
+    @CurrentBranch() branch: BranchContext,
+  ) {
+    return this.service.bottleTargets(user.tenantId, branch.id);
+  }
+
   @Post("open")
   @Roles(UserRole.OWNER, UserRole.CASHIER)
   open(

@@ -234,6 +234,37 @@ export class CashShiftsService {
     return movement;
   }
 
+  async bottleTargets(tenantId: string, branchId: string) {
+    const products = await this.prisma.product.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        trackBottleCount: true,
+        isCombo: false,
+        isPortion: false,
+      },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        category: { select: { name: true } },
+        branchProducts: {
+          where: { branchId },
+          select: { isActive: true },
+          take: 1,
+        },
+      },
+    });
+
+    return products
+      .filter((p) => (p.branchProducts[0] ? p.branchProducts[0].isActive : true))
+      .map((p) => ({
+        productId: p.id,
+        name: p.name,
+        categoryName: p.category.name,
+      }));
+  }
+
   async close(
     tenantId: string,
     branchId: string,
@@ -241,6 +272,13 @@ export class CashShiftsService {
     role: string,
     dto: CloseShiftDto,
   ) {
+    let bottleAlertDetails: {
+      productName: string;
+      discrepancyUnits: number;
+      discrepancyCostCop: number;
+      discrepancySaleCop: number;
+    }[] = [];
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const shift = await this.findTargetOpenShift(
         tx,
@@ -313,6 +351,51 @@ export class CashShiftsService {
 
       const tipsCop = paidOrders.reduce((sum, order) => sum + order.tipCop, 0);
 
+      if (dto.bottleCounts && dto.bottleCounts.length > 0) {
+        const prodIds = Array.from(new Set(dto.bottleCounts.map((b) => b.productId)));
+        const products = await tx.product.findMany({
+          where: { tenantId, id: { in: prodIds } },
+          include: {
+            branchProducts: { where: { branchId }, take: 1 },
+          },
+        });
+        const prodMap = new Map(products.map((p) => [p.id, p]));
+
+        for (const countItem of dto.bottleCounts) {
+          const prod = prodMap.get(countItem.productId);
+          if (!prod) continue;
+          const bp = prod.branchProducts[0];
+          const expectedStock = bp?.stock ?? prod.stock;
+          const discrepancyUnits = countItem.countedStock - expectedStock;
+          const discrepancyCostCop = discrepancyUnits * prod.costCop;
+          const salePrice = bp?.priceCopOverride ?? prod.priceCop;
+          const discrepancySaleCop = discrepancyUnits * salePrice;
+
+          await tx.shiftBottleCount.create({
+            data: {
+              tenantId,
+              branchId,
+              cashShiftId: shift.id,
+              productId: prod.id,
+              expectedStock,
+              countedStock: countItem.countedStock,
+              discrepancyUnits,
+              discrepancyCostCop,
+              discrepancySaleCop,
+            },
+          });
+
+          if (discrepancyUnits < 0) {
+            bottleAlertDetails.push({
+              productName: prod.name,
+              discrepancyUnits,
+              discrepancyCostCop,
+              discrepancySaleCop,
+            });
+          }
+        }
+      }
+
       return tx.cashShift.update({
         where: { id: shift.id },
         data: {
@@ -361,6 +444,31 @@ export class CashShiftsService {
       });
     }
 
+    if (bottleAlertDetails.length > 0) {
+      const totalMissingUnits = bottleAlertDetails.reduce(
+        (s, d) => s + Math.abs(d.discrepancyUnits),
+        0,
+      );
+      const totalLossCostCop = bottleAlertDetails.reduce(
+        (s, d) => s + Math.abs(d.discrepancyCostCop),
+        0,
+      );
+      const totalLossSaleCop = bottleAlertDetails.reduce(
+        (s, d) => s + Math.abs(d.discrepancySaleCop),
+        0,
+      );
+      this.realtime.emitToHq(tenantId, SOCKET_EVENTS.HQ_ALERT, {
+        type: "BOTTLE_SHORTAGE",
+        branchId,
+        shiftId: updated.id,
+        totalMissingUnits,
+        totalLossCostCop,
+        totalLossSaleCop,
+        details: bottleAlertDetails,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
     if (role === "CASHIER") {
       return {
         id: updated.id,
@@ -380,6 +488,12 @@ export class CashShiftsService {
         cashRegister: { select: { id: true, name: true } },
         openedBy: { select: { id: true, name: true } },
         closedBy: { select: { id: true, name: true } },
+        bottleCounts: {
+          orderBy: { discrepancyUnits: "asc" },
+          include: {
+            product: { select: { id: true, name: true } },
+          },
+        },
       },
     });
   }

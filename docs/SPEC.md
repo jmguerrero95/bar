@@ -117,6 +117,20 @@ Accessible only by `OWNER`:
 - **Historical Reports & National HQ:** `/reports` aggregates multi-day sales/staff/voids/shifts with `.xlsx` (`exceljs`) and UTF-8 BOM `.csv` export; `/hq` consolidates active branches with live `hq:alert` feeds for `OWNER`s with `allBranches`.
 - **Subdomain Login Detection:** `LoginPage` extracts `{slug}` from non-reserved multi-label hostnames (`{slug}.domain.com`) while ignoring `localhost`, IPs, `*.ts.net`, `www`, `app`, `admin`, `api`.
 
+### 2.11. Electronic Invoicing DIAN (MATIAS API) & Liquor Intelligence (v2.0.0)
+- **MATIAS API Electronic POS (`src/core/dian`):**
+  - Multi-tenant software-house architecture supporting per-tenant or per-branch overrides (`dianEnabled`, `dianEnvironment`: `SANDBOX` | `PRODUCTION`, AES-256-GCM encrypted `dianApiKey`, `dianCompanyId`/`client_uuid`, `dianLegalName`, `dianNit`, `dianTaxType`: `ICO` 8% | `IVA` 19% | `EXEMPT`, `dianPrefix`, `dianResolution`, range, and atomic consecutive `dianNextNumber`).
+  - Asynchronous non-blocking issuance (`POST /invoice` `type_document_id: 20`) on closed `PAID` orders; voluntary tip (`tipCop`) is excluded from taxable base (Colombian Law 1935/2018) and menu prices reverse-calculate included ICO/IVA.
+  - Anti-duplication consecutive protection: `GET /status` verification before retries on `StatusCode: "98"` or transient errors, background retry worker, manual retry, and electronic Credit Notes (`POST /notes/credit` `type_document_id: 5`).
+  - Customer directory (`src/core/customers`) with `"Consumidor Final (222222222222)"` default and DIAN NIT check digit (`computeNitDv`).
+- **Combos, Bottle Fractionation & Weighted Average Costing (`src/core/purchases`, `src/modules/orders`):**
+  - `ComboComponent` atomic deduction and void restoration for buckets/combos.
+  - `BranchProduct.openPortions` rollover deduction and void restoration for shots/portions linked to a `parentProductId` with `portionsPerBottle`.
+  - Historical `OrderItem.unitCostCop` snapshot at sale time; `PurchaseInvoice`/`PurchaseItem` supplier receiving recalculating weighted average `Product.costCop` (and cascading to derived bottle portions).
+  - Real `cogsCop`, `grossProfitCop`, and `grossMarginPct` exposed in live Dashboard and Reports (screen, print, and Excel `Rentabilidad` sheet).
+- **Blind Bottle Count (`src/core/cash-shifts`):** Optional `trackBottleCount` targets counted blindly at shift close (`ShiftBottleCount`), triggering `HQ_ALERT` (`BOTTLE_SHORTAGE`) on negative discrepancies while keeping expected counts hidden from cashiers.
+- **Native ESC/POS QR (`apps/print-agent`):** `GS ( k` Model 2 QR encoding + Colombian POS Electronic Equivalent fiscal header & CUDE on 58mm/80mm thermal receipts.
+
 ---
 
 ## 3. Seed Data (Colombian Bar Demo)
@@ -128,6 +142,5 @@ Accessible only by `OWNER`:
 ---
 
 ## 4. Strictly Out of Scope
-- DIAN electronic invoicing, tax calculations (IVA/ICO), or accounting software integrations.
-- Cocktail recipes / ml-oz ingredient deductions.
+- Cocktail recipes by ml/oz ingredients (fractional sales track whole-bottle divisions by `portionsPerBottle`).
 - Online payment gateways (Wompi, Bold, Stripe).

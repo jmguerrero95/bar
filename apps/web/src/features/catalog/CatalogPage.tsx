@@ -324,7 +324,17 @@ export default function CatalogPage() {
                   className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-zinc-800/40"
                 >
                   <td className="py-3 px-4">
-                    <div className="font-semibold">{p.name}</div>
+                    <div className="font-semibold flex items-center gap-1.5 flex-wrap">
+                      <span>{p.name}</span>
+                      {p.isCombo && <Badge tone="info">Combo</Badge>}
+                      {p.isPortion && <Badge tone="warning">Trago / Porción</Badge>}
+                      {p.trackBottleCount && <Badge tone="neutral">Conteo cierre</Badge>}
+                    </div>
+                    {(p.costCop ?? 0) > 0 && (
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        Costo: {formatCop(p.costCop ?? 0)}
+                      </div>
+                    )}
                     {!p.isActive && <Badge tone="neutral">Inactivo</Badge>}
                   </td>
                   <td className="py-3 px-4">
@@ -546,6 +556,7 @@ export default function CatalogPage() {
           product={editingProduct}
           categories={categories.filter((c) => c.isActive)}
           stations={stations}
+          allProducts={categories.flatMap((c) => c.products)}
           defaultCategoryId={newProductCat}
           onClose={() => setShowProductModal(false)}
           onDone={() => {

@@ -759,3 +759,154 @@ describe("OrdersService.split", () => {
     );
   });
 });
+
+describe("OrdersService.addItems — Combos & Fraccionamiento de Botellas", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("descuenta componentes atómicamente en combos y aplica rollover openPortions en tragos", async () => {
+    const branchUpdates: { id: string; stock?: number; openPortions?: number }[] = [];
+
+    const tx = {
+      order: {
+        findFirst: vi.fn().mockResolvedValue(baseOrder({ subtotalCop: 0, totalCop: 0 })),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      orderItem: {
+        aggregate: vi.fn().mockResolvedValue({ _max: { roundNumber: 0 } }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id?: string; unitCostCop: number } }) => ({
+          id: `oi-${Math.random()}`,
+          stationId: "st-bar",
+          unitCostCop: data.unitCostCop,
+        })),
+        findMany: vi.fn().mockResolvedValue([
+          { totalPriceCop: 30000, status: "PENDING" },
+          { totalPriceCop: 75000, status: "PENDING" },
+        ]),
+      },
+      product: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "combo-cubeta",
+            name: "Cubeta x6 Poker",
+            priceCop: 30000,
+            costCop: 0,
+            trackInventory: false,
+            stock: 0,
+            minStock: 0,
+            sendToKds: true,
+            stationKey: "BAR",
+            isActive: true,
+            isCombo: true,
+            isPortion: false,
+            branchProducts: [{ id: "bp-combo", isActive: true, priceCopOverride: null, stationId: "st-bar" }],
+            parentProduct: null,
+            comboComponents: [
+              {
+                componentProductId: "prod-poker",
+                quantity: 6,
+                componentProduct: {
+                  id: "prod-poker",
+                  costCop: 2500,
+                  stock: 48,
+                  minStock: 6,
+                  isActive: true,
+                  trackInventory: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "portion-shot",
+            name: "Shot Aguardiente",
+            priceCop: 5000,
+            costCop: 0,
+            trackInventory: false,
+            stock: 0,
+            minStock: 0,
+            sendToKds: false,
+            stationKey: "BAR",
+            isActive: true,
+            isCombo: false,
+            isPortion: true,
+            parentProductId: "prod-botella",
+            portionsPerBottle: 15,
+            branchProducts: [{ id: "bp-shot", isActive: true, priceCopOverride: null, stationId: "st-bar" }],
+            parentProduct: {
+              id: "prod-botella",
+              costCop: 45000,
+              stock: 5,
+              minStock: 2,
+              isActive: true,
+              trackInventory: true,
+            },
+            comboComponents: [],
+          },
+        ]),
+      },
+      station: {
+        findMany: vi.fn().mockResolvedValue([{ id: "st-bar", name: "Barra", key: "BAR" }]),
+      },
+      branchProduct: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { branchId_productId: { productId: string } } }) => {
+          if (where.branchId_productId.productId === "prod-poker") {
+            return { id: "bp-poker", stock: 48, openPortions: 0 };
+          }
+          if (where.branchId_productId.productId === "prod-botella") {
+            return { id: "bp-botella", stock: 5, openPortions: 10 };
+          }
+          return null;
+        }),
+        update: vi.fn().mockImplementation(
+          async ({ where, data }: { where: { id: string }; data: { stock?: number; openPortions?: number } }) => {
+            branchUpdates.push({ id: where.id, stock: data.stock, openPortions: data.openPortions });
+            return {};
+          },
+        ),
+        create: vi.fn(),
+      },
+    };
+
+    const prisma = {
+      $transaction: vi.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
+      cashShift: { findFirst: vi.fn().mockResolvedValue({ id: "shift-1" }) },
+      order: { findUnique: vi.fn().mockResolvedValue(baseOrder({ totalCop: 105000 })) },
+      table: { findUnique: vi.fn().mockResolvedValue({ id: "table-1", name: "Mesa 1" }) },
+      user: { findUnique: vi.fn().mockResolvedValue({ id: "waiter-1", name: "Mesero" }) },
+    };
+
+    const service = new OrdersService(
+      prisma as unknown as PrismaService,
+      { emitToBranch: vi.fn(), emitToHq: vi.fn() } as unknown as RealtimeGateway,
+      { log: vi.fn() } as unknown as AuditService,
+    );
+
+    await service.addItems("tenant-1", "branch-1", "waiter-1", "order-1", {
+      items: [
+        { productId: "combo-cubeta", quantity: 1 },
+        { productId: "portion-shot", quantity: 8 }, // 10 open + 8 = 18 -> 1 botella descontada (stock 5->4), openPortions=3
+      ],
+    });
+
+    // Combo unitCostCop = 6 * 2500 = 15000
+    expect(tx.orderItem.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({ productId: "combo-cubeta", unitCostCop: 15000 }),
+      }),
+    );
+    // Shot unitCostCop = 45000 / 15 = 3000
+    expect(tx.orderItem.create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({ productId: "portion-shot", unitCostCop: 3000 }),
+      }),
+    );
+
+    // Poker deducted 6 units (48 -> 42)
+    expect(branchUpdates).toContainEqual({ id: "bp-poker", stock: 42, openPortions: undefined });
+    // Parent bottle deducted 1 bottle (5 -> 4) with 3 open portions left
+    expect(branchUpdates).toContainEqual({ id: "bp-botella", stock: 4, openPortions: 3 });
+  });
+});

@@ -62,6 +62,28 @@ export const PrintJobStatusValues = ["PENDING", "SENT", "PRINTED", "FAILED"] as 
 export const PrintJobStatusSchema = z.enum(PrintJobStatusValues);
 export type PrintJobStatus = z.infer<typeof PrintJobStatusSchema>;
 
+export const DianEnvironmentValues = ["SANDBOX", "PRODUCTION"] as const;
+export const DianEnvironmentSchema = z.enum(DianEnvironmentValues);
+export type DianEnvironment = z.infer<typeof DianEnvironmentSchema>;
+
+export const DianStatusValues = [
+  "NOT_APPLICABLE",
+  "PENDING",
+  "ISSUED",
+  "FAILED",
+  "RETRY",
+] as const;
+export const DianStatusSchema = z.enum(DianStatusValues);
+export type DianStatus = z.infer<typeof DianStatusSchema>;
+
+export const DianTaxTypeValues = ["ICO", "IVA", "EXEMPT"] as const;
+export const DianTaxTypeSchema = z.enum(DianTaxTypeValues);
+export type DianTaxType = z.infer<typeof DianTaxTypeSchema>;
+
+export const CustomerDocTypeValues = ["CC", "NIT", "CE", "PASAPORTE"] as const;
+export const CustomerDocTypeSchema = z.enum(CustomerDocTypeValues);
+export type CustomerDocType = z.infer<typeof CustomerDocTypeSchema>;
+
 // Convenience const objects (matching Prisma enum style)
 export const UserRole = {
   OWNER: "OWNER",

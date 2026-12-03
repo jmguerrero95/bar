@@ -60,14 +60,16 @@ function createHarness() {
         {
           productId: "p-1",
           quantity: 4,
+          unitCostCop: 3000,
           totalPriceCop: 48000,
-          product: { name: "Club Colombia", category: { id: "c-1", name: "Cervezas" } },
+          product: { name: "Club Colombia", costCop: 3000, category: { id: "c-1", name: "Cervezas" } },
         },
         {
           productId: "p-2",
           quantity: 1,
+          unitCostCop: 6000,
           totalPriceCop: 14000,
-          product: { name: "Picada", category: { id: "c-2", name: "Cocina" } },
+          product: { name: "Picada", costCop: 6000, category: { id: "c-2", name: "Cocina" } },
         },
       ]),
     },
@@ -97,6 +99,9 @@ describe("ReportsService", () => {
 
     expect(overview.kpis).toEqual({
       netSalesCop: 60000,
+      cogsCop: 18000,
+      grossProfitCop: 42000,
+      grossMarginPct: 70,
       grossCollectedCop: 66000,
       tipsCop: 6000,
       discountsCop: 2000,
@@ -151,6 +156,7 @@ describe("ReportsService", () => {
     expect(wb.worksheets.map((w) => w.name)).toEqual([
       "Ventas Diarias",
       "Top Productos",
+      "Rentabilidad",
       "Métodos y Categorías",
     ]);
   });

@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -13,11 +14,15 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { AuditService } from "../audit/audit.service";
+import { MatiasClient } from "../dian/matias.client";
+import { decryptSecret, encryptSecret, maskSecret } from "../dian/crypto.util";
 import {
   PlatformLoginDto,
   CreateTenantDto,
   UpdateTenantDto,
   ResetOwnerCredentialsDto,
+  UpdateTenantDianConfigDto,
 } from "./platform.dto";
 
 const INSECURE_SUPER_ADMIN_PASSWORD = "change-me-super-admin-password";
@@ -81,7 +86,17 @@ export class PlatformService {
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
     private readonly realtime: RealtimeGateway,
+    @Optional() private readonly matias?: MatiasClient,
+    @Optional() private readonly audit?: AuditService,
   ) {}
+
+  private getDianEncryptionKey(): string {
+    return (
+      this.config.get<string>("DIAN_ENCRYPTION_KEY") ||
+      this.config.get<string>("JWT_SECRET") ||
+      "barpos-default-dian-secret"
+    );
+  }
 
   private safeEqual(a: string, b: string): boolean {
     const hashA = crypto.createHash("sha256").update(a).digest();
@@ -126,6 +141,7 @@ export class PlatformService {
   }
 
   async listTenants() {
+    const encKey = this.getDianEncryptionKey();
     const tenants = await this.prisma.tenant.findMany({
       orderBy: { createdAt: "desc" },
       select: {
@@ -139,6 +155,21 @@ export class PlatformService {
         maxBranches: true,
         features: true,
         subscriptionEndsAt: true,
+        dianEnabled: true,
+        dianEnvironment: true,
+        dianApiKey: true,
+        dianCompanyId: true,
+        dianLegalName: true,
+        dianNit: true,
+        dianTaxType: true,
+        dianTaxRate: true,
+        dianPrefix: true,
+        dianResolution: true,
+        dianResolutionDate: true,
+        dianRangeFrom: true,
+        dianRangeTo: true,
+        dianTechnicalKey: true,
+        dianNextNumber: true,
         createdAt: true,
         _count: {
           select: {
@@ -167,6 +198,24 @@ export class PlatformService {
       createdAt: tenant.createdAt,
       counts: tenant._count,
       hasOpenShift: tenant.cashShifts.length > 0,
+      dianConfig: {
+        dianEnabled: tenant.dianEnabled,
+        dianEnvironment: tenant.dianEnvironment as "SANDBOX" | "PRODUCTION",
+        hasApiKey: Boolean(tenant.dianApiKey),
+        maskedApiKey: maskSecret(tenant.dianApiKey, encKey),
+        dianCompanyId: tenant.dianCompanyId,
+        dianLegalName: tenant.dianLegalName,
+        dianNit: tenant.dianNit,
+        dianTaxType: tenant.dianTaxType as "ICO" | "IVA" | "EXEMPT",
+        dianTaxRate: tenant.dianTaxRate,
+        dianPrefix: tenant.dianPrefix,
+        dianResolution: tenant.dianResolution,
+        dianResolutionDate: tenant.dianResolutionDate?.toISOString() ?? null,
+        dianRangeFrom: tenant.dianRangeFrom,
+        dianRangeTo: tenant.dianRangeTo,
+        hasTechnicalKey: Boolean(tenant.dianTechnicalKey),
+        dianNextNumber: tenant.dianNextNumber,
+      },
     }));
   }
 
@@ -386,5 +435,114 @@ export class PlatformService {
     });
 
     return updated;
+  }
+
+  async updateDianConfig(tenantId: string, dto: UpdateTenantDianConfigDto) {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException("Local no encontrado");
+
+    const encKey = this.getDianEncryptionKey();
+    const existingFeatures =
+      typeof tenant.features === "object" && tenant.features !== null
+        ? (tenant.features as Record<string, boolean>)
+        : {};
+
+    const nextTaxRate =
+      dto.dianTaxType === "EXEMPT"
+        ? 0
+        : dto.dianTaxType === "IVA"
+          ? dto.dianTaxRate || 19
+          : dto.dianTaxRate || 8;
+
+    const data: Prisma.TenantUpdateInput = {
+      dianEnabled: dto.dianEnabled,
+      dianEnvironment: dto.dianEnvironment,
+      dianCompanyId: dto.dianCompanyId !== undefined ? dto.dianCompanyId || null : undefined,
+      dianLegalName: dto.dianLegalName !== undefined ? dto.dianLegalName || null : undefined,
+      dianNit: dto.dianNit !== undefined ? dto.dianNit || null : undefined,
+      dianTaxType: dto.dianTaxType,
+      dianTaxRate: nextTaxRate,
+      dianPrefix: dto.dianPrefix !== undefined ? dto.dianPrefix || null : undefined,
+      dianResolution: dto.dianResolution !== undefined ? dto.dianResolution || null : undefined,
+      dianResolutionDate:
+        dto.dianResolutionDate !== undefined
+          ? dto.dianResolutionDate
+            ? new Date(dto.dianResolutionDate)
+            : null
+          : undefined,
+      dianRangeFrom: dto.dianRangeFrom !== undefined ? dto.dianRangeFrom : undefined,
+      dianRangeTo: dto.dianRangeTo !== undefined ? dto.dianRangeTo : undefined,
+      dianNextNumber: dto.dianNextNumber !== undefined ? dto.dianNextNumber : undefined,
+      features: { ...existingFeatures, dian: dto.dianEnabled },
+    };
+
+    if (dto.dianApiKey && dto.dianApiKey.trim()) {
+      data.dianApiKey = encryptSecret(dto.dianApiKey.trim(), encKey);
+    }
+    if (dto.dianTechnicalKey && dto.dianTechnicalKey.trim()) {
+      data.dianTechnicalKey = encryptSecret(dto.dianTechnicalKey.trim(), encKey);
+    }
+
+    const updated = await this.prisma.tenant.update({
+      where: { id: tenantId },
+      data,
+    });
+
+    await this.audit?.log({
+      tenantId,
+      action: "DIAN_CONFIG_UPDATED",
+      entity: "Tenant",
+      entityId: tenantId,
+      metadata: {
+        dianEnabled: updated.dianEnabled,
+        dianEnvironment: updated.dianEnvironment,
+        dianPrefix: updated.dianPrefix,
+        dianResolution: updated.dianResolution,
+      },
+    });
+
+    return {
+      dianEnabled: updated.dianEnabled,
+      dianEnvironment: updated.dianEnvironment,
+      hasApiKey: Boolean(updated.dianApiKey),
+      maskedApiKey: maskSecret(updated.dianApiKey, encKey),
+      dianCompanyId: updated.dianCompanyId,
+      dianLegalName: updated.dianLegalName,
+      dianNit: updated.dianNit,
+      dianTaxType: updated.dianTaxType,
+      dianTaxRate: updated.dianTaxRate,
+      dianPrefix: updated.dianPrefix,
+      dianResolution: updated.dianResolution,
+      dianResolutionDate: updated.dianResolutionDate?.toISOString() ?? null,
+      dianRangeFrom: updated.dianRangeFrom,
+      dianRangeTo: updated.dianRangeTo,
+      hasTechnicalKey: Boolean(updated.dianTechnicalKey),
+      dianNextNumber: updated.dianNextNumber,
+    };
+  }
+
+  async testDianConnection(tenantId: string, dto: UpdateTenantDianConfigDto) {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException("Local no encontrado");
+
+    const encKey = this.getDianEncryptionKey();
+    const apiKey = dto.dianApiKey?.trim()
+      ? dto.dianApiKey.trim()
+      : decryptSecret(tenant.dianApiKey, encKey);
+
+    if (!apiKey) {
+      throw new BadRequestException("Ingresa el API Key de MATIAS antes de probar la conexión");
+    }
+
+    const client = this.matias ?? new MatiasClient();
+    return client.testConnection(
+      {
+        environment: dto.dianEnvironment ?? (tenant.dianEnvironment as "SANDBOX" | "PRODUCTION"),
+        apiKey,
+        companyId: dto.dianCompanyId ?? tenant.dianCompanyId,
+        prefix: dto.dianPrefix ?? tenant.dianPrefix ?? "POS",
+      },
+      dto.dianNextNumber ?? tenant.dianNextNumber ?? 1,
+    );
   }
 }

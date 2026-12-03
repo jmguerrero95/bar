@@ -42,6 +42,25 @@ export interface PlatformUser {
   role: "SUPER_ADMIN";
 }
 
+export interface PlatformDianConfig {
+  dianEnabled: boolean;
+  dianEnvironment: "SANDBOX" | "PRODUCTION";
+  hasApiKey: boolean;
+  maskedApiKey: string | null;
+  dianCompanyId: string | null;
+  dianLegalName: string | null;
+  dianNit: string | null;
+  dianTaxType: "ICO" | "IVA" | "EXEMPT";
+  dianTaxRate: number;
+  dianPrefix: string | null;
+  dianResolution: string | null;
+  dianResolutionDate: string | null;
+  dianRangeFrom: number | null;
+  dianRangeTo: number | null;
+  hasTechnicalKey: boolean;
+  dianNextNumber: number;
+}
+
 export interface PlatformTenant {
   id: string;
   name: string;
@@ -62,6 +81,7 @@ export interface PlatformTenant {
     orders: number;
   };
   hasOpenShift: boolean;
+  dianConfig?: PlatformDianConfig;
 }
 
 export interface CreateTenantPayload {

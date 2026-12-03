@@ -9,6 +9,7 @@ export const SOCKET_EVENTS = {
   PRINT_JOB: "print:job",
   PRINT_ACK: "print:ack",
   HQ_ALERT: "hq:alert",
+  DIAN_UPDATED: "dian:updated",
 } as const;
 
 export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];

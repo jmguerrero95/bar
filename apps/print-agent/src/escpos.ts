@@ -133,6 +133,37 @@ interface TextSegment {
   align?: "left" | "center" | "right";
   bold?: boolean;
   doubleHeight?: boolean;
+  qrData?: string;
+}
+
+/**
+ * Generates native ESC/POS 2D QR Code commands (GS ( k, Model 2) centered on paper.
+ */
+export function buildQrCodeBytes(data: string, moduleSize = 5): Buffer {
+  const clean = data.trim();
+  if (!clean) return Buffer.alloc(0);
+  const dataBuf = Buffer.from(clean, "utf8");
+  const storeLen = dataBuf.length + 3;
+  const pL = storeLen & 0xff;
+  const pH = (storeLen >> 8) & 0xff;
+  const safeSize = Math.min(Math.max(Math.trunc(moduleSize), 3), 8);
+
+  return Buffer.concat([
+    // Center align
+    Buffer.from([ESC, 0x61, 1]),
+    // Select QR Model 2: GS ( k 4 0 49 65 50 0
+    Buffer.from([GS, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]),
+    // Set module size: GS ( k 3 0 49 67 n
+    Buffer.from([GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, safeSize]),
+    // Set error correction M (49): GS ( k 3 0 49 69 49
+    Buffer.from([GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31]),
+    // Store QR symbol data: GS ( k pL pH 49 80 48 data
+    Buffer.from([GS, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30]),
+    dataBuf,
+    // Print stored QR symbol: GS ( k 3 0 49 81 48
+    Buffer.from([GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30]),
+    Buffer.from([0x0a, ESC, 0x61, 0]),
+  ]);
 }
 
 function buildTicketSegments(
@@ -211,21 +242,72 @@ function buildTicketSegments(
     const rawItems = Array.isArray(payload.items) ? payload.items : [];
     const rawPayments = Array.isArray(payload.payments) ? payload.payments : [];
 
+    const dianStatus = asStr(payload.dianStatus, "NOT_APPLICABLE");
+    const dianNumber = asStr(payload.dianNumber, "");
+    const dianCude = asStr(payload.dianCude, "");
+    const dianQrCode = asStr(payload.dianQrCode, "");
+    const isFiscalPos = isReceipt && dianStatus === "ISSUED" && Boolean(dianNumber || dianCude);
+    const dianLegalName = asStr(payload.dianLegalName, tenantName);
+    const dianNit = asStr(payload.dianNit, "");
+    const dianResolution = asStr(payload.dianResolution, "");
+    const dianRangeFrom = asNum(payload.dianRangeFrom, 0);
+    const dianRangeTo = asNum(payload.dianRangeTo, 0);
+    const dianTaxType = asStr(payload.dianTaxType, "ICO");
+    const dianTaxRate = asNum(payload.dianTaxRate, 0);
+    const customerName = asStr(payload.customerName, "Consumidor Final");
+    const customerDocType = asStr(payload.customerDocType, "CC");
+    const customerDocNumber = asStr(payload.customerDocNumber, "222222222222");
+
     segs.push(
-      { text: tenantName, align: "center", bold: true, doubleHeight: true },
-      { text: branchName, align: "center", bold: true },
-    );
-    if (address) segs.push({ text: address, align: "center" });
-    if (phone) segs.push({ text: `Tel: ${phone}`, align: "center" });
-    segs.push(
-      { text: line },
       {
-        text: isReceipt ? `RECIBO DE PAGO #${orderNum}` : `PRE-CUENTA #${orderNum}`,
+        text: isFiscalPos ? dianLegalName : tenantName,
         align: "center",
         bold: true,
+        doubleHeight: true,
       },
-      { text: `${tableName}  |  Atiende: ${waiterName}` },
-      { text: `Fecha: ${formatBogotaDate(asStr(payload.timestamp))}` },
+      { text: branchName, align: "center", bold: true },
+    );
+    if (isFiscalPos && dianNit) {
+      segs.push({ text: `NIT: ${dianNit}`, align: "center" });
+    }
+    if (address) segs.push({ text: address, align: "center" });
+    if (phone) segs.push({ text: `Tel: ${phone}`, align: "center" });
+
+    if (isFiscalPos) {
+      segs.push(
+        { text: line },
+        { text: "DOCUMENTO EQUIVALENTE ELECTRÓNICO POS", align: "center", bold: true },
+        { text: `No. ${dianNumber}`, align: "center", bold: true },
+      );
+      if (dianResolution) {
+        const rangeText =
+          dianRangeFrom > 0 && dianRangeTo > 0
+            ? ` (Rango ${dianRangeFrom}-${dianRangeTo})`
+            : "";
+        for (const rLine of wrapText(`Res. DIAN ${dianResolution}${rangeText}`, width)) {
+          segs.push({ text: rLine, align: "center" });
+        }
+      }
+      segs.push(
+        { text: `Cliente: ${customerName}` },
+        { text: `${customerDocType}: ${customerDocNumber}` },
+        { text: `${tableName}  |  Atiende: ${waiterName}` },
+        { text: `Fecha: ${formatBogotaDate(asStr(payload.dianIssuedAt) || asStr(payload.timestamp))}` },
+      );
+    } else {
+      segs.push(
+        { text: line },
+        {
+          text: isReceipt ? `RECIBO DE PAGO #${orderNum}` : `PRE-CUENTA #${orderNum}`,
+          align: "center",
+          bold: true,
+        },
+        { text: `${tableName}  |  Atiende: ${waiterName}` },
+        { text: `Fecha: ${formatBogotaDate(asStr(payload.timestamp))}` },
+      );
+    }
+
+    segs.push(
       { text: line },
       { text: twoCol("Cant Producto", "Total", width), bold: true },
       { text: line },
@@ -245,6 +327,15 @@ function buildTicketSegments(
     if (discount > 0) {
       const label = discountReason ? `Descuento (${discountReason})` : "Descuento";
       segs.push({ text: twoCol(label, `-${formatCop(discount)}`, width) });
+    }
+    if (isFiscalPos && dianTaxType !== "EXEMPT" && dianTaxRate > 0) {
+      const taxableNet = Math.max(0, subtotal - discount);
+      const base = Math.round(taxableNet / (1 + dianTaxRate / 100));
+      const taxVal = taxableNet - base;
+      segs.push(
+        { text: twoCol("Base Gravable", formatCop(base), width) },
+        { text: twoCol(`${dianTaxType} (${dianTaxRate}%)`, formatCop(taxVal), width) },
+      );
     }
     if (tip > 0) {
       segs.push({ text: twoCol("Propina", formatCop(tip), width) });
@@ -274,13 +365,30 @@ function buildTicketSegments(
       }
     }
 
-    segs.push(
-      { text: line },
-      {
-        text: isReceipt ? "Gracias por su visita" : "Documento informativo no válido como factura",
-        align: "center",
-      },
-    );
+    if (isFiscalPos) {
+      segs.push({ text: line });
+      if (dianQrCode) {
+        segs.push({ text: "[QR DIAN]", align: "center", qrData: dianQrCode });
+      }
+      if (dianCude) {
+        segs.push({ text: "CUDE:", align: "center", bold: true });
+        for (const cudeLine of wrapText(dianCude, width)) {
+          segs.push({ text: cudeLine, align: "center" });
+        }
+      }
+      segs.push(
+        { text: "Representación gráfica POS Electrónico", align: "center" },
+        { text: "Gracias por su visita", align: "center" },
+      );
+    } else {
+      segs.push(
+        { text: line },
+        {
+          text: isReceipt ? "Gracias por su visita" : "Documento informativo no válido como factura",
+          align: "center",
+        },
+      );
+    }
     return segs;
   }
 
@@ -348,6 +456,10 @@ export function buildEscPosBuffer(job: PrintJobDispatch): Buffer {
   ];
 
   for (const seg of segments) {
+    if (seg.qrData) {
+      chunks.push(buildQrCodeBytes(seg.qrData, width === 32 ? 4 : 5));
+      continue;
+    }
     const alignByte = seg.align === "center" ? 1 : seg.align === "right" ? 2 : 0;
     chunks.push(Buffer.from([ESC, 0x61, alignByte]));
     chunks.push(Buffer.from([ESC, 0x45, seg.bold ? 1 : 0]));

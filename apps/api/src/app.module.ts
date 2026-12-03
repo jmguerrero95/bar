@@ -19,6 +19,9 @@ import { KdsModule } from "./modules/kds/kds.module";
 import { DashboardModule } from "./modules/dashboard/dashboard.module";
 import { ReportsModule } from "./modules/reports/reports.module";
 import { HqModule } from "./modules/hq/hq.module";
+import { DianModule } from "./core/dian/dian.module";
+import { CustomersModule } from "./core/customers/customers.module";
+import { PurchasesModule } from "./core/purchases/purchases.module";
 import { HealthController } from "./health/health.controller";
 
 @Module({
@@ -28,6 +31,9 @@ import { HealthController } from "./health/health.controller";
     PrismaModule,
     RealtimeModule,
     AuditModule,
+    DianModule,
+    CustomersModule,
+    PurchasesModule,
     BranchesModule,
     PrintingModule,
     AuthModule,

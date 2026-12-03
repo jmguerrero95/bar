@@ -17,6 +17,7 @@ import {
   CreateTenantDto,
   UpdateTenantDto,
   ResetOwnerCredentialsDto,
+  UpdateTenantDianConfigDto,
 } from "./platform.dto";
 
 @Controller("platform")
@@ -55,5 +56,23 @@ export class PlatformController {
     @Body() dto: ResetOwnerCredentialsDto,
   ) {
     return this.service.resetOwnerCredentials(id, dto);
+  }
+
+  @Patch("tenants/:id/dian-config")
+  @UseGuards(SuperAdminGuard)
+  updateDianConfig(
+    @Param("id") id: string,
+    @Body() dto: UpdateTenantDianConfigDto,
+  ) {
+    return this.service.updateDianConfig(id, dto);
+  }
+
+  @Post("tenants/:id/dian-test-connection")
+  @UseGuards(SuperAdminGuard)
+  testDianConnection(
+    @Param("id") id: string,
+    @Body() dto: UpdateTenantDianConfigDto,
+  ) {
+    return this.service.testDianConnection(id, dto);
   }
 }

@@ -9,3 +9,6 @@ export * from "./payments";
 export * from "./platform";
 export * from "./printers";
 export * from "./reports";
+export * from "./dian";
+export * from "./customers";
+export * from "./purchases";

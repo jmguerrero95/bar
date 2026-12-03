@@ -223,9 +223,26 @@ export class ReportsService {
       });
 
     const catMap = new Map<string, { categoryName: string; quantity: number; totalCop: number }>();
-    const prodMap = new Map<string, { productName: string; categoryName: string; quantity: number; totalCop: number }>();
+    const prodMap = new Map<
+      string,
+      {
+        productName: string;
+        categoryName: string;
+        quantity: number;
+        totalCop: number;
+        costCop: number;
+        marginPct: number;
+      }
+    >();
+
+    let cogsCop = 0;
 
     for (const it of orderItems) {
+      const unitCost =
+        (it.unitCostCop && it.unitCostCop > 0 ? it.unitCostCop : it.product.costCop) ?? 0;
+      const itemCostCop = unitCost * it.quantity;
+      cogsCop += itemCostCop;
+
       const catName = it.product.category?.name ?? "Sin categoría";
       const catCur = catMap.get(catName) ?? {
         categoryName: catName,
@@ -241,11 +258,22 @@ export class ReportsService {
         categoryName: catName,
         quantity: 0,
         totalCop: 0,
+        costCop: 0,
+        marginPct: 0,
       };
       prodCur.quantity += it.quantity;
       prodCur.totalCop += it.totalPriceCop;
+      prodCur.costCop += itemCostCop;
+      prodCur.marginPct =
+        prodCur.totalCop > 0
+          ? Number((((prodCur.totalCop - prodCur.costCop) / prodCur.totalCop) * 100).toFixed(1))
+          : 0;
       prodMap.set(it.productId, prodCur);
     }
+
+    const grossProfitCop = netSalesCop - cogsCop;
+    const grossMarginPct =
+      netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
 
     const byCategory = Array.from(catMap.values()).sort(
       (a, b) => b.totalCop - a.totalCop,
@@ -258,6 +286,9 @@ export class ReportsService {
       range: { from: fromStr, to: toStr },
       kpis: {
         netSalesCop,
+        cogsCop,
+        grossProfitCop,
+        grossMarginPct,
         grossCollectedCop,
         tipsCop,
         discountsCop,
@@ -702,13 +733,31 @@ export class ReportsService {
         "Top Productos",
         "Bar Tomadero · Productos Más Vendidos",
         periodLabel,
-        ["Producto", "Categoría", "Unidades", "Total (COP)"],
+        ["Producto", "Categoría", "Unidades", "Total (COP)", "Costo (COP)", "% Margen"],
         salesOverview.topProducts.map((p) => [
           p.productName,
           p.categoryName,
           p.quantity,
           p.totalCop,
+          p.costCop,
+          p.marginPct,
         ]),
+      );
+
+      this.addStyledSheet(
+        workbook,
+        "Rentabilidad",
+        "Bar Tomadero · Rentabilidad Real",
+        periodLabel,
+        ["Indicador", "Valor (COP) / %"],
+        [
+          ["Ventas Netas", salesOverview.kpis.netSalesCop],
+          ["Costo de Ventas (COGS)", salesOverview.kpis.cogsCop],
+          ["Utilidad Bruta", salesOverview.kpis.grossProfitCop],
+          ["Margen Bruto %", `${salesOverview.kpis.grossMarginPct}%`],
+          ["Propinas Recaudadas", salesOverview.kpis.tipsCop],
+          ["Gastos Caja Menor", salesOverview.kpis.expensesCop],
+        ],
       );
 
       const methodLabels: Record<string, string> = {

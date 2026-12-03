@@ -150,4 +150,54 @@ describe("ESC/POS generator", () => {
     expect(zText).toContain("CIERRE DE TURNO (REPORTE Z)");
     expect(zText).toContain("$ 500.000");
   });
+
+  it("emite comandos ESC/POS GS ( k para QR nativo y encabezado fiscal DIAN cuando hay CUDE", () => {
+    const fiscalJob = baseJob({
+      kind: "RECEIPT",
+      payload: {
+        tenantName: "La Rockola",
+        branchName: "Sede Poblado",
+        orderNumber: 25,
+        tableName: "Mesa 2",
+        waiterName: "Sofía",
+        subtotalCop: 50000,
+        discountCop: 0,
+        tipCop: 5000,
+        totalCop: 55000,
+        paidCop: 55000,
+        dianStatus: "ISSUED",
+        dianNumber: "POS-1045",
+        dianCude: "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
+        dianQrCode: "https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=9a8b7c",
+        dianLegalName: "LA ROCKOLA BAR S.A.S.",
+        dianNit: "901234567-1",
+        dianResolution: "18764000001234",
+        dianRangeFrom: 1,
+        dianRangeTo: 5000,
+        dianTaxType: "ICO",
+        dianTaxRate: 8,
+        customerName: "Juan Pérez",
+        customerDocType: "CC",
+        customerDocNumber: "1020304050",
+        items: [{ name: "Club Colombia", quantity: 5, totalPriceCop: 50000 }],
+        payments: [{ method: "NEQUI", amountCop: 55000 }],
+      },
+    });
+
+    const preview = renderEscPosPreview(fiscalJob);
+    expect(preview).toContain("LA ROCKOLA BAR S.A.S.");
+    expect(preview).toContain("NIT: 901234567-1");
+    expect(preview).toContain("DOCUMENTO EQUIVALENTE ELECTRÓNICO POS");
+    expect(preview).toContain("No. POS-1045");
+    expect(preview).toContain("ICO (8%)");
+    expect(preview).toContain("CUDE:");
+    expect(preview).toContain("9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d");
+
+    const buf = buildEscPosBuffer(fiscalJob);
+    // GS ( k Model 2 select: 1D 28 6B 04 00 31 41 32 00
+    expect(buf.includes(Buffer.from([0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]))).toBe(true);
+    // GS ( k Print symbol: 1D 28 6B 03 00 31 51 30
+    expect(buf.includes(Buffer.from([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30]))).toBe(true);
+    expect(buf.toString("utf8")).toContain("searchqr?documentkey=9a8b7c");
+  });
 });

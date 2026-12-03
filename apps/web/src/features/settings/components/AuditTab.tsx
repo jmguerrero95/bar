@@ -28,6 +28,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   PRINTER_DELETED: "Impresora eliminada",
   PRINT_AGENT_TOKEN_GENERATED: "Token de agente generado",
   BRANCH_PRODUCT_UPDATED: "Producto local actualizado",
+  PURCHASE_RECORDED: "Compra a proveedor registrada",
+  DIAN_CONFIG_UPDATED: "Configuración DIAN actualizada",
+  DIAN_CREDIT_NOTE_ISSUED: "Nota Crédito DIAN emitida",
 };
 
 const AUDIT_ENTITY_LABELS: Record<string, string> = {
@@ -40,6 +43,8 @@ const AUDIT_ENTITY_LABELS: Record<string, string> = {
   Station: "Estación",
   Printer: "Impresora",
   BranchProduct: "Catálogo local",
+  PurchaseInvoice: "Compra",
+  Tenant: "Local",
 };
 
 function metaString(meta: Record<string, unknown> | null, key: string): string | null {

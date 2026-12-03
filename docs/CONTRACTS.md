@@ -151,6 +151,22 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `GET` | `/api/reports/export` | `OWNER` | `?format=xlsx\|csv&dataset=sales\|shifts\|staff\|voids&from=&to=&branchId=&cashRegisterId=` | Streams `.xlsx` (ExcelJS) or UTF-8 BOM `.csv` attachment. |
 | `GET` | `/api/hq/overview` | `OWNER` (`allBranches`) | `?from=&to=&city=` | National `{ range, cities, kpis, branches, alerts }` across all active branches. |
 
+### 2.16. DIAN Electronic Invoicing, Customers & Purchases (`src/core/dian`, `src/core/customers`, `src/core/purchases`) — v2.0.0
+| Method | Endpoint | Roles | Body / Query | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `PATCH` | `/api/platform/tenants/:id/dian-config` | `SUPER_ADMIN` | `DianConfigSchema` | Encrypts API/technical keys (AES-256-GCM) and returns masked summary. |
+| `POST` | `/api/platform/tenants/:id/dian-test-connection` | `SUPER_ADMIN` | `DianConfigSchema` | Tests MATIAS API auth/connectivity without mutating orders. |
+| `GET` | `/api/dian/status` | Authenticated | — | `{ enabled, configured, environment, prefix, legalName, nit, taxType, taxRate, pendingCount, failedCount }`. |
+| `GET` | `/api/dian/orders` | `OWNER`, `CASHIER` | `?status=` | Recent paid orders with DIAN status, number, CUDE, QR, credit note & customer. |
+| `POST` | `/api/dian/orders/:id/retry` | `OWNER`, `CASHIER` | — | Runs `GET /status` check then retries MATIAS emission using reserved consecutive. |
+| `POST` | `/api/dian/orders/:id/credit-note` | `OWNER` | `{ reason }` | Issues electronic credit note (`type_document_id: 5`) against issued order. |
+| `GET` | `/api/customers` | `OWNER`, `CASHIER`, `WAITER` | `?search=` | Searches up to 15 tenant customers by document, name, or email. |
+| `POST` | `/api/customers` | `OWNER`, `CASHIER` | `CreateCustomerSchema` | Upserts customer by `(tenantId, docType, docNumber)`. |
+| `PATCH` | `/api/customers/:id` | `OWNER`, `CASHIER` | `UpdateCustomerSchema` | Updates tenant customer fields. |
+| `GET` | `/api/purchases` | `OWNER`, `CASHIER` | `?from=&to=` | Lists branch purchase invoices with items and user. |
+| `POST` | `/api/purchases` | `OWNER`, `CASHIER` | `CreatePurchaseSchema` | Increments stock, recalculates weighted average `costCop` (+ child portions), logs audit. |
+| `GET` | `/api/shifts/bottle-targets` | `OWNER`, `CASHIER` | — | Lists `trackBottleCount` products blindly (no expected stock exposed). |
+
 ---
 
 ## 3. Socket.io Real-Time Contracts
@@ -174,12 +190,13 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `shift:updated` | Server $\rightarrow$ Client (Branch) | `{ shiftId, cashRegisterId, status }` | Cash shift opened, movement logged, or shift closed. |
 | `printer:status` | Server $\rightarrow$ Client (Branch) | `{ branchId, online }` | Print agent connects or disconnects. |
 | `print:ack` | Server $\rightarrow$ Client (Branch) | `{ jobId, status, error? }` | Print job succeeds or fails on local agent. |
-| `hq:alert` | Server $\rightarrow$ Client (HQ) | `{ type, branchId, ... }` | Void created or negative shift shortage closed. |
+| `hq:alert` | Server $\rightarrow$ Client (HQ) | `{ type, branchId, ... }` | Void created, negative shift shortage, or `BOTTLE_SHORTAGE`. |
+| `dian:updated` | Server $\rightarrow$ Client (Branch) | `{ orderId, dianStatus, dianNumber, dianCude, dianQrCode, dianError }` | Asynchronous MATIAS DIAN issuance completes, retries, or fails. |
 
 ---
 
 ## 4. `packages/shared` Mandatory Exports
-1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`.
-2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `orders`, `payments`, `platform`, `printers`, `reports`, `shifts`, `tables`, `users`.
+1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`, `DianEnvironment`, `DianStatus`, `DianTaxType`, `CustomerDocType`.
+2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `customers`, `dian`, `orders`, `payments`, `platform`, `printers`, `purchases`, `reports`, `shifts`, `tables`, `users`.
 3. **Socket Constants:** `SOCKET_EVENTS` and `SocketEventName`.
 4. **Utilities & DTO Interfaces:** `formatCop(amount: number): string`, `KdsItemDto`, `TableSummaryDto`.

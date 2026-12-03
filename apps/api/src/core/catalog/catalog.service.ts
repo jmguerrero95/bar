@@ -53,6 +53,12 @@ export class CatalogService {
               where: { branchId },
               take: 1,
             },
+            parentProduct: { select: { id: true, name: true, costCop: true } },
+            comboComponents: {
+              include: {
+                componentProduct: { select: { id: true, name: true, costCop: true } },
+              },
+            },
           },
         },
       },
@@ -79,12 +85,27 @@ export class CatalogService {
             priceCop: bp?.priceCopOverride ?? p.priceCop,
             basePriceCop: p.priceCop,
             priceCopOverride: bp?.priceCopOverride ?? null,
+            costCop: p.costCop,
             trackInventory: p.trackInventory,
             stock: bp?.stock ?? p.stock,
+            openPortions: bp?.openPortions ?? 0,
             minStock: bp?.minStock ?? p.minStock,
             sendToKds: p.sendToKds,
             stationKey: p.stationKey,
             stationId: bp?.stationId ?? null,
+            isCombo: p.isCombo,
+            isPortion: p.isPortion,
+            parentProductId: p.parentProductId,
+            parentProductName: p.parentProduct?.name ?? null,
+            portionsPerBottle: p.portionsPerBottle,
+            trackBottleCount: p.trackBottleCount,
+            comboComponents: p.comboComponents.map((c) => ({
+              id: c.id,
+              componentProductId: c.componentProductId,
+              componentName: c.componentProduct.name,
+              quantity: c.quantity,
+              unitCostCop: c.componentProduct.costCop,
+            })),
             isActive: true,
           };
         }),
@@ -103,6 +124,12 @@ export class CatalogService {
               branchProducts: {
                 where: { branchId },
                 take: 1,
+              },
+              parentProduct: { select: { id: true, name: true, costCop: true } },
+              comboComponents: {
+                include: {
+                  componentProduct: { select: { id: true, name: true, costCop: true } },
+                },
               },
             },
           },
@@ -132,12 +159,27 @@ export class CatalogService {
           priceCop: bp?.priceCopOverride ?? p.priceCop,
           basePriceCop: p.priceCop,
           priceCopOverride: bp?.priceCopOverride ?? null,
+          costCop: p.costCop,
           trackInventory: p.trackInventory,
           stock: bp?.stock ?? p.stock,
+          openPortions: bp?.openPortions ?? 0,
           minStock: bp?.minStock ?? p.minStock,
           sendToKds: p.sendToKds,
           stationKey: p.stationKey,
           stationId: bp?.stationId ?? null,
+          isCombo: p.isCombo,
+          isPortion: p.isPortion,
+          parentProductId: p.parentProductId,
+          parentProductName: p.parentProduct?.name ?? null,
+          portionsPerBottle: p.portionsPerBottle,
+          trackBottleCount: p.trackBottleCount,
+          comboComponents: p.comboComponents.map((c) => ({
+            id: c.id,
+            componentProductId: c.componentProductId,
+            componentName: c.componentProduct.name,
+            quantity: c.quantity,
+            unitCostCop: c.componentProduct.costCop,
+          })),
           isActive: p.isActive,
           branchIsActive: bp?.isActive ?? true,
         };
@@ -193,6 +235,56 @@ export class CatalogService {
     });
     if (!category) throw new BadRequestException("Categoría inválida");
 
+    const isCombo = Boolean(dto.isCombo);
+    const isPortion = Boolean(dto.isPortion);
+    if (isCombo && isPortion) {
+      throw new BadRequestException("Un producto no puede ser combo y porción al mismo tiempo");
+    }
+
+    let computedCostCop = dto.costCop ?? 0;
+
+    if (isPortion) {
+      if (!dto.parentProductId || !dto.portionsPerBottle || dto.portionsPerBottle < 2) {
+        throw new BadRequestException(
+          "Selecciona la botella madre y la cantidad de tragos por botella (mínimo 2)",
+        );
+      }
+      const parent = await this.prisma.product.findFirst({
+        where: { id: dto.parentProductId, tenantId },
+      });
+      if (!parent || parent.isCombo || parent.isPortion) {
+        throw new BadRequestException("Botella madre inválida");
+      }
+      if (computedCostCop === 0 && parent.costCop > 0) {
+        computedCostCop = Math.round(parent.costCop / dto.portionsPerBottle);
+      }
+    }
+
+    const comboInputs = isCombo ? dto.comboComponents ?? [] : [];
+    if (isCombo) {
+      if (comboInputs.length === 0) {
+        throw new BadRequestException("Un combo debe tener al menos un producto componente");
+      }
+      const compIds = Array.from(new Set(comboInputs.map((c) => c.componentProductId)));
+      const comps = await this.prisma.product.findMany({
+        where: { id: { in: compIds }, tenantId },
+        select: { id: true, costCop: true, isCombo: true, isPortion: true },
+      });
+      if (comps.length !== compIds.length) {
+        throw new BadRequestException("Uno o más componentes del combo son inválidos");
+      }
+      if (comps.some((c) => c.isCombo)) {
+        throw new BadRequestException("Un combo no puede incluir otro combo como componente");
+      }
+      if (computedCostCop === 0) {
+        const compMap = new Map(comps.map((c) => [c.id, c.costCop]));
+        computedCostCop = comboInputs.reduce(
+          (sum, c) => sum + (compMap.get(c.componentProductId) ?? 0) * c.quantity,
+          0,
+        );
+      }
+    }
+
     const stationKey = (dto.stationKey ?? "BAR").toUpperCase();
 
     return this.prisma.$transaction(async (tx) => {
@@ -202,13 +294,30 @@ export class CatalogService {
           categoryId: dto.categoryId,
           name: dto.name,
           priceCop: dto.priceCop,
-          trackInventory: dto.trackInventory,
+          costCop: computedCostCop,
+          trackInventory: isCombo || isPortion ? false : dto.trackInventory,
           stock: dto.stock,
           minStock: dto.minStock,
           sendToKds: dto.sendToKds,
           stationKey,
+          isCombo,
+          isPortion,
+          parentProductId: isPortion ? dto.parentProductId ?? null : null,
+          portionsPerBottle: isPortion ? dto.portionsPerBottle ?? null : null,
+          trackBottleCount: isCombo || isPortion ? false : Boolean(dto.trackBottleCount),
         },
       });
+
+      if (isCombo && comboInputs.length > 0) {
+        await tx.comboComponent.createMany({
+          data: comboInputs.map((c) => ({
+            tenantId,
+            comboProductId: product.id,
+            componentProductId: c.componentProductId,
+            quantity: c.quantity,
+          })),
+        });
+      }
 
       const branches = await tx.branch.findMany({
         where: { tenantId, isActive: true },
@@ -262,19 +371,99 @@ export class CatalogService {
       if (!cat) throw new BadRequestException("Categoría inválida");
     }
 
-    const updated = await this.prisma.product.update({
-      where: { id },
-      data: {
-        categoryId: dto.categoryId,
-        name: dto.name,
-        priceCop: dto.priceCop,
-        trackInventory: dto.trackInventory,
-        stock: dto.stock,
-        minStock: dto.minStock,
-        sendToKds: dto.sendToKds,
-        stationKey: dto.stationKey?.toUpperCase(),
-        isActive: dto.isActive,
-      },
+    const nextIsCombo = dto.isCombo !== undefined ? dto.isCombo : existing.isCombo;
+    const nextIsPortion = dto.isPortion !== undefined ? dto.isPortion : existing.isPortion;
+    if (nextIsCombo && nextIsPortion) {
+      throw new BadRequestException("Un producto no puede ser combo y porción al mismo tiempo");
+    }
+
+    const nextParentId = nextIsPortion
+      ? dto.parentProductId !== undefined
+        ? dto.parentProductId
+        : existing.parentProductId
+      : null;
+    const nextPortionsPerBottle = nextIsPortion
+      ? dto.portionsPerBottle !== undefined
+        ? dto.portionsPerBottle
+        : existing.portionsPerBottle
+      : null;
+
+    if (nextIsPortion) {
+      if (!nextParentId || !nextPortionsPerBottle || nextPortionsPerBottle < 2) {
+        throw new BadRequestException(
+          "Selecciona la botella madre y la cantidad de tragos por botella (mínimo 2)",
+        );
+      }
+      if (nextParentId === id) {
+        throw new BadRequestException("Un producto no puede ser su propia botella madre");
+      }
+      const parent = await this.prisma.product.findFirst({
+        where: { id: nextParentId, tenantId },
+      });
+      if (!parent || parent.isCombo || parent.isPortion) {
+        throw new BadRequestException("Botella madre inválida");
+      }
+    }
+
+    if (nextIsCombo && dto.comboComponents !== undefined) {
+      if (dto.comboComponents.length === 0) {
+        throw new BadRequestException("Un combo debe tener al menos un producto componente");
+      }
+      if (dto.comboComponents.some((c) => c.componentProductId === id)) {
+        throw new BadRequestException("Un combo no puede incluirse a sí mismo");
+      }
+      const compIds = Array.from(new Set(dto.comboComponents.map((c) => c.componentProductId)));
+      const comps = await this.prisma.product.findMany({
+        where: { id: { in: compIds }, tenantId },
+        select: { id: true, isCombo: true },
+      });
+      if (comps.length !== compIds.length) {
+        throw new BadRequestException("Uno o más componentes del combo son inválidos");
+      }
+      if (comps.some((c) => c.isCombo)) {
+        throw new BadRequestException("Un combo no puede incluir otro combo como componente");
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const prod = await tx.product.update({
+        where: { id },
+        data: {
+          categoryId: dto.categoryId,
+          name: dto.name,
+          priceCop: dto.priceCop,
+          costCop: dto.costCop,
+          trackInventory:
+            nextIsCombo || nextIsPortion ? false : dto.trackInventory,
+          stock: dto.stock,
+          minStock: dto.minStock,
+          sendToKds: dto.sendToKds,
+          stationKey: dto.stationKey?.toUpperCase(),
+          isCombo: nextIsCombo,
+          isPortion: nextIsPortion,
+          parentProductId: nextParentId,
+          portionsPerBottle: nextPortionsPerBottle,
+          trackBottleCount:
+            nextIsCombo || nextIsPortion ? false : dto.trackBottleCount,
+          isActive: dto.isActive,
+        },
+      });
+
+      if (!nextIsCombo) {
+        await tx.comboComponent.deleteMany({ where: { comboProductId: id } });
+      } else if (dto.comboComponents !== undefined) {
+        await tx.comboComponent.deleteMany({ where: { comboProductId: id } });
+        await tx.comboComponent.createMany({
+          data: dto.comboComponents.map((c) => ({
+            tenantId,
+            comboProductId: id,
+            componentProductId: c.componentProductId,
+            quantity: c.quantity,
+          })),
+        });
+      }
+
+      return prod;
     });
 
     const resolvedStationId = dto.stationKey

@@ -15,11 +15,18 @@ export const CreateMovementSchema = z.object({
 });
 export type CreateMovementDto = z.infer<typeof CreateMovementSchema>;
 
+export const BottleCountInputSchema = z.object({
+  productId: z.string().min(1),
+  countedStock: z.number().int().min(0),
+});
+export type BottleCountInputDto = z.infer<typeof BottleCountInputSchema>;
+
 export const CloseShiftSchema = z.object({
   countedCashCop: z.number().int().min(0),
   countedNequiCop: z.number().int().min(0),
   countedCardCop: z.number().int().min(0),
   notes: z.string().optional(),
   cashRegisterId: z.string().min(1).optional(),
+  bottleCounts: z.array(BottleCountInputSchema).optional(),
 });
 export type CloseShiftDto = z.infer<typeof CloseShiftSchema>;

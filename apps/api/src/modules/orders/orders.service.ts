@@ -1,11 +1,5 @@
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../core/prisma/prisma.service";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
 import { AuditService } from "../../core/audit/audit.service";
@@ -37,6 +31,202 @@ export class OrdersService {
     const effectiveTip = subtotalCop === 0 ? 0 : tipCop;
     const totalCop = Math.max(0, subtotalCop - effectiveDiscount) + effectiveTip;
     return { effectiveDiscount, effectiveTip, totalCop };
+  }
+
+  private resolveProductUnitCostCop(product: {
+    costCop?: number;
+    isCombo?: boolean;
+    isPortion?: boolean;
+    portionsPerBottle?: number | null;
+    parentProduct?: { costCop: number } | null;
+    comboComponents?: { quantity: number; componentProduct: { costCop: number } }[];
+  }): number {
+    if (product.isCombo && product.comboComponents && product.comboComponents.length > 0) {
+      const sum = product.comboComponents.reduce(
+        (acc, c) => acc + c.componentProduct.costCop * c.quantity,
+        0,
+      );
+      return sum > 0 ? sum : (product.costCop ?? 0);
+    }
+    if (
+      product.isPortion &&
+      product.parentProduct &&
+      product.portionsPerBottle &&
+      product.portionsPerBottle > 0
+    ) {
+      const unit = Math.round(product.parentProduct.costCop / product.portionsPerBottle);
+      return unit > 0 ? unit : (product.costCop ?? 0);
+    }
+    return product.costCop ?? 0;
+  }
+
+  private async adjustBranchStock(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    productId: string,
+    deltaUnits: number,
+    fallbackStationId: string | null,
+    defaults?: { stock: number; minStock: number; isActive: boolean },
+  ): Promise<void> {
+    if (deltaUnits === 0) return;
+    const bp = await tx.branchProduct.findUnique({
+      where: { branchId_productId: { branchId, productId } },
+    });
+    if (bp) {
+      await tx.branchProduct.update({
+        where: { id: bp.id },
+        data: { stock: bp.stock + deltaUnits },
+      });
+    } else if (defaults) {
+      await tx.branchProduct.create({
+        data: {
+          tenantId,
+          branchId,
+          productId,
+          stock: defaults.stock + deltaUnits,
+          minStock: defaults.minStock,
+          isActive: defaults.isActive,
+          stationId: fallbackStationId,
+        },
+      });
+    }
+  }
+
+  private async applyInventoryDeltaForSale(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    product: {
+      id: string;
+      stock: number;
+      minStock: number;
+      isActive: boolean;
+      trackInventory: boolean;
+      isCombo?: boolean;
+      isPortion?: boolean;
+      parentProductId?: string | null;
+      portionsPerBottle?: number | null;
+      parentProduct?: {
+        id: string;
+        stock: number;
+        minStock: number;
+        isActive: boolean;
+        trackInventory: boolean;
+      } | null;
+      comboComponents?: {
+        componentProductId: string;
+        quantity: number;
+        componentProduct: {
+          id: string;
+          stock: number;
+          minStock: number;
+          isActive: boolean;
+          trackInventory: boolean;
+        };
+      }[];
+    },
+    qtySoldDelta: number, // positive deducts stock, negative restores stock on void
+    fallbackStationId: string | null,
+  ): Promise<void> {
+    if (qtySoldDelta === 0) return;
+
+    // 1. Combo / Cubeta -> deduct or restore each component product
+    if (product.isCombo && product.comboComponents && product.comboComponents.length > 0) {
+      for (const comp of product.comboComponents) {
+        if (!comp.componentProduct.trackInventory) continue;
+        await this.adjustBranchStock(
+          tx,
+          tenantId,
+          branchId,
+          comp.componentProductId,
+          -comp.quantity * qtySoldDelta,
+          fallbackStationId,
+          {
+            stock: comp.componentProduct.stock,
+            minStock: comp.componentProduct.minStock,
+            isActive: comp.componentProduct.isActive,
+          },
+        );
+      }
+      return;
+    }
+
+    // 2. Bottle Portion / Shot -> rollover openPortions & deduct/restore full bottles
+    if (
+      product.isPortion &&
+      product.parentProductId &&
+      product.portionsPerBottle &&
+      product.portionsPerBottle > 0
+    ) {
+      const perBottle = product.portionsPerBottle;
+      const parentBp = await tx.branchProduct.findUnique({
+        where: { branchId_productId: { branchId, productId: product.parentProductId } },
+      });
+
+      const curOpen = parentBp?.openPortions ?? 0;
+      const curStock = parentBp?.stock ?? product.parentProduct?.stock ?? 0;
+
+      let nextOpen = curOpen;
+      let bottleDelta = 0;
+
+      if (qtySoldDelta > 0) {
+        const totalOpen = curOpen + qtySoldDelta;
+        bottleDelta = -Math.floor(totalOpen / perBottle);
+        nextOpen = totalOpen % perBottle;
+      } else {
+        const totalOpen = curOpen + qtySoldDelta; // qtySoldDelta is negative
+        if (totalOpen >= 0) {
+          nextOpen = totalOpen;
+          bottleDelta = 0;
+        } else {
+          const bottlesReturned = Math.ceil(Math.abs(totalOpen) / perBottle);
+          bottleDelta = bottlesReturned;
+          nextOpen = (totalOpen % perBottle + perBottle) % perBottle;
+        }
+      }
+
+      if (parentBp) {
+        await tx.branchProduct.update({
+          where: { id: parentBp.id },
+          data: {
+            stock: curStock + bottleDelta,
+            openPortions: nextOpen,
+          },
+        });
+      } else if (product.parentProduct) {
+        await tx.branchProduct.create({
+          data: {
+            tenantId,
+            branchId,
+            productId: product.parentProductId,
+            stock: curStock + bottleDelta,
+            openPortions: nextOpen,
+            minStock: product.parentProduct.minStock,
+            isActive: product.parentProduct.isActive,
+            stationId: fallbackStationId,
+          },
+        });
+      }
+      return;
+    }
+
+    // 3. Standard single unit product
+    if (product.trackInventory) {
+      await this.adjustBranchStock(
+        tx,
+        tenantId,
+        branchId,
+        product.id,
+        -qtySoldDelta,
+        fallbackStationId,
+        {
+          stock: product.stock,
+          minStock: product.minStock,
+          isActive: product.isActive,
+        },
+      );
+    }
   }
 
   private async verifyOwnerPin(
@@ -233,6 +423,30 @@ export class OrdersService {
           where: { tenantId, id: { in: dto.items.map((i) => i.productId) } },
           include: {
             branchProducts: { where: { branchId }, take: 1 },
+            parentProduct: {
+              select: {
+                id: true,
+                costCop: true,
+                stock: true,
+                minStock: true,
+                isActive: true,
+                trackInventory: true,
+              },
+            },
+            comboComponents: {
+              include: {
+                componentProduct: {
+                  select: {
+                    id: true,
+                    costCop: true,
+                    stock: true,
+                    minStock: true,
+                    isActive: true,
+                    trackInventory: true,
+                  },
+                },
+              },
+            },
           },
         }),
         tx.station.findMany({
@@ -267,6 +481,7 @@ export class OrdersService {
 
         const qty = input.quantity ?? 1;
         const unitPriceCop = bp?.priceCopOverride ?? product.priceCop;
+        const unitCostCop = this.resolveProductUnitCostCop(product);
         const totalPriceCop = qty * unitPriceCop;
         const item = await tx.orderItem.create({
           data: {
@@ -279,6 +494,7 @@ export class OrdersService {
             roundNumber: nextRound,
             quantity: qty,
             unitPriceCop,
+            unitCostCop,
             totalPriceCop,
             notes: input.notes,
             status: "PENDING",
@@ -295,26 +511,14 @@ export class OrdersService {
           roundNumber: nextRound,
         });
 
-        if (product.trackInventory) {
-          if (bp) {
-            await tx.branchProduct.update({
-              where: { id: bp.id },
-              data: { stock: { decrement: qty } },
-            });
-          } else {
-            await tx.branchProduct.create({
-              data: {
-                tenantId,
-                branchId,
-                productId: product.id,
-                stock: product.stock - qty,
-                minStock: product.minStock,
-                isActive: product.isActive,
-                stationId: resolvedStation?.id ?? null,
-              },
-            });
-          }
-        }
+        await this.applyInventoryDeltaForSale(
+          tx,
+          tenantId,
+          branchId,
+          product,
+          qty,
+          resolvedStation?.id ?? null,
+        );
       }
 
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
@@ -587,7 +791,35 @@ export class OrdersService {
       }
       const item = await tx.orderItem.findFirst({
         where: { id: itemId, tenantId, branchId, orderId },
-        include: { product: true, addedBy: true },
+        include: {
+          product: {
+            include: {
+              parentProduct: {
+                select: {
+                  id: true,
+                  stock: true,
+                  minStock: true,
+                  isActive: true,
+                  trackInventory: true,
+                },
+              },
+              comboComponents: {
+                include: {
+                  componentProduct: {
+                    select: {
+                      id: true,
+                      stock: true,
+                      minStock: true,
+                      isActive: true,
+                      trackInventory: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          addedBy: true,
+        },
       });
       if (!item) throw new NotFoundException("Item no encontrado");
       if (item.status === "VOIDED") {
@@ -634,15 +866,26 @@ export class OrdersService {
 
       const restoresStock =
         dto.reason === "Error de digitación" || dto.reason === "Cliente canceló";
-      if (item.product.trackInventory && restoresStock) {
-        const bp = await tx.branchProduct.findUnique({
-          where: { branchId_productId: { branchId, productId: item.productId } },
-        });
-        if (bp) {
-          await tx.branchProduct.update({
-            where: { id: bp.id },
-            data: { stock: { increment: item.quantity } },
+      if (restoresStock) {
+        if (item.product.isCombo || item.product.isPortion) {
+          await this.applyInventoryDeltaForSale(
+            tx,
+            tenantId,
+            branchId,
+            item.product,
+            -item.quantity,
+            item.stationId,
+          );
+        } else if (item.product.trackInventory) {
+          const bp = await tx.branchProduct.findUnique({
+            where: { branchId_productId: { branchId, productId: item.productId } },
           });
+          if (bp) {
+            await tx.branchProduct.update({
+              where: { id: bp.id },
+              data: { stock: { increment: item.quantity } },
+            });
+          }
         }
       }
 
@@ -985,6 +1228,7 @@ export class OrdersService {
               roundNumber: item.roundNumber,
               quantity: qty,
               unitPriceCop: item.unitPriceCop,
+              unitCostCop: item.unitCostCop,
               totalPriceCop: item.unitPriceCop * qty,
               notes: item.notes,
               status: item.status,

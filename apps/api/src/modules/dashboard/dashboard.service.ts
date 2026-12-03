@@ -19,6 +19,9 @@ export class DashboardService {
         byRegister: [],
         paidSalesCop: 0,
         netSalesCop: 0,
+        cogsCop: 0,
+        grossProfitCop: 0,
+        grossMarginPct: 0,
         tipsCop: 0,
         discountsTotalCop: 0,
         openTabsCop: 0,
@@ -84,7 +87,10 @@ export class DashboardService {
           branchId,
           order: { cashShiftId: { in: shiftIds } },
         },
-        include: { product: true },
+        include: {
+          product: true,
+          order: { select: { status: true } },
+        },
       }),
     ]);
 
@@ -136,8 +142,14 @@ export class DashboardService {
       string,
       { productName: string; quantity: number; totalCop: number }
     >();
+    let cogsCop = 0;
     for (const it of orderItems) {
       if (it.status === "VOIDED") continue;
+      if (it.order.status === "PAID") {
+        const unitCost =
+          (it.unitCostCop && it.unitCostCop > 0 ? it.unitCostCop : it.product.costCop) ?? 0;
+        cogsCop += unitCost * it.quantity;
+      }
       const cur = productMap.get(it.productId) ?? {
         productName: it.product.name,
         quantity: 0,
@@ -147,6 +159,9 @@ export class DashboardService {
       cur.totalCop += it.totalPriceCop;
       productMap.set(it.productId, cur);
     }
+    const grossProfitCop = netSalesCop - cogsCop;
+    const grossMarginPct =
+      netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
     const topProducts = Array.from(productMap.values())
       .sort((a, b) => b.totalCop - a.totalCop)
       .slice(0, 5);
@@ -157,6 +172,9 @@ export class DashboardService {
       byRegister,
       paidSalesCop,
       netSalesCop,
+      cogsCop,
+      grossProfitCop,
+      grossMarginPct,
       tipsCop,
       discountsTotalCop,
       openTabsCop,

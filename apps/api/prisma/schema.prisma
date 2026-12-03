@@ -112,27 +112,50 @@ model Tenant {
   maxBranches        Int          @default(1)
   features           Json         @default("{\"inventory\": false, \"dian\": false}")
   subscriptionEndsAt DateTime?
+
+  // V2.0: Facturación Electrónica DIAN (MATIAS API) - Nivel Tenant (heredable por sedes)
+  dianEnabled        Boolean   @default(false)
+  dianEnvironment    String    @default("SANDBOX") // "SANDBOX" | "PRODUCTION"
+  dianApiKey         String? // Cifrado en reposo (AES-256-GCM)
+  dianCompanyId      String? // client_uuid / empresa en MATIAS API
+  dianLegalName      String?
+  dianNit            String?
+  dianTaxType        String    @default("ICO") // "ICO" (8%) | "IVA" (19%) | "EXEMPT" (0%)
+  dianTaxRate        Int       @default(8)
+  dianPrefix         String? // Ej: "POS", "SETP"
+  dianResolution     String?
+  dianResolutionDate DateTime?
+  dianRangeFrom      Int?
+  dianRangeTo        Int?
+  dianTechnicalKey   String?
+  dianNextNumber     Int       @default(1)
+
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
-  branches       Branch[]
-  userBranches   UserBranch[]
-  branchProducts BranchProduct[]
-  cashRegisters  CashRegister[]
-  stations       Station[]
-  printers       Printer[]
-  printJobs      PrintJob[]
-  users          User[]
-  tables         Table[]
-  categories     Category[]
-  products       Product[]
-  cashShifts     CashShift[]
-  cashMovements  CashMovement[]
-  orders         Order[]
-  orderItems     OrderItem[]
-  payments       Payment[]
-  voidLogs       VoidLog[]
-  auditLogs      AuditLog[]
+  branches          Branch[]
+  userBranches      UserBranch[]
+  branchProducts    BranchProduct[]
+  cashRegisters     CashRegister[]
+  stations          Station[]
+  printers          Printer[]
+  printJobs         PrintJob[]
+  users             User[]
+  tables            Table[]
+  categories        Category[]
+  products          Product[]
+  comboComponents   ComboComponent[]
+  customers         Customer[]
+  purchaseInvoices  PurchaseInvoice[]
+  purchaseItems     PurchaseItem[]
+  shiftBottleCounts ShiftBottleCount[]
+  cashShifts        CashShift[]
+  cashMovements     CashMovement[]
+  orders            Order[]
+  orderItems        OrderItem[]
+  payments          Payment[]
+  voidLogs          VoidLog[]
+  auditLogs         AuditLog[]
 
   @@map("tenants")
 }
@@ -147,24 +170,44 @@ model Branch {
   phone               String?
   isActive            Boolean  @default(true)
   printAgentTokenHash String?
+
+  // V2.0: Override opcional DIAN por sede (hereda del Tenant si es null/desactivado)
+  dianEnabled        Boolean   @default(false)
+  dianEnvironment    String    @default("SANDBOX")
+  dianApiKey         String?
+  dianCompanyId      String?
+  dianLegalName      String?
+  dianNit            String?
+  dianTaxType        String    @default("ICO")
+  dianTaxRate        Int       @default(8)
+  dianPrefix         String?
+  dianResolution     String?
+  dianResolutionDate DateTime?
+  dianRangeFrom      Int?
+  dianRangeTo        Int?
+  dianTechnicalKey   String?
+  dianNextNumber     Int       @default(1)
+
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userBranches   UserBranch[]
-  branchProducts BranchProduct[]
-  cashRegisters  CashRegister[]
-  stations       Station[]
-  printers       Printer[]
-  printJobs      PrintJob[]
-  tables         Table[]
-  cashShifts     CashShift[]
-  cashMovements  CashMovement[]
-  orders         Order[]
-  orderItems     OrderItem[]
-  payments       Payment[]
-  voidLogs       VoidLog[]
-  auditLogs      AuditLog[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userBranches      UserBranch[]
+  branchProducts    BranchProduct[]
+  cashRegisters     CashRegister[]
+  stations          Station[]
+  printers          Printer[]
+  printJobs         PrintJob[]
+  tables            Table[]
+  cashShifts        CashShift[]
+  cashMovements     CashMovement[]
+  orders            Order[]
+  orderItems        OrderItem[]
+  payments          Payment[]
+  voidLogs          VoidLog[]
+  auditLogs         AuditLog[]
+  purchaseInvoices  PurchaseInvoice[]
+  shiftBottleCounts ShiftBottleCount[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -195,6 +238,7 @@ model User {
   requestedVoids   VoidLog[]      @relation("VoidRequestedBy")
   authorizedVoids  VoidLog[]      @relation("VoidAuthorizedBy")
   auditLogs        AuditLog[]
+  purchaseInvoices PurchaseInvoice[]
 
   @@unique([tenantId, username])
   @@index([tenantId])
@@ -239,24 +283,36 @@ model Category {
 }
 
 model Product {
-  id             String   @id @default(cuid())
-  tenantId       String
-  categoryId     String
-  name           String
-  priceCop       Int // Base corporate price in COP (e.g. 12000)
-  trackInventory Boolean  @default(true)
-  stock          Int      @default(0)
-  minStock       Int      @default(5)
-  sendToKds      Boolean  @default(true)
-  stationKey     String   @default("BAR")
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                String   @id @default(cuid())
+  tenantId          String
+  categoryId        String
+  name              String
+  priceCop          Int // Base corporate price in COP (e.g. 12000)
+  costCop           Int      @default(0) // Weighted average cost in COP
+  trackInventory    Boolean  @default(true)
+  stock             Int      @default(0)
+  minStock          Int      @default(5)
+  sendToKds         Boolean  @default(true)
+  stationKey        String   @default("BAR")
+  isCombo           Boolean  @default(false)
+  isPortion         Boolean  @default(false)
+  parentProductId   String?
+  portionsPerBottle Int?
+  trackBottleCount  Boolean  @default(false)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category       Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  branchProducts BranchProduct[]
-  orderItems     OrderItem[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category          Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  parentProduct     Product?           @relation("BottlePortions", fields: [parentProductId], references: [id], onDelete: SetNull)
+  portions          Product[]          @relation("BottlePortions")
+  comboComponents   ComboComponent[]   @relation("ComboParent")
+  usedInCombos      ComboComponent[]   @relation("ComboChild")
+  branchProducts    BranchProduct[]
+  orderItems        OrderItem[]
+  purchaseItems     PurchaseItem[]
+  shiftBottleCounts ShiftBottleCount[]
 
   @@index([tenantId])
   @@index([tenantId, categoryId])
@@ -270,6 +326,7 @@ model BranchProduct {
   productId        String
   priceCopOverride Int?
   stock            Int      @default(0)
+  openPortions     Int      @default(0) // Accumulated shots from currently open bottle
   minStock         Int      @default(5)
   isActive         Boolean  @default(true)
   stationId        String?
@@ -283,6 +340,23 @@ model BranchProduct {
   @@unique([branchId, productId])
   @@index([tenantId, branchId])
   @@map("branch_products")
+}
+
+model ComboComponent {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  comboProductId     String
+  componentProductId String
+  quantity           Int
+  createdAt          DateTime @default(now())
+
+  tenant           Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  comboProduct     Product @relation("ComboParent", fields: [comboProductId], references: [id], onDelete: Cascade)
+  componentProduct Product @relation("ComboChild", fields: [componentProductId], references: [id], onDelete: Restrict)
+
+  @@unique([comboProductId, componentProductId])
+  @@index([tenantId, comboProductId])
+  @@map("combo_components")
 }
 
 // ==========================================
@@ -402,31 +476,42 @@ model Table {
 }
 
 model Order {
-  id             String      @id @default(cuid())
-  tenantId       String
-  branchId       String
-  tableId        String? // Null for QUICK_BAR sales
-  cashShiftId    String
-  waiterId       String
-  orderNumber    Int // Sequential per shift/day or branch
-  type           OrderType   @default(TABLE)
-  status         OrderStatus @default(OPEN)
-  subtotalCop    Int         @default(0)
-  discountCop    Int         @default(0)
-  discountReason String?
-  tipCop         Int         @default(0)
-  totalCop       Int         @default(0)
-  paidCop        Int         @default(0)
-  notes          String?
-  openedAt       DateTime    @default(now())
-  closedAt       DateTime?
-  updatedAt      DateTime    @updatedAt
+  id                   String      @id @default(cuid())
+  tenantId             String
+  branchId             String
+  tableId              String? // Null for QUICK_BAR sales
+  cashShiftId          String
+  waiterId             String
+  customerId           String?
+  orderNumber          Int // Sequential per shift/day or branch
+  type                 OrderType   @default(TABLE)
+  status               OrderStatus @default(OPEN)
+  subtotalCop          Int         @default(0)
+  discountCop          Int         @default(0)
+  discountReason       String?
+  tipCop               Int         @default(0)
+  totalCop             Int         @default(0)
+  paidCop              Int         @default(0)
+  notes                String?
+  dianStatus           String      @default("NOT_APPLICABLE") // "NOT_APPLICABLE" | "PENDING" | "ISSUED" | "FAILED" | "RETRY"
+  dianCude             String?
+  dianQrCode           String?
+  dianNumber           String?
+  dianIssuedAt         DateTime?
+  dianError            String?
+  dianRetryCount       Int         @default(0)
+  dianCreditNoteNumber String?
+  dianCreditNoteCude   String?
+  openedAt             DateTime    @default(now())
+  closedAt             DateTime?
+  updatedAt            DateTime    @updatedAt
 
   tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
   table     Table?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
   cashShift CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   waiter    User        @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
+  customer  Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
   items     OrderItem[]
   payments  Payment[]
   voidLogs  VoidLog[]
@@ -435,7 +520,28 @@ model Order {
   @@index([tenantId, status])
   @@index([tenantId, cashShiftId])
   @@index([tenantId, branchId, status])
+  @@index([tenantId, dianStatus])
   @@map("orders")
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  tenantId  String
+  docType   String   @default("CC") // "CC" | "NIT" | "CE" | "PASAPORTE"
+  docNumber String
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@unique([tenantId, docType, docNumber])
+  @@index([tenantId, name])
+  @@map("customers")
 }
 
 model OrderItem {
@@ -449,6 +555,7 @@ model OrderItem {
   roundNumber   Int             @default(1)
   quantity      Int             @default(1)
   unitPriceCop  Int
+  unitCostCop   Int             @default(0)
   totalPriceCop Int
   notes         String? // e.g. "Sin hielo", "Con limón"
   status        OrderItemStatus @default(PENDING)
@@ -540,6 +647,7 @@ model CashShift {
   orders        Order[]
   payments      Payment[]
   cashMovements CashMovement[]
+  bottleCounts  ShiftBottleCount[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -619,4 +727,69 @@ model AuditLog {
   @@index([tenantId, entity])
   @@index([tenantId, branchId, createdAt])
   @@map("audit_logs")
+}
+
+// ==========================================
+// V2.0: PURCHASES & BLIND BOTTLE RECONCILIATION
+// ==========================================
+
+model PurchaseInvoice {
+  id            String   @id @default(cuid())
+  tenantId      String
+  branchId      String
+  userId        String
+  supplierName  String
+  invoiceNumber String?
+  notes         String?
+  totalCop      Int
+  purchasedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  user   User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items  PurchaseItem[]
+
+  @@index([tenantId, branchId, purchasedAt])
+  @@map("purchase_invoices")
+}
+
+model PurchaseItem {
+  id                String @id @default(cuid())
+  tenantId          String
+  purchaseInvoiceId String
+  productId         String
+  quantity          Int
+  unitCostCop       Int
+  totalCostCop      Int
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchaseInvoiceId], references: [id], onDelete: Cascade)
+  product         Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, purchaseInvoiceId])
+  @@map("purchase_items")
+}
+
+model ShiftBottleCount {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  branchId           String
+  cashShiftId        String
+  productId          String
+  expectedStock      Int
+  countedStock       Int
+  discrepancyUnits   Int // countedStock - expectedStock (negative = missing)
+  discrepancyCostCop Int
+  discrepancySaleCop Int
+  createdAt          DateTime @default(now())
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashShift CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([cashShiftId, productId])
+  @@index([tenantId, branchId, cashShiftId])
+  @@map("shift_bottle_counts")
 }

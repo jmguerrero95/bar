@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Building2,
+  FileCheck2,
   History,
   LayoutGrid,
   MonitorSmartphone,
@@ -18,9 +19,10 @@ import { TeamTab } from "./components/TeamTab";
 import { BranchesTab } from "./components/BranchesTab";
 import { RegistersStationsTab } from "./components/RegistersStationsTab";
 import { PrintersTab } from "./components/PrintersTab";
+import { DianInvoicesTab } from "./components/DianInvoicesTab";
 import type { AuditEntry, ManagedTable, TeamMember } from "./components/types";
 
-type Tab = "team" | "tables" | "branches" | "registers" | "printers" | "audit";
+type Tab = "team" | "tables" | "branches" | "registers" | "printers" | "dian" | "audit";
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -71,6 +73,7 @@ export default function SettingsPage() {
     { id: "branches", label: "Sedes", icon: Building2, visible: Boolean(user?.allBranches) },
     { id: "registers", label: "Cajas y Estaciones", icon: MonitorSmartphone, visible: true },
     { id: "printers", label: "Impresoras", icon: Printer, visible: true },
+    { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
     { id: "audit", label: "Auditoría", icon: History, visible: true },
   ];
 
@@ -129,6 +132,8 @@ export default function SettingsPage() {
       {tab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
 
       {tab === "printers" && <PrintersTab onAuditRefresh={loadAudit} />}
+
+      {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
 
       {tab === "audit" && <AuditTab audit={audit} />}
     </div>
