@@ -3,7 +3,7 @@ import { useAuth } from "../../lib/auth";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { toast } from "sonner";
-import { MessageCircle, Copy } from "lucide-react";
+import { MessageCircle, Copy, Printer } from "lucide-react";
 
 export default function PreCheckModal({
   order,
@@ -65,7 +65,7 @@ export default function PreCheckModal({
 
   return (
     <Modal open={true} onClose={onClose} title="Pre-cuenta" className="max-w-sm">
-      <div className="bg-white dark:bg-zinc-900 text-slate-900 dark:text-slate-100 rounded-xl p-4 font-mono text-sm space-y-2 border border-slate-200 dark:border-zinc-800">
+      <div className="printable-receipt bg-white dark:bg-zinc-900 text-slate-900 dark:text-slate-100 rounded-xl p-4 font-mono text-sm space-y-2 border border-slate-200 dark:border-zinc-800">
         <div className="text-center">
           <div className="font-display font-bold text-base">{tenantName}</div>
           <div className="text-xs text-zinc-500">
@@ -141,19 +141,23 @@ export default function PreCheckModal({
           )}
         </div>
       </div>
-      <div className="flex gap-2">
-        <Button variant="secondary" onClick={copyText} className="flex-1">
-          <Copy className="w-4 h-4" />
-          Copiar texto
+      <div className="grid grid-cols-3 gap-2">
+        <Button variant="secondary" onClick={copyText} className="px-2">
+          <Copy className="w-4 h-4 shrink-0" />
+          <span className="truncate">Copiar</span>
+        </Button>
+        <Button variant="primary" onClick={() => window.print()} className="px-2">
+          <Printer className="w-4 h-4 shrink-0" />
+          <span className="truncate">Imprimir</span>
         </Button>
         <a
           href={waUrl}
           target="_blank"
           rel="noreferrer"
-          className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg font-medium bg-emerald-600 text-white hover:bg-emerald-500 px-4 py-2 text-sm min-h-10"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg font-medium bg-emerald-600 text-white hover:bg-emerald-500 px-2 py-2 text-sm min-h-10"
         >
-          <MessageCircle className="w-4 h-4" />
-          WhatsApp
+          <MessageCircle className="w-4 h-4 shrink-0" />
+          <span className="truncate">WhatsApp</span>
         </a>
       </div>
       <Button variant="ghost" onClick={onClose} className="w-full">

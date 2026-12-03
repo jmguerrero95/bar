@@ -10,8 +10,11 @@ import {
   Zap,
   ShieldCheck,
   Smartphone,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { useAuth } from "../../lib/auth";
+import { useTheme } from "../../lib/theme";
 import api from "../../lib/api";
 import { LoginSchema } from "@app/shared";
 import { Button } from "../../components/ui/Button";
@@ -25,6 +28,7 @@ const DEMO_USERS = [
 
 export default function LoginPage() {
   const { login } = useAuth();
+  const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [tenantSlug, setTenantSlug] = useState("la-33");
   const [username, setUsername] = useState("");
@@ -104,11 +108,20 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
-        <div className="relative text-xs text-slate-500">v1.0 MVP</div>
+        <div className="relative text-xs text-slate-500">Bar Tomadero · v1.0</div>
       </div>
 
       {/* Right panel */}
-      <div className="lg:col-span-7 flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] px-4 py-10 min-h-screen">
+      <div className="relative lg:col-span-7 flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] px-4 py-10 min-h-screen">
+        <button
+          type="button"
+          onClick={toggle}
+          className="absolute top-4 right-4 p-2.5 min-h-10 min-w-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-sm flex items-center justify-center"
+          aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
+          title={theme === "dark" ? "Modo día" : "Modo noche"}
+        >
+          {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
         <div className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-lg p-8 space-y-5">
           <div className="text-center">
             <div className="lg:hidden inline-flex items-center justify-center w-12 h-12 rounded-xl bg-amber-500 text-slate-950 mb-3">

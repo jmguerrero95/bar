@@ -1,114 +1,125 @@
-# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero MVP)
+# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v1.0.0)
 
 ## 1. Roles & Permissions Matrix
 
 | Role | Allowed Actions | Restricted Actions |
 | :--- | :--- | :--- |
-| **OWNER** | Full access: Owner Dashboard, all floor/bar actions, open/close shifts, authorize voids with PIN, view discrepancies, manage catalog/stock. | None. |
-| **CASHIER** | Open/close cash shifts (blind close), register petty cash (`CashMovement`), take orders, process payments, split/merge/move tables, view pre-checks. | **Cannot** see expected cash totals before closing shift. **Cannot** void sent items without Owner PIN. **Cannot** view Owner Dashboard or discrepancy history. |
-| **WAITER** | View table map, open tables, add rounds (`OrderItem`), move/merge tables, view digital pre-check & WhatsApp share, receive KDS "Ready" notifications. | **Cannot** process payments (unless allowed by tenant config; default: Cashier/Owner only). **Cannot** void sent items without Owner PIN. **Cannot** access Cash Shift or Dashboard. |
-| **BARTENDER** | View Bar KDS screen, mark items `READY`, view quick stock status. | **Cannot** access tables, payments, cash shifts, or Owner Dashboard. |
+| **OWNER** | Full tenant access: Owner Dashboard, all floor/bar actions, KDS view, open/close shifts, authorize voids and discounts with Admin PIN, view shift discrepancies, manage catalog/categories/stock, manage team (`Users`), manage tables & zones (`Tables`), and inspect `AuditLog`. | Cannot access Platform Super-Admin console (`/admin`). |
+| **CASHIER** | Open/close cash shifts (blind close), register petty cash (`CashMovement`), take orders, process mixed payments, update voluntary tips, split/merge/move/cancel empty orders, view pre-checks (WhatsApp/copy/80mm print), request voids/discounts with Owner PIN. | **Cannot** see expected cash totals or discrepancies before or after closing shift. **Cannot** void items or apply discounts without Owner PIN. **Cannot** view Owner Dashboard, shift history, catalog admin, or settings. |
+| **WAITER** | View table map & zones, open tables or quick bar orders, add rounds (`OrderItem`), move/merge/split/cancel empty orders, update voluntary tips, request voids/discounts with Owner PIN, view digital pre-check & WhatsApp/print, receive KDS "Ready" notifications. | **Cannot** process payments (`POST /orders/:id/payments` is `OWNER`/`CASHIER` only). **Cannot** void items or apply discounts without Owner PIN. **Cannot** access Cash Shifts, Dashboard, Catalog admin, or Settings. |
+| **BARTENDER** | View Bar KDS screen, mark items or rounds `READY`. | **Cannot** access tables, orders, payments, cash shifts, catalog admin, settings, or Owner Dashboard. |
+| **SUPER_ADMIN** | Platform Console (`/admin`, `/api/platform/*`): authenticate with env-configured credentials, list tenants, provision new tenants (with optional template tables/catalog), update tenant status/plan/limits/features/subscription, suspend tenants (immediately disconnecting active WebSockets), and reset owner password/PIN. | Isolated from tenant POS/KDS operations; manages SaaS tenancy only. |
 
 ---
 
 ## 2. Core Business Flows & State Machines
 
 ### 2.1. Cash Shift Prerequisite
-- **Rule:** No `Order` (neither `TABLE` nor `QUICK_BAR`) can be created unless there is an active `CashShift` with `status = OPEN` for the current `tenantId`.
-- If no shift is open, the UI must block ordering and prompt the `CASHIER` or `OWNER` to open a shift ("Abrir Turno") with a `baseCashCop` amount (integer $\ge 0$).
-- Only **one** `CashShift` can be `OPEN` per `tenantId` at a time.
+- **Rule:** No `Order` (neither `TABLE` nor `QUICK_BAR`) can be created or receive new items unless there is an active `CashShift` with `status = OPEN` for the current `tenantId`.
+- If no shift is open, the frontend `ShiftGate` blocks floor/order views and prompts `CASHIER` or `OWNER` to open a shift (`Abrir Turno`) with a `baseCashCop` amount (integer $\ge 0$).
+- Only **one** `CashShift` can be `OPEN` per `tenantId` at a time (enforced transactionally).
 
-### 2.2. Tables & Orders (`TABLE` and `QUICK_BAR`)
+### 2.2. Tables, Zones & Orders (`TABLE` and `QUICK_BAR`)
+- **Zones (`Table.zone`):** Tables belong to configurable zones (e.g., `"Salón Principal"`, `"Barra"`, `"Terraza"`, `"VIP"`). Floor map groups and filters tables dynamically by zone; `OWNER` manages tables/zones in Settings (`/settings`).
 - **Table States:**
   - `FREE`: No `OPEN` order attached.
-  - `OCCUPIED`: Has an active `OPEN` order. Displays elapsed time since `openedAt` and current `totalCop`.
+  - `OCCUPIED`: Has an active `OPEN` order. Displays elapsed time since `openedAt`, `itemsCount`, `pendingKdsCount`, waiter name, and current `totalCop`.
   - `PAYING`: Pre-check has been requested/shown. Still `OPEN` until fully paid.
-- **Opening a Table:** Clicking a `FREE` table creates an `Order` (`type = TABLE`, `status = OPEN`), links it to the active `CashShift`, sets `table.status = OCCUPIED`.
-- **Quick Bar Sale (`QUICK_BAR`):** Creates an `Order` with `tableId = null`, `type = QUICK_BAR`. Designed for immediate payment at the bar counter; once paid, it closes immediately (`status = PAID`).
+- **Opening a Table:** Clicking a `FREE` table creates an `Order` (`type = TABLE`, `status = OPEN`), assigns sequential `orderNumber` per shift, links it to the active `CashShift`, sets `table.status = OCCUPIED`, and emits `table:updated` + `order:updated`.
+- **Quick Bar Sale (`QUICK_BAR`):** Creates an `Order` with `tableId = null`, `type = QUICK_BAR`. Appears under "Cuentas Activas" while `OPEN` and closes (`PAID`) once settled.
 - **Rounds (`roundNumber`):**
-  - Each time a waiter submits a batch of items to an `OPEN` order, increment `roundNumber` (1, 2, 3...).
-  - Recalculate `order.subtotalCop` and `order.totalCop` on the backend inside a Prisma transaction.
-- **Move Table:** Reassigns `order.tableId` from Table A to a `FREE` Table B. Table A becomes `FREE`, Table B becomes `OCCUPIED`.
-- **Merge Tables:** Moves all `OrderItem` and `Payment` records from Source Order to Target Order, recalculates totals, marks Source Order `CANCELLED`, and sets Source Table to `FREE`.
+  - Each submitted batch increments `roundNumber` (`max(roundNumber) + 1`).
+  - Recalculates `subtotalCop` and `totalCop` inside a Prisma transaction.
+- **Order Totals Formula:**
+  - `effectiveDiscount = min(discountCop, subtotalCop)`
+  - `effectiveTip = subtotalCop === 0 ? 0 : tipCop`
+  - `totalCop = max(0, subtotalCop - effectiveDiscount) + effectiveTip`
+- **Cancel Empty Order (`POST /orders/:id/cancel`):**
+  - Allowed only when `OPEN`, with zero non-voided items and `paidCop === 0`. Marks `Order.status = CANCELLED`, sets `closedAt`, and sets `Table.status = FREE`.
+- **Move Table (`POST /orders/:id/move`):** Reassigns `order.tableId` from Table A to an active `FREE` Table B. Table A becomes `FREE`, Table B becomes `OCCUPIED`.
+- **Merge Tables (`POST /orders/:id/merge`):** Moves all `OrderItem` and `Payment` records from Source Order to Target Order, sums discounts/tips under the shared formula, recalculates totals, marks Source Order `CANCELLED`, and sets Source Table to `FREE`. If Target Order is already covered by moved payments (`paidCop > 0 && paidCop >= totalCop`), auto-closes Target Order as `PAID` and frees its table.
+- **Split Order (`POST /orders/:id/split`):**
+  - Moves selected item quantities from an `OPEN` Source Order into a newly created `QUICK_BAR` sub-order (splitting partial item quantities into a new `OrderItem` row without re-triggering stock deduction or KDS events).
+  - Blocked if the Source Order has an active `discountCop !== 0`, if all units would be moved out, or if the remaining total on Source Order would fall below `source.paidCop`.
+  - Auto-closes Source Order as `PAID` and frees its table if remaining `totalCop <= source.paidCop` (when `paidCop > 0`).
 
-### 2.3. Payments, Split Bills & Pre-Check
-- **Mixed Payments:** An `Order` can have multiple `Payment` records (`CASH`, `NEQUI`, `CARD`, `OTHER`).
-- **Split Bill:**
-  - *By Equal Parts:* UI calculator divides remaining balance (`totalCop - paidCop`) by $N$ people to assist registering partial payments.
-  - *By Selected Items:* UI lets the user select specific `OrderItem`s to calculate a partial payment amount.
-- **Closing an Order:** When `sum(payments.amountCop) >= order.totalCop`:
-  - `order.paidCop` is updated.
-  - `order.status` becomes `PAID` and `closedAt = now()`.
-  - If `order.tableId` is present, set `table.status = FREE`.
-- **Digital Pre-Check:**
-  - "Modo Cliente" button opens a clean, read-only modal showing items, quantities, subtotal, and total in large font (COP format: `$ 45.000`).
-  - "Enviar por WhatsApp" button generates a formatted text summary and opens `https://wa.me/?text=...`.
+### 2.3. Voluntary Tips, Audited Discounts, Payments & Pre-Check
+- **Voluntary Tip (`PATCH /orders/:id/tip`):**
+  - Sets `tipCop` ($\ge 0$). Rejected if `subtotalCop === 0 && tipCop > 0`, or if the change would lower `totalCop` below `paidCop`.
+  - Auto-closes the order as `PAID` and frees the table if `paidCop > 0 && totalCop <= paidCop`.
+- **Audited Discounts & Courtesies (`POST /orders/:id/discount`):**
+  - Supports `PERCENT` (`0..100`) or `AMOUNT` (`0..subtotalCop`), requiring `reason` (min 2 chars) and valid active `OWNER` Admin PIN.
+  - A 100% courtesy (`discountCop === subtotalCop`) clears voluntary tip (`tipCop = 0`) and auto-closes the order (`PAID`, freeing the table).
+  - Blocked if `newTotal < paidCop`. Recorded in `AuditLog` (`ORDER_DISCOUNT_APPLIED`).
+- **Mixed Payments & Change (`POST /orders/:id/payments`):**
+  - Supports multiple `Payment` records (`CASH`, `NEQUI`, `CARD`, `OTHER`) and partial/split payments.
+  - Non-cash payments are applied first; if their sum exceeds remaining balance (`totalCop - paidCop`), the request is rejected.
+  - Cash payments exceeding remaining balance cap `Payment.amountCop` to the covered balance and return `changeCop` (vueltas) without inflating `paidCop` or expected cash.
+  - When `paidCop >= totalCop`, marks order `PAID`, sets `closedAt = now()`, and frees `table` (`FREE`).
+- **Digital Pre-Check & 80mm Browser Print:**
+  - Clean receipt preview (`PreCheckModal`) showing items, subtotal, discount, voluntary tip (or suggested 10% service per Colombian Law 1935/2018), total, paid amount, and balance.
+  - Actions: **Copiar**, **Imprimir** (`window.print()` with `@media print` `@page { size: 80mm auto; margin: 2mm; }` isolating `.printable-receipt`), and **WhatsApp** (`https://wa.me/?text=...`).
 
 ### 2.4. Live Bar KDS (Kitchen/Bar Display System)
-- Only `OrderItem`s whose `Product.sendToKds === true` appear on the KDS queue.
+- Only active `OrderItem`s whose `Product.sendToKds === true` from `OPEN` orders appear on the KDS queue (`PENDING` and `READY` items grouped by `orderId + roundNumber`).
 - **Item States:** `PENDING` $\rightarrow$ `READY` $\rightarrow$ `DELIVERED` (or `VOIDED`).
-- When a new round is submitted:
-  - Backend emits Socket.io event to room `tenant:{tenantId}`.
-  - KDS displays a card grouped by Order + Round (Table name, Waiter name, items, notes, live elapsed timer).
-  - KDS plays an audible alert sound (Web Audio API chime/beep so it works offline without external MP3 dependencies).
-  - KDS activates `navigator.wakeLock.request('screen')` to prevent device sleep.
-- When Bartender taps **"Listo"**:
+- When a new round with KDS items is submitted:
+  - Backend emits `kds:round_created` to room `tenant:{tenantId}`.
+  - KDS displays cards grouped by Order + Round with urgency color coding (green `< 5m`, amber `5–10m`, rose `>= 10m` with `"Demorado"` badge), Web Audio API chime (unlocked on user tap), and `Screen Wake Lock API`.
+- When Bartender taps **"Listo"** (per item or 1-tap per round):
   - Updates `OrderItem.status = READY` and `readyAt = now()`.
-  - Emits Socket.io event so the assigned Waiter's device vibrates/shows a toast: *"Mesa 4 lista en barra"*.
+  - Emits `kds:item_ready` so waiter devices show toast *"Mesa X lista en barra"* and trigger `navigator.vibrate(200)`.
 
-### 2.5. Anti-Fraud: Audited Voids (Anulaciones)
-- Once an `OrderItem` is created, it **cannot** be hard-deleted.
-- To void an item (or reduce quantity):
-  1. User selects a mandatory reason (e.g., *"Error de digitación"*, *"Cliente canceló"*, *"Botella rota / derrame"*, *"Cortesía"*).
-  2. User must enter a valid 4-to-6 digit **Admin PIN** (verified against `pinHash` of any active `OWNER` user in the same `tenantId`).
-  3. Backend marks `OrderItem.status = VOIDED`, creates an immutable `VoidLog` record, recalculates `Order` totals, restores stock if `Product.trackInventory === true`, and emits a real-time alert to the Owner Dashboard.
+### 2.5. Anti-Fraud: Audited Voids & Audit Trail
+- `OrderItem` rows are never hard-deleted.
+- **Audited Void (`POST /orders/:id/items/:itemId/void`):**
+  1. Requires mandatory `reason` and valid 4–6 digit `OWNER` Admin PIN (`@Throttle` limited to 5 req/min).
+  2. Rejects if recalculating `newTotal` would drop below `paidCop`.
+  3. Marks `OrderItem.status = VOIDED`, creates immutable `VoidLog`, recalculates totals (clearing discount/tip if `subtotal === 0`, auto-closing as `PAID` if `paidCop > 0 && newTotal <= paidCop` or `subtotal > 0 && newTotal === 0`).
+  4. **Inventory restoration rule:** Restores `Product.stock` ONLY when `reason` is `"Error de digitación"` or `"Cliente canceló"`; physical loss/spillage (`"Botella rota / derrame"`) and `"Cortesía"` do not restore stock.
+  5. Emits `void:created`, `order:updated`, and `table:updated`.
+- **General Audit Trail (`AuditLog`):**
+  - Records `USER_CREATED`, `USER_UPDATED`, `USER_ACTIVATED`, `USER_DEACTIVATED`, `USER_ROLE_CHANGED`, `PIN_CHANGED`, `PASSWORD_CHANGED`, `TABLE_CREATED`, `TABLE_UPDATED`, `TABLE_ACTIVATED`, `TABLE_DEACTIVATED`, `PRODUCT_PRICE_CHANGED`, and `ORDER_DISCOUNT_APPLIED`. Accessible to `OWNER` via `GET /api/audit`.
 
 ### 2.6. Blind Cash Shift ("Caja Ciega")
-- **Petty Cash (`CashMovement`):** Cashier/Owner can log `EXPENSE` (e.g., *"Compra de hielo $15.000"*) or `INCOME` during an `OPEN` shift.
+- **Petty Cash (`CashMovement`):** `CASHIER`/`OWNER` can log `EXPENSE` or `INCOME` (`amountCop >= 1`) during an `OPEN` shift.
 - **Closing Rules:**
-  - Cannot close shift if there are `OPEN` orders (UI must warn and list open tables).
-  - **Blind UI:** The close-shift form ONLY asks the cashier to input: `countedCashCop`, `countedNequiCop`, `countedCardCop`, and optional `notes`. **NEVER send or display `expected*` totals to the Cashier role before or after closing.**
+  - Cannot close shift while `OPEN` orders exist (`409 Conflict`).
+  - **Blind UI:** Form asks only for `countedCashCop`, `countedNequiCop`, `countedCardCop`, and optional `notes`. `GET /api/shifts/current` never returns `expected*` or `discrepancy*` fields.
 - **Backend Calculation on Close:**
   - `expectedCashCop = baseCashCop + sum(CASH payments) + sum(INCOME movements) - sum(EXPENSE movements)`
   - `expectedNequiCop = sum(NEQUI payments)`
   - `expectedCardCop = sum(CARD payments)`
-  - `discrepancy* = counted* - expected*` (negative value = missing money / faltante).
-  - Only `OWNER` can view the full breakdown and discrepancies in the Owner Dashboard.
+  - `tipsCop = sum(tipCop of PAID orders in shift)`
+  - `discrepancy* = counted* - expected*` (negative = missing / faltante; positive = surplus / sobrante).
+  - For `CASHIER`, `POST /api/shifts/close` returns only `{ id, status: "CLOSED", closedAt }`. For `OWNER`, returns full breakdown and exposes `GET /api/shifts/history`.
 
-### 2.7. Simple Inventory (1-to-1)
-- When an `OrderItem` is created for a `Product` with `trackInventory === true`, decrement `product.stock` by `quantity` (allow going negative rather than blocking a live bar sale, but flag it as critical).
-- When `product.stock <= product.minStock`, flag it as "Stock Bajo" in the Owner Dashboard.
+### 2.7. Simple Inventory (1-to-1) & Team Safety
+- Creating a round for products with `trackInventory === true` decrements `product.stock` by `quantity` (allows negative stock rather than blocking live sales; frontend disables ordering when `stock <= 0` and flags `stock <= minStock`).
+- **Team Management (`Users`):** `OWNER` can create/edit/activate/deactivate staff. Backend blocks deactivating or demoting the last active `OWNER`, and clears `pinHash` if a user ceases to be `OWNER`.
 
 ### 2.8. Owner Dashboard (Real-Time)
 Accessible only by `OWNER`:
-- **KPI Cards:** Total Paid Sales (current shift), Money in Open Tables (projected), Breakdown by Payment Method (`CASH`, `NEQUI`, `CARD`), Total Petty Cash Expenses.
-- **Live Anti-Fraud Feed:** Real-time list of `VoidLog` entries for the current shift (item, amount, waiter, authorizer, reason, timestamp).
-- **Low Stock Alerts:** List of products where `stock <= minStock`.
-- **Shift History:** Past closed shifts showing expected vs. counted vs. discrepancy.
+- **KPI Cards:** `netSalesCop` (excluding tips), `paidSalesCop` (total collected), `tipsCop`, `discountsTotalCop`, `openTabsCop`, `expensesCop`, `voidsCount` & `voidsTotalCop`.
+- **Analytics:** `hourlySales` bar chart (America/Bogota) and `topProducts` (top 5 non-voided items), plus payment method breakdown (`CASH`, `NEQUI`, `CARD`, `OTHER`).
+- **Live Feeds:** Real-time `VoidLog` feed (`void:created`) and Low Stock alerts with inline stock adjustment.
+
+### 2.9. Platform Super-Admin Console (`/admin`)
+- Authenticated via `SUPER_ADMIN_USERNAME` and `SUPER_ADMIN_PASSWORD` env vars (constant-time SHA-256 comparison; blocked in `NODE_ENV=production` if password is missing, shorter than 12 chars, or uses the default placeholder).
+- Manages multi-tenant lifecycle: create tenant (optional default 8 tables + 2 bars + template catalog), edit plan/limits/subscription/status/features, reset owner password/PIN, and immediately disconnect all tenant Socket.io connections upon setting `status = SUSPENDED`.
 
 ---
 
 ## 3. Seed Data (Colombian Bar Demo)
-The Prisma seed script (`apps/api/prisma/seed.ts`) MUST create a ready-to-demo tenant:
-- **Tenant:** `"La 33 Tomadero"` (`slug: "la-33"`, `status: ACTIVE`, `planType: MEDIUM`, `features: { inventory: true, dian: false }`).
-- **Users (password for all: `123456`):**
-  - `admin` (`OWNER`, Admin PIN: `1234`)
-  - `caja1` (`CASHIER`)
-  - `mesero1` (`WAITER`)
-  - `barra1` (`BARTENDER`)
-- **Tables:** `Mesa 1` through `Mesa 10`, plus `Barra 1`, `Barra 2`.
-- **Categories & Products (COP):**
-  - *Cervezas:* Poker ($5.000), Águila Light ($5.500), Club Colombia Dorada ($6.500), Corona ($9.000)
-  - *Cubetas:* Cubeta x6 Poker ($28.000), Cubeta x6 Club Colombia ($36.000)
-  - *Botellas:* Aguardiente Antioqueño 750ml ($75.000), Ron Viejo de Caldas 750ml ($85.000)
-  - *Tragos:* Shot Aguardiente ($5.000), Trago Ron ($8.000)
-  - *Snacks:* Papas de Limón ($4.000), Maní Salado ($3.500), Picada Pequeña ($25.000)
+`apps/api/prisma/seed.ts` provisions `"La 33 Tomadero"` (`slug: "la-33"`, `status: ACTIVE`, `planType: MEDIUM`):
+- **Users (password: `123456`):** `admin` (`OWNER`, PIN `1234`), `caja1` (`CASHIER`), `mesero1` (`WAITER`), `barra1` (`BARTENDER`).
+- **Tables:** `Mesa 1`–`Mesa 10` (`Salón Principal`), `Barra 1`–`Barra 2` (`Barra`).
+- **Categories & Products (COP):** Cervezas, Cubetas, Botellas, Tragos (`trackInventory: false, sendToKds: false`), and Snacks.
 
 ---
 
-## 4. Strictly Out of Scope (Do NOT Implement)
+## 4. Strictly Out of Scope
 - DIAN electronic invoicing, tax calculations (IVA/ICO), or accounting exports.
 - Cocktail recipes / ml-oz ingredient deductions.
-- Thermal printer Bluetooth/USB/Wi-Fi drivers.
+- Native Bluetooth/USB/Wi-Fi thermal printer drivers (browser `@media print` 80mm CSS is supported).
 - Online payment gateways (Wompi, Bold, Stripe).
-- Super-Admin panel UI.

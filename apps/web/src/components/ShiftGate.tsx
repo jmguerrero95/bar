@@ -3,6 +3,7 @@ import { useAuth } from "../lib/auth";
 import { useSocketEvent } from "../lib/socket";
 import api from "../lib/api";
 import { Button } from "./ui/Button";
+import { PageLoader } from "./ui/Skeleton";
 import { Wallet } from "lucide-react";
 
 interface Shift {
@@ -53,7 +54,7 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (loading) return <div className="p-4 text-zinc-400">Cargando turno...</div>;
+  if (loading) return <PageLoader variant="default" />;
 
   if (!shift) {
     if (!canOpen) {

@@ -7,6 +7,7 @@ import { Plus, Clock, Users, AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
+import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 
@@ -42,22 +43,23 @@ export default function TableMapPage() {
   const navigate = useNavigate();
   const [tables, setTables] = useState<Table[]>([]);
   const [openOrders, setOpenOrders] = useState<{ id: string; type: string; status: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number; openedAt: string }[]>([]);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"ALL" | "FREE" | "OCCUPIED">("ALL");
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [tick, setTick] = useState(0);
 
   const fetchTables = useCallback(async () => {
     try {
-      const res = await api.get("/tables");
-      setTables(res.data);
+      const [tablesRes, ordersRes] = await Promise.all([
+        api.get("/tables"),
+        api.get("/orders/open"),
+      ]);
+      setTables(tablesRes.data);
+      setOpenOrders(ordersRes.data);
     } catch {
       /* ignore */
-    }
-    try {
-      const res = await api.get("/orders/open");
-      setOpenOrders(res.data);
-    } catch {
-      /* ignore */
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -172,6 +174,10 @@ export default function TableMapPage() {
     );
   }
 
+  if (loading) {
+    return <PageLoader variant="grid" />;
+  }
+
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
       {/* Main column */}
@@ -193,7 +199,11 @@ export default function TableMapPage() {
           {(["ALL", "FREE", "OCCUPIED"] as const).map((f) => {
             const count =
               f === "ALL" ? tables.length : f === "FREE" ? tables.filter((t) => t.status === "FREE").length : tables.filter((t) => t.status !== "FREE").length;
-            return (
+            if (loading) {
+    return <PageLoader variant="grid" />;
+  }
+
+  return (
               <button
                 key={f}
                 onClick={() => setFilter(f)}

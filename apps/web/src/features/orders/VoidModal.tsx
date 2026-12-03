@@ -43,13 +43,11 @@ export default function VoidModal({
         setPin((p) => p.slice(0, -1));
       } else if (e.key === "Enter" && pin.length >= 4) {
         submit();
-      } else if (e.key === "Escape") {
-        onClose();
       }
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [pin, onClose]);
+  }, [pin]);
 
 
   async function submit() {

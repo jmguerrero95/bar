@@ -15,6 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
+import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 
@@ -190,7 +191,7 @@ export default function ShiftsPage() {
     }
   }
 
-  if (loading) return <div className="p-4 text-zinc-400">Cargando...</div>;
+  if (loading) return <PageLoader variant="list" />;
 
   const declaredTotal = (Number(countedCash) || 0) + (Number(countedNequi) || 0) + (Number(countedCard) || 0);
   const detailTotalRecaudado = detailShift
@@ -482,13 +483,13 @@ export default function ShiftsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-zinc-500 dark:text-zinc-400 text-xs uppercase">
-                  <th className="text-left py-2">Cierre</th>
-                  <th className="text-left py-2">Responsable</th>
-                  <th className="text-right py-2">Esperado</th>
-                  <th className="text-right py-2">Contado</th>
-                  <th className="text-right py-2">Propinas</th>
-                  <th className="text-right py-2">Cuadre</th>
-                  <th className="text-right py-2"></th>
+                  <th className="text-left py-2 pr-2 whitespace-nowrap">Cierre</th>
+                  <th className="text-left py-2 px-2 whitespace-nowrap">Responsable</th>
+                  <th className="text-right py-2 px-2 whitespace-nowrap">Esperado</th>
+                  <th className="text-right py-2 px-2 whitespace-nowrap">Contado</th>
+                  <th className="text-right py-2 px-2 whitespace-nowrap">Propinas</th>
+                  <th className="text-right py-2 px-2 whitespace-nowrap">Cuadre</th>
+                  <th className="text-right py-2 pl-2 whitespace-nowrap"></th>
                 </tr>
               </thead>
               <tbody>
@@ -498,18 +499,18 @@ export default function ShiftsPage() {
                   const diff = (h.discrepancyCashCop ?? 0) + (h.discrepancyNequiCop ?? 0) + (h.discrepancyCardCop ?? 0);
                   return (
                     <tr key={h.id} className="border-t border-slate-100 dark:border-slate-800">
-                      <td className="py-2 text-xs tabular-nums">
+                      <td className="py-2 pr-2 text-xs tabular-nums whitespace-nowrap">
                         {new Date(h.closedAt).toLocaleString("es-CO", { timeZone: "America/Bogota" })}
                       </td>
-                      <td className="py-2 text-xs">
+                      <td className="py-2 px-2 text-xs whitespace-nowrap">
                         {h.closedBy?.name ?? "—"}
                       </td>
-                      <td className="py-2 text-right tabular-nums">{formatCop(exp)}</td>
-                      <td className="py-2 text-right tabular-nums">{formatCop(cnt)}</td>
-                      <td className="py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{formatCop(exp)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{formatCop(cnt)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap text-amber-600 dark:text-amber-400">
                         {formatCop(h.tipsCop ?? 0)}
                       </td>
-                      <td className="py-2 text-right">
+                      <td className="py-2 px-2 text-right whitespace-nowrap">
                         {diff === 0 ? (
                           <Badge tone="success">Cuadrado</Badge>
                         ) : diff < 0 ? (
@@ -518,10 +519,10 @@ export default function ShiftsPage() {
                           <Badge tone="warning">Sobrante {formatCop(diff)}</Badge>
                         )}
                       </td>
-                      <td className="py-2 text-right">
+                      <td className="py-2 pl-2 text-right whitespace-nowrap">
                         <button
                           onClick={() => setDetailShift(h)}
-                          className="text-xs text-amber-600 dark:text-amber-400 hover:underline"
+                          className="text-xs text-amber-600 dark:text-amber-400 hover:underline whitespace-nowrap"
                         >
                           Ver detalle
                         </button>

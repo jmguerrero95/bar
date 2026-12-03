@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, BadRequestException, ForbiddenException } from "@nestjs/common";
+import { Injectable, ConflictException, BadRequestException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { SOCKET_EVENTS } from "@app/shared";

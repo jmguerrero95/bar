@@ -183,46 +183,89 @@ export default function Layout() {
       </aside>
 
       {/* Mobile header */}
-      <div className="lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between">
-        <div className="font-display font-bold">Bar Tomadero</div>
-        <div className="flex items-center gap-2">
+      <div className="lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-display font-bold leading-tight text-sm">Bar Tomadero</div>
+          {user?.tenantName && (
+            <div className="text-[11px] text-slate-400 truncate leading-tight">
+              {user.tenantName}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
           <span
             className={cn(
-              "w-2 h-2 rounded-full",
+              "w-2 h-2 rounded-full mr-1",
               connected ? "bg-emerald-400" : "bg-red-500",
             )}
+            title={connected ? "En vivo" : "Reconectando"}
           />
-          <button onClick={toggle} className="p-2 text-slate-300">
+          <button
+            type="button"
+            onClick={toggle}
+            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 transition"
+            aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
+          >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
-          <button onClick={handleLogout} className="p-2 text-slate-300">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 transition"
+            aria-label="Cerrar sesión"
+          >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-20 lg:pb-6">
+      <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-24 lg:pb-6">
         <Outlet />
       </main>
 
       {/* Mobile bottom nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex justify-around py-2">
-        {items.map((it) => (
-          <NavLink
-            key={it.to}
-            to={it.to}
-            end={it.to === "/"}
-            className={({ isActive }) =>
-              cn(
-                "flex flex-col items-center gap-0.5 px-3 py-1",
-                isActive ? "text-amber-400" : "text-slate-400 hover:text-white",
-              )
-            }
-          >
-            <it.icon className="w-5 h-5" />
-            <span className="text-[10px]">{it.label}</span>
-          </NavLink>
-        ))}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex items-stretch justify-around px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+        {items.map((it) => {
+          const badge =
+            it.label === "Mesas" && occupiedCount > 0
+              ? occupiedCount
+              : it.label === "KDS" && kdsCount > 0
+                ? kdsCount
+                : null;
+          const kdsHot = it.label === "KDS";
+          return (
+            <NavLink
+              key={it.to}
+              to={it.to}
+              end={it.to === "/"}
+              className={({ isActive }) =>
+                cn(
+                  "flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg transition",
+                  isActive ? "text-amber-400" : "text-slate-400 hover:text-white",
+                )
+              }
+            >
+              <div className="relative">
+                <it.icon className="w-5 h-5" />
+                {badge !== null && (
+                  <span
+                    className={cn(
+                      "absolute -top-1.5 -right-2.5 text-[9px] font-bold rounded-full px-1 min-w-[16px] h-4 flex items-center justify-center leading-none tabular-nums",
+                      kdsHot
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-slate-700 text-slate-100",
+                    )}
+                  >
+                    {badge > 99 ? "99+" : badge}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] truncate max-w-full leading-tight">
+                {it.label}
+              </span>
+            </NavLink>
+          );
+        })}
       </nav>
     </div>
   );

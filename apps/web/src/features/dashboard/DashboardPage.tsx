@@ -26,6 +26,7 @@ import {
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
+import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 
@@ -77,6 +78,7 @@ export default function DashboardPage() {
   const [lowStock, setLowStock] = useState<LowStockProduct[]>([]);
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
   const [savingStock, setSavingStock] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   async function fetchAll() {
@@ -96,6 +98,8 @@ export default function DashboardPage() {
       setStockDrafts(drafts);
     } catch (e) {
       console.error(e);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -129,6 +133,10 @@ export default function DashboardPage() {
 
   if (user?.role !== "OWNER") {
     return <div className="p-4 text-rose-500">Acceso restringido</div>;
+  }
+
+  if (loading) {
+    return <PageLoader variant="dashboard" />;
   }
 
   const methodTotal = Object.values(summary?.byMethod ?? {}).reduce((s, v) => s + v, 0);
@@ -226,10 +234,14 @@ export default function DashboardPage() {
                   tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
                 />
                 <Tooltip
-                  formatter={(v) => formatCop(Number(v))}
+                  formatter={(v) => [formatCop(Number(v)), "Ventas"]}
+                  cursor={{ fill: "var(--tooltip-cursor)" }}
+                  labelStyle={{ color: "var(--tooltip-text)", fontWeight: 600 }}
+                  itemStyle={{ color: "#f59e0b" }}
                   contentStyle={{
                     backgroundColor: "var(--tooltip-bg, #fff)",
                     border: "1px solid var(--tooltip-border, #e2e8f0)",
+                    color: "var(--tooltip-text, #0f172a)",
                     borderRadius: "8px",
                     fontSize: "12px",
                   }}
