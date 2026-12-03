@@ -21,6 +21,7 @@ import {
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
+import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 import VoidModal from "./VoidModal";
@@ -213,7 +214,7 @@ export default function OrderPage() {
     return all.filter((p) => p.name.toLowerCase().includes(q));
   }, [catalog, search]);
 
-  if (!order) return <div className="p-4 text-zinc-400">Cargando comanda...</div>;
+  if (!order) return <PageLoader variant="order" />;
 
   const pendingList = Object.values(pending);
   const pendingQty = pendingList.reduce((s, p) => s + p.qty, 0);
@@ -329,7 +330,7 @@ export default function OrderPage() {
           </div>
 
           {!search && (
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
               {catalog.map((c) => (
                 <button
                   key={c.id}

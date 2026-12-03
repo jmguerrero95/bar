@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
+import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 import {
@@ -17,31 +18,16 @@ import {
   Pencil,
   Package,
 } from "lucide-react";
-
-interface Product {
-  id: string;
-  name: string;
-  priceCop: number;
-  trackInventory: boolean;
-  stock: number;
-  minStock: number;
-  sendToKds: boolean;
-  isActive: boolean;
-  categoryId: string;
-}
-
-interface Category {
-  id: string;
-  name: string;
-  sortOrder: number;
-  isActive: boolean;
-  products: Product[];
-}
+import type { Category, Product } from "./components/types";
+import { CategoryModalForm } from "./components/CategoryModalForm";
+import { ProductModalForm } from "./components/ProductModalForm";
+import { StockQuickModal } from "./components/StockQuickModal";
 
 export default function CatalogPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [activeCat, setActiveCat] = useState<string>("ALL");
   const [showInactive, setShowInactive] = useState(false);
@@ -52,7 +38,6 @@ export default function CatalogPage() {
   const [showProductModal, setShowProductModal] = useState(false);
   const [newProductCat, setNewProductCat] = useState<string>("");
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
-  const [stockDraft, setStockDraft] = useState("");
 
   async function fetchCatalog() {
     try {
@@ -60,11 +45,16 @@ export default function CatalogPage() {
       setCategories(res.data);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (user?.role !== "OWNER") return;
+    if (user?.role !== "OWNER") {
+      setLoading(false);
+      return;
+    }
     fetchCatalog();
   }, [user?.role]);
 
@@ -75,15 +65,24 @@ export default function CatalogPage() {
 
   const activeCats = categories.filter((c) => c.isActive);
   const totalProducts = categories.reduce((s, c) => s + c.products.length, 0);
-  const activeProducts = categories.reduce((s, c) => s + c.products.filter((p) => p.isActive).length, 0);
-  const trackedCount = categories.reduce((s, c) => s + c.products.filter((p) => p.trackInventory).length, 0);
+  const activeProducts = categories.reduce(
+    (s, c) => s + c.products.filter((p) => p.isActive).length,
+    0,
+  );
+  const trackedCount = categories.reduce(
+    (s, c) => s + c.products.filter((p) => p.trackInventory).length,
+    0,
+  );
   const lowStockCount = categories.reduce(
-    (s, c) => s + c.products.filter((p) => p.trackInventory && p.isActive && p.stock <= p.minStock).length,
+    (s, c) =>
+      s +
+      c.products.filter((p) => p.trackInventory && p.isActive && p.stock <= p.minStock)
+        .length,
     0,
   );
 
   const filtered = useMemo(() => {
-    let list: { cat: Category; prod: Product }[] = [];
+    const list: { cat: Category; prod: Product }[] = [];
     for (const c of categories) {
       if (activeCat !== "ALL" && c.id !== activeCat) continue;
       if (!showInactive && !c.isActive) continue;
@@ -112,6 +111,10 @@ export default function CatalogPage() {
     );
   }
 
+  if (loading) {
+    return <PageLoader variant="list" />;
+  }
+
   async function toggleProductActive(p: Product) {
     try {
       await api.patch(`/catalog/products/${p.id}`, { isActive: !p.isActive });
@@ -124,19 +127,9 @@ export default function CatalogPage() {
 
   async function adjustStockQuick(p: Product, delta: number) {
     try {
-      await api.patch(`/catalog/products/${p.id}/stock`, { stock: Math.max(0, p.stock + delta) });
-      fetchCatalog();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Error");
-    }
-  }
-
-  async function saveStock() {
-    if (!stockModalProduct) return;
-    try {
-      await api.patch(`/catalog/products/${stockModalProduct.id}/stock`, { stock: Number(stockDraft) });
-      toast.success("Stock actualizado");
-      setStockModalProduct(null);
+      await api.patch(`/catalog/products/${p.id}/stock`, {
+        stock: Math.max(0, p.stock + delta),
+      });
       fetchCatalog();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
@@ -153,11 +146,23 @@ export default function CatalogPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => { setEditingCategory(null); setShowCategoryModal(true); }}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setEditingCategory(null);
+              setShowCategoryModal(true);
+            }}
+          >
             <FolderPlus className="w-4 h-4" />
             Categoría
           </Button>
-          <Button onClick={() => { setEditingProduct(null); setNewProductCat(categories.find((c) => c.isActive)?.id ?? ""); setShowProductModal(true); }}>
+          <Button
+            onClick={() => {
+              setEditingProduct(null);
+              setNewProductCat(categories.find((c) => c.isActive)?.id ?? "");
+              setShowProductModal(true);
+            }}
+          >
             <Plus className="w-4 h-4" />
             Nuevo Producto
           </Button>
@@ -168,7 +173,9 @@ export default function CatalogPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card className="p-3">
           <div className="text-xs text-zinc-500 dark:text-zinc-400">Total productos</div>
-          <div className="text-xl font-bold tabular-nums">{activeProducts} / {totalProducts}</div>
+          <div className="text-xl font-bold tabular-nums">
+            {activeProducts} / {totalProducts}
+          </div>
         </Card>
         <Card className="p-3">
           <div className="text-xs text-zinc-500 dark:text-zinc-400">Categorías</div>
@@ -180,7 +187,11 @@ export default function CatalogPage() {
         </Card>
         <Card className="p-3">
           <div className="text-xs text-zinc-500 dark:text-zinc-400">Alertas de inventario</div>
-          <div className={`text-xl font-bold tabular-nums ${lowStockCount > 0 ? "text-amber-600 dark:text-amber-400" : ""}`}>
+          <div
+            className={`text-xl font-bold tabular-nums ${
+              lowStockCount > 0 ? "text-amber-600 dark:text-amber-400" : ""
+            }`}
+          >
             {lowStockCount}
           </div>
         </Card>
@@ -197,7 +208,11 @@ export default function CatalogPage() {
             className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 outline-none text-sm focus:ring-2 focus:ring-amber-500/30"
           />
           {search && (
-            <button onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400">
+            <button
+              onClick={() => setSearch("")}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400"
+              aria-label="Limpiar búsqueda"
+            >
               <X className="w-4 h-4" />
             </button>
           )}
@@ -205,7 +220,7 @@ export default function CatalogPage() {
         <div className="flex gap-2 flex-wrap items-center">
           <button
             onClick={() => setLowStockOnly((v) => !v)}
-            className={`px-3 py-2 rounded-xl text-xs font-medium border transition ${
+            className={`px-3 py-2 rounded-xl text-xs font-medium border transition min-h-10 ${
               lowStockOnly
                 ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
                 : "bg-white text-zinc-600 border-slate-200 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
@@ -215,7 +230,7 @@ export default function CatalogPage() {
           </button>
           <button
             onClick={() => setShowInactive((v) => !v)}
-            className={`px-3 py-2 rounded-xl text-xs font-medium border transition ${
+            className={`px-3 py-2 rounded-xl text-xs font-medium border transition min-h-10 ${
               showInactive
                 ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900"
                 : "bg-white text-zinc-600 border-slate-200 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
@@ -227,10 +242,10 @@ export default function CatalogPage() {
       </div>
 
       {/* Category tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
         <button
           onClick={() => setActiveCat("ALL")}
-          className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition ${
+          className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition min-h-9 ${
             activeCat === "ALL"
               ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900"
               : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
@@ -242,7 +257,7 @@ export default function CatalogPage() {
           <div key={c.id} className="relative flex items-center">
             <button
               onClick={() => setActiveCat(c.id)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition ${
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition min-h-9 ${
                 activeCat === c.id
                   ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900"
                   : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
@@ -256,9 +271,10 @@ export default function CatalogPage() {
                   setEditingCategory(c);
                   setShowCategoryModal(true);
                 }}
-                className="ml-1 p-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                className="ml-1 p-1.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                aria-label={`Editar categoría ${c.name}`}
               >
-                <Pencil className="w-3 h-3" />
+                <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -281,7 +297,10 @@ export default function CatalogPage() {
             </thead>
             <tbody>
               {filtered.map(({ cat, prod: p }) => (
-                <tr key={p.id} className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-zinc-800/40">
+                <tr
+                  key={p.id}
+                  className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-zinc-800/40"
+                >
                   <td className="py-3 px-4">
                     <div className="font-semibold">{p.name}</div>
                     {!p.isActive && <Badge tone="neutral">Inactivo</Badge>}
@@ -289,7 +308,9 @@ export default function CatalogPage() {
                   <td className="py-3 px-4">
                     <Badge tone="neutral">{cat.name}</Badge>
                   </td>
-                  <td className="py-3 px-4 text-right font-bold tabular-nums">{formatCop(p.priceCop)}</td>
+                  <td className="py-3 px-4 text-right font-bold tabular-nums">
+                    {formatCop(p.priceCop)}
+                  </td>
                   <td className="py-3 px-4 text-center">
                     <Badge tone={p.sendToKds ? "info" : "neutral"}>
                       {p.sendToKds ? "Va a barra" : "Directo"}
@@ -300,26 +321,37 @@ export default function CatalogPage() {
                       <span className="text-xs text-zinc-500 dark:text-zinc-400">Sin control</span>
                     ) : (
                       <div className="flex items-center justify-center gap-1">
-                        <Badge tone={p.stock <= 0 ? "danger" : p.stock <= p.minStock ? "warning" : "success"}>
-                          {p.stock <= 0 ? "Agotado" : p.stock <= p.minStock ? `Bajo (${p.stock})` : `${p.stock} uds`}
+                        <Badge
+                          tone={
+                            p.stock <= 0
+                              ? "danger"
+                              : p.stock <= p.minStock
+                                ? "warning"
+                                : "success"
+                          }
+                        >
+                          {p.stock <= 0
+                            ? "Agotado"
+                            : p.stock <= p.minStock
+                              ? `Bajo (${p.stock})`
+                              : `${p.stock} uds`}
                         </Badge>
                         <button
                           onClick={() => adjustStockQuick(p, -1)}
-                          className="w-6 h-6 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                          className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 text-xs hover:bg-slate-200 dark:hover:bg-zinc-700"
+                          aria-label={`Restar 1 a ${p.name}`}
                         >
                           −
                         </button>
                         <button
                           onClick={() => adjustStockQuick(p, 1)}
-                          className="w-6 h-6 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                          className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 text-xs hover:bg-slate-200 dark:hover:bg-zinc-700"
+                          aria-label={`Sumar 1 a ${p.name}`}
                         >
                           +
                         </button>
                         <button
-                          onClick={() => {
-                            setStockModalProduct(p);
-                            setStockDraft(String(p.stock));
-                          }}
+                          onClick={() => setStockModalProduct(p)}
                           className="text-xs text-amber-600 dark:text-amber-400 hover:underline ml-1"
                         >
                           Ajustar
@@ -331,10 +363,15 @@ export default function CatalogPage() {
                     <div className="flex items-center justify-end gap-2">
                       <button
                         onClick={() => toggleProductActive(p)}
-                        className={`relative w-10 h-5 rounded-full transition ${p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`}
+                        className={`relative w-10 h-5 rounded-full transition ${
+                          p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
+                        }`}
+                        aria-label={p.isActive ? `Desactivar ${p.name}` : `Activar ${p.name}`}
                       >
                         <span
-                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${p.isActive ? "left-5" : "left-0.5"}`}
+                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
+                            p.isActive ? "left-5" : "left-0.5"
+                          }`}
                         />
                       </button>
                       <Button
@@ -354,7 +391,10 @@ export default function CatalogPage() {
               ))}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-sm">
+                  <td
+                    colSpan={6}
+                    className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-sm"
+                  >
                     Sin productos
                   </td>
                 </tr>
@@ -375,24 +415,46 @@ export default function CatalogPage() {
               </div>
               <div className="text-right">
                 <div className="font-bold tabular-nums">{formatCop(p.priceCop)}</div>
-                <Badge tone={p.sendToKds ? "info" : "neutral"}>{p.sendToKds ? "Va a barra" : "Directo"}</Badge>
+                <Badge tone={p.sendToKds ? "info" : "neutral"}>
+                  {p.sendToKds ? "Va a barra" : "Directo"}
+                </Badge>
               </div>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               {!p.trackInventory ? (
                 <span className="text-xs text-zinc-500 dark:text-zinc-400">Sin control</span>
               ) : (
-                <Badge tone={p.stock <= 0 ? "danger" : p.stock <= p.minStock ? "warning" : "success"}>
-                  {p.stock <= 0 ? "Agotado" : p.stock <= p.minStock ? `Bajo (${p.stock})` : `${p.stock} uds`}
+                <Badge
+                  tone={
+                    p.stock <= 0 ? "danger" : p.stock <= p.minStock ? "warning" : "success"
+                  }
+                >
+                  {p.stock <= 0
+                    ? "Agotado"
+                    : p.stock <= p.minStock
+                      ? `Bajo (${p.stock})`
+                      : `${p.stock} uds`}
                 </Badge>
               )}
               <div className="flex items-center gap-2">
                 {p.trackInventory && (
                   <>
-                    <button onClick={() => adjustStockQuick(p, -1)} className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 text-xs">−</button>
-                    <button onClick={() => adjustStockQuick(p, 1)} className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 text-xs">+</button>
                     <button
-                      onClick={() => { setStockModalProduct(p); setStockDraft(String(p.stock)); }}
+                      onClick={() => adjustStockQuick(p, -1)}
+                      className="w-8 h-8 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                      aria-label={`Restar 1 a ${p.name}`}
+                    >
+                      −
+                    </button>
+                    <button
+                      onClick={() => adjustStockQuick(p, 1)}
+                      className="w-8 h-8 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                      aria-label={`Sumar 1 a ${p.name}`}
+                    >
+                      +
+                    </button>
+                    <button
+                      onClick={() => setStockModalProduct(p)}
                       className="text-xs text-amber-600 dark:text-amber-400 hover:underline"
                     >
                       Ajustar
@@ -401,11 +463,25 @@ export default function CatalogPage() {
                 )}
                 <button
                   onClick={() => toggleProductActive(p)}
-                  className={`relative w-10 h-5 rounded-full transition ${p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`}
+                  className={`relative w-10 h-5 rounded-full transition ${
+                    p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
+                  }`}
+                  aria-label={p.isActive ? `Desactivar ${p.name}` : `Activar ${p.name}`}
                 >
-                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${p.isActive ? "left-5" : "left-0.5"}`} />
+                  <span
+                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
+                      p.isActive ? "left-5" : "left-0.5"
+                    }`}
+                  />
                 </button>
-                <Button variant="secondary" size="sm" onClick={() => { setEditingProduct(p); setShowProductModal(true); }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setEditingProduct(p);
+                    setShowProductModal(true);
+                  }}
+                >
                   <Pencil className="w-3.5 h-3.5" />
                 </Button>
               </div>
@@ -413,12 +489,17 @@ export default function CatalogPage() {
           </Card>
         ))}
         {filtered.length === 0 && (
-          <div className="text-center text-zinc-500 dark:text-zinc-400 py-8 text-sm">Sin productos</div>
+          <div className="text-center text-zinc-500 dark:text-zinc-400 py-8 text-sm">
+            Sin productos
+          </div>
         )}
       </div>
 
-      {/* Category Modal */}
-      <Modal open={showCategoryModal} onClose={() => setShowCategoryModal(false)} title={editingCategory ? "Editar categoría" : "Nueva categoría"}>
+      <Modal
+        open={showCategoryModal}
+        onClose={() => setShowCategoryModal(false)}
+        title={editingCategory ? "Editar categoría" : "Nueva categoría"}
+      >
         <CategoryModalForm
           category={editingCategory}
           onClose={() => setShowCategoryModal(false)}
@@ -429,8 +510,11 @@ export default function CatalogPage() {
         />
       </Modal>
 
-      {/* Product Modal */}
-      <Modal open={showProductModal} onClose={() => setShowProductModal(false)} title={editingProduct ? "Editar producto" : "Nuevo producto"}>
+      <Modal
+        open={showProductModal}
+        onClose={() => setShowProductModal(false)}
+        title={editingProduct ? "Editar producto" : "Nuevo producto"}
+      >
         <ProductModalForm
           product={editingProduct}
           categories={categories.filter((c) => c.isActive)}
@@ -443,349 +527,14 @@ export default function CatalogPage() {
         />
       </Modal>
 
-      {/* Stock Quick Modal */}
-      <Modal open={!!stockModalProduct} onClose={() => setStockModalProduct(null)} title="Ajustar stock">
-        {stockModalProduct && (
-          <div className="space-y-3">
-            <div className="text-sm font-medium">{stockModalProduct.name}</div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">
-              Stock actual: {stockModalProduct.stock} → Nuevo: {stockDraft}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {[6, 12, 24, 30].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => {
-                    const base =
-                      stockDraft.trim() === ""
-                        ? stockModalProduct.stock
-                        : Number(stockDraft);
-                    setStockDraft(
-                      String(
-                        (Number.isFinite(base) ? base : stockModalProduct.stock) + n,
-                      ),
-                    );
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
-                >
-                  +{n}
-                </button>
-              ))}
-              <button
-                onClick={() => setStockDraft(String(stockModalProduct.stock))}
-                className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
-              >
-                Reset
-              </button>
-            </div>
-            <input
-              type="number"
-              value={stockDraft}
-              onChange={(e) => setStockDraft(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-            />
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => setStockModalProduct(null)} className="flex-1">
-                Cancelar
-              </Button>
-              <Button onClick={saveStock} className="flex-1">
-                Guardar
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <StockQuickModal
+        product={stockModalProduct}
+        onClose={() => setStockModalProduct(null)}
+        onDone={() => {
+          setStockModalProduct(null);
+          fetchCatalog();
+        }}
+      />
     </div>
-  );
-}
-
-function CategoryModalForm({
-  category,
-  onClose,
-  onDone,
-}: {
-  category: Category | null;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [name, setName] = useState(category?.name ?? "");
-  const [sortOrder, setSortOrder] = useState(String(category?.sortOrder ?? 0));
-  const [isActive, setIsActive] = useState(category?.isActive ?? true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit() {
-    if (!name.trim()) {
-      setError("Nombre requerido");
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      if (category) {
-        await api.patch(`/catalog/categories/${category.id}`, {
-          name: name.trim(),
-          sortOrder: Number(sortOrder) || 0,
-          isActive,
-        });
-      } else {
-        await api.post("/catalog/categories", {
-          name: name.trim(),
-          sortOrder: Number(sortOrder) || 0,
-        });
-      }
-      toast.success("Categoría guardada");
-      onDone();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Error");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="space-y-3">
-      {error && <div className="text-sm text-rose-500">{error}</div>}
-      <div>
-        <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Nombre de la categoría</label>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Ej. Cervezas, Botellas, Cocteles"
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
-        />
-      </div>
-      <div>
-        <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Orden de visualización</label>
-        <input
-          type="number"
-          value={sortOrder}
-          onChange={(e) => setSortOrder(e.target.value)}
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-        />
-      </div>
-      {category && (
-        <div className="flex items-center justify-between">
-          <span className="text-sm">Categoría activa</span>
-          <button
-            onClick={() => setIsActive((v) => !v)}
-            className={`relative w-10 h-5 rounded-full transition ${isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`}
-          >
-            <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${isActive ? "left-5" : "left-0.5"}`} />
-          </button>
-        </div>
-      )}
-      <div className="flex gap-2">
-        <Button variant="secondary" onClick={onClose} className="flex-1">
-          Cancelar
-        </Button>
-        <Button onClick={submit} disabled={loading} className="flex-1">
-          {loading ? "..." : "Guardar"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function ProductModalForm({
-  product,
-  categories,
-  defaultCategoryId,
-  onClose,
-  onDone,
-}: {
-  product: Product | null;
-  categories: Category[];
-  defaultCategoryId: string;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [name, setName] = useState(product?.name ?? "");
-  const [categoryId, setCategoryId] = useState(product?.categoryId ?? defaultCategoryId);
-  const [price, setPrice] = useState(String(product?.priceCop ?? 0));
-  const [sendToKds, setSendToKds] = useState(product?.sendToKds ?? true);
-  const [trackInventory, setTrackInventory] = useState(product?.trackInventory ?? true);
-  const [stock, setStock] = useState(String(product?.stock ?? 0));
-  const [minStock, setMinStock] = useState(String(product?.minStock ?? 5));
-  const [isActive, setIsActive] = useState(product?.isActive ?? true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit() {
-    if (!name.trim()) {
-      setError("Nombre requerido");
-      return;
-    }
-    if (!categoryId) {
-      setError("Selecciona una categoría");
-      return;
-    }
-    const priceN = Number(price);
-    if (!Number.isInteger(priceN) || priceN < 0) {
-      setError("Precio inválido");
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const payload: Record<string, unknown> = {
-        categoryId,
-        name: name.trim(),
-        priceCop: priceN,
-        sendToKds,
-        trackInventory,
-      };
-      if (trackInventory) {
-        payload.stock = Number(stock) || 0;
-        payload.minStock = Number(minStock) || 0;
-      }
-      if (product) {
-        payload.isActive = isActive;
-        await api.patch(`/catalog/products/${product.id}`, payload);
-      } else {
-        await api.post("/catalog/products", payload);
-      }
-      toast.success("Producto guardado");
-      onDone();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Error");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="space-y-3">
-      {error && <div className="text-sm text-rose-500">{error}</div>}
-      <div>
-        <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Nombre del producto</label>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Ej. Poker, Corona, Cubeta x6"
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
-        />
-      </div>
-      <div>
-        <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Categoría</label>
-        <select
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
-        >
-          <option value="">Selecciona</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div>
-        <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Precio en COP</label>
-        <input
-          type="number"
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-          className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-        />
-        <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-          Vista previa: {formatCop(Number(price) || 0)}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <ToggleCard
-          label="Enviar a pantalla de barra (KDS)"
-          description="Al pedirlo en mesa, aparecerá automáticamente en la pantalla del bartender."
-          value={sendToKds}
-          onChange={setSendToKds}
-        />
-        <ToggleCard
-          label="Controlar inventario por unidad"
-          description="Descuenta 1 a 1 automáticamente al enviar rondas (ideal para cervezas, botellas y cubetas)."
-          value={trackInventory}
-          onChange={setTrackInventory}
-        />
-      </div>
-
-      {trackInventory && (
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Stock actual</label>
-            <input
-              type="number"
-              value={stock}
-              onChange={(e) => setStock(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Alerta de stock mínimo</label>
-            <input
-              type="number"
-              value={minStock}
-              onChange={(e) => setMinStock(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-            />
-          </div>
-        </div>
-      )}
-
-      {product && (
-        <div className="flex items-center justify-between">
-          <span className="text-sm">Producto disponible en menú</span>
-          <button
-            onClick={() => setIsActive((v) => !v)}
-            className={`relative w-10 h-5 rounded-full transition ${isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"}`}
-          >
-            <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${isActive ? "left-5" : "left-0.5"}`} />
-          </button>
-        </div>
-      )}
-
-      <div className="flex gap-2">
-        <Button variant="secondary" onClick={onClose} className="flex-1">
-          Cancelar
-        </Button>
-        <Button onClick={submit} disabled={loading} className="flex-1">
-          {loading ? "..." : "Guardar"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function ToggleCard({
-  label,
-  description,
-  value,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(!value)}
-      className={`w-full text-left p-3 rounded-xl border transition ${
-        value
-          ? "border-amber-500/40 bg-amber-500/5"
-          : "border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600"
-      }`}
-    >
-      <div className="flex items-center justify-between">
-        <div className="pr-3">
-          <div className="text-sm font-medium">{label}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{description}</div>
-        </div>
-        <div className={`relative w-10 h-5 rounded-full transition shrink-0 ${value ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"}`}>
-          <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${value ? "left-5" : "left-0.5"}`} />
-        </div>
-      </div>
-    </button>
   );
 }

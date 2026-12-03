@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { X } from "lucide-react";
 import api from "../../lib/api";
 import { formatCop } from "../../lib/utils";
 import { Button } from "../../components/ui/Button";
@@ -40,6 +41,11 @@ export default function PaymentModal({
     setError(null);
     try {
       const res = await api.patch(`/orders/${order.id}/tip`, { tipCop: nextTip });
+      if (res.data?.status === "PAID") {
+        toast.success("Comanda cubierta con pagos previos");
+        onDone();
+        return;
+      }
       const newTotal = typeof res.data?.totalCop === "number" ? res.data.totalCop : totalCop;
       setTotalCop(newTotal);
       setTipCop(nextTip);
@@ -106,6 +112,11 @@ export default function PaymentModal({
         const tipRes = await api.patch(`/orders/${order.id}/tip`, {
           tipCop: parsedTip,
         });
+        if (tipRes.data?.status === "PAID") {
+          toast.success("Comanda cubierta con pagos previos");
+          onDone();
+          return;
+        }
         effectiveTotal =
           typeof tipRes.data?.totalCop === "number"
             ? tipRes.data.totalCop
@@ -314,26 +325,32 @@ export default function PaymentModal({
         <div className="flex flex-wrap gap-2 text-xs">
           {cashN > 0 && (
             <button
+              type="button"
               onClick={() => setCash("0")}
-              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
             >
-              Efectivo {formatCop(cashN)} ✕
+              Efectivo {formatCop(cashN)}
+              <X className="w-3 h-3" />
             </button>
           )}
           {nequiN > 0 && (
             <button
+              type="button"
               onClick={() => setNequi("0")}
-              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
             >
-              Nequi {formatCop(nequiN)} ✕
+              Nequi {formatCop(nequiN)}
+              <X className="w-3 h-3" />
             </button>
           )}
           {cardN > 0 && (
             <button
+              type="button"
               onClick={() => setCard("0")}
-              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
             >
-              Datáfono {formatCop(cardN)} ✕
+              Datáfono {formatCop(cardN)}
+              <X className="w-3 h-3" />
             </button>
           )}
         </div>

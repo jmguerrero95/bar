@@ -51,10 +51,6 @@ export default function DiscountModal({
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
         target?.isContentEditable;
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
       if (isTyping) return;
       if (e.key >= "0" && e.key <= "9") {
         setPin((p) => (p.length < 6 ? p + e.key : p));
@@ -66,7 +62,7 @@ export default function DiscountModal({
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [pin, onClose, type, amount, reason]);
+  }, [pin, type, amount, reason]);
 
   async function send(payloadAmount: number, payloadType: DiscountType, payloadReason: string) {
     setLoading(true);

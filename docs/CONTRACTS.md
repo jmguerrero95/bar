@@ -1,12 +1,14 @@
-# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero MVP)
+# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v1.0.0)
 
-All shared Zod schemas, TypeScript types, enums, and Socket.io event name constants MUST live in `packages/shared` and be imported by both `apps/api` and `apps/web`.
+All shared Zod schemas, TypeScript types, enums, and Socket.io event name constants live in `packages/shared` (`@app/shared`) and are imported by both `apps/api` and `apps/web`.
 
 ## 1. General API Conventions
 
-* **Base URL:** `/api` (proxied by Nginx to `apps/api`).
-* **Authentication:** `Authorization: Bearer <jwt_token>` header on all endpoints except `/api/health` and `/api/auth/login`.
-* **Tenant Isolation:** `tenantId` is **NEVER** accepted in request body or query params. It is always extracted from `req.user.tenantId` inside the JWT.
+* **Base URL:** `/api` (proxied by Nginx to `apps/api:3000`).
+* **Authentication:** `Authorization: Bearer <jwt_token>` header on all endpoints except `/api/health`, `/api/auth/login`, and `/api/platform/login`.
+* **Tenant Isolation:** `tenantId` is **NEVER** accepted in request body or query params. It is always extracted from `req.user.tenantId` after verifying the JWT and active `User`/`Tenant` status in PostgreSQL (`JwtStrategy`). Suspended tenants receive `403`.
+* **Platform Super-Admin Auth:** `/api/platform/*` (except `/login`) requires a JWT signed with `isPlatformAdmin: true` and `role: "SUPER_ADMIN"` validated by `SuperAdminGuard`.
+* **Rate Limiting:** Global throttler (`120 req / 60s`), tightened to `5 req / 60s` on `/api/auth/login`, `/api/auth/verify-pin`, `/api/orders/:id/items/:itemId/void`, `/api/orders/:id/discount`, and `/api/platform/login`.
 * **Currency Format:** All money fields end in `Cop` and are integers (e.g., `12000` for `$ 12.000`).
 * **Standard Error Response:**
   ```json
@@ -27,64 +29,95 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `GET` | `/api/health` | Public | Checks API and PostgreSQL connectivity. Returns `{ status: "ok", db: "up" }`. |
 
 ### 2.2. Authentication (`src/core/auth`)
-| Method | Endpoint | Roles | Request Body | Response |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/login` | Public | `{ tenantSlug: string, username: string, password: string }` | `{ accessToken: string, user: { id, name, username, role, tenantId, tenantName } }` |
-| `GET` | `/api/auth/me` | All | — | Current user profile + tenant features/plan info. |
-| `POST` | `/api/auth/verify-pin` | All | `{ pin: string }` | `{ valid: boolean, authorizedById?: string, authorizedByName?: string }` |
-
-### 2.3. Cash Shifts & Petty Cash (`src/core/cash-shifts`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/shifts/current` | All | — | Returns the active `OPEN` `CashShift` or `null`. **NEVER** returns `expected*` totals. |
-| `POST` | `/api/shifts/open` | `OWNER`, `CASHIER` | `{ baseCashCop: number }` | Opens a new shift. Fails with `409` if a shift is already `OPEN`. |
-| `POST` | `/api/shifts/movements` | `OWNER`, `CASHIER` | `{ type: "EXPENSE" \| "INCOME", amountCop: number, reason: string }` | Logs a petty cash movement on the active shift. |
-| `POST` | `/api/shifts/close` | `OWNER`, `CASHIER` | `{ countedCashCop: number, countedNequiCop: number, countedCardCop: number, notes?: string }` | Fails with `409` if `OPEN` orders exist. For `CASHIER`, returns `{ id, status: "CLOSED", closedAt }` **WITHOUT** expected/discrepancy fields. For `OWNER`, returns full breakdown. |
-| `GET` | `/api/shifts/history` | `OWNER` | Query: `?limit=20` | List of closed shifts with `expected*`, `counted*`, and `discrepancy*` fields. |
+| `POST` | `/api/auth/login` | Public (5/min) | `{ tenantSlug: string, username: string, password: string }` | `{ accessToken: string, user: { id, name, username, role, tenantId, tenantName } }` |
+| `GET` | `/api/auth/me` | All | — | Current user profile + `tenantFeatures` + `tenantPlan`. |
+| `POST` | `/api/auth/verify-pin` | All (5/min) | `{ pin: string }` | `{ valid: boolean, authorizedById?: string, authorizedByName?: string }` |
 
-### 2.4. Catalog & Simple Inventory (`src/core/catalog` & `src/modules/inventory`)
+### 2.3. Team & Users (`src/core/users`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/catalog` | All | — | Returns active `categories` with their active `products` (ordered by `sortOrder`). |
-| `POST` | `/api/catalog/products` | `OWNER` | `{ categoryId, name, priceCop, trackInventory, stock, minStock, sendToKds }` | Creates a product. |
-| `PATCH` | `/api/catalog/products/:id` | `OWNER` | Partial product fields | Updates product details or price. |
-| `PATCH` | `/api/catalog/products/:id/stock` | `OWNER` | `{ stock: number }` | Direct stock adjustment. |
+| `GET` | `/api/users` | `OWNER` | — | Lists tenant users (`{ id, name, username, role, isActive, hasPin, createdAt }`). |
+| `POST` | `/api/users` | `OWNER` | `{ name, username, password, role, pin? }` | Creates user and logs `USER_CREATED`. |
+| `PATCH` | `/api/users/:id` | `OWNER` | `{ name?, role?, isActive?, password?, pin? \| null }` | Updates user; prevents removing/deactivating last active `OWNER`; clears `pinHash` if role changes away from `OWNER`; logs audit events. |
 
-### 2.5. Tables (`src/modules/tables`)
+### 2.4. Audit Log (`src/core/audit`)
+| Method | Endpoint | Roles | Request Body / Query | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/audit` | `OWNER` | Query: `?limit=50` (clamped `1..200`) | Returns recent `AuditLog` entries with `user: { name, role }` newest first. |
+
+### 2.5. Cash Shifts & Petty Cash (`src/core/cash-shifts`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/tables` | `OWNER`, `CASHIER`, `WAITER` | — | Returns all active tables with their current `status` and summary of active `OPEN` order (if any: `orderId`, `openedAt`, `totalCop`, `paidCop`, `waiterName`). |
-| `PATCH` | `/api/tables/:id/status` | `OWNER`, `CASHIER`, `WAITER` | `{ status: "OCCUPIED" \| "PAYING" }` | Used to mark a table as `PAYING` when pre-check is requested. |
+| `GET` | `/api/shifts/current` | All | — | Returns the active `OPEN` `CashShift` (with `openedBy` and `cashMovements`) or `null`. **NEVER** returns `expected*`, `counted*`, or `discrepancy*` fields. |
+| `POST` | `/api/shifts/open` | `OWNER`, `CASHIER` | `{ baseCashCop: number }` | Opens a new shift. Fails with `409` if a shift is already `OPEN`. Emits `shift:updated`. |
+| `POST` | `/api/shifts/movements` | `OWNER`, `CASHIER` | `{ type: "EXPENSE" \| "INCOME", amountCop: number, reason: string }` | Logs a petty cash movement (`amountCop >= 1`) on the active shift. Emits `shift:updated`. |
+| `POST` | `/api/shifts/close` | `OWNER`, `CASHIER` | `{ countedCashCop: number, countedNequiCop: number, countedCardCop: number, notes?: string }` | Fails with `409` if `OPEN` orders exist. Computes `expected*`, `discrepancy*`, and `tipsCop`. For `CASHIER`, returns `{ id, status: "CLOSED", closedAt }` **WITHOUT** expected/discrepancy fields. For `OWNER`, returns full shift record. Emits `shift:updated`. |
+| `GET` | `/api/shifts/history` | `OWNER` | Query: `?limit=20` | List of closed shifts with `expected*`, `counted*`, `discrepancy*`, `tipsCop`, `openedBy`, and `closedBy`. |
 
-### 2.6. Orders, Rounds & Voids (`src/modules/orders`)
+### 2.6. Catalog & Simple Inventory (`src/core/catalog`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/orders/open` | `OWNER`, `CASHIER`, `WAITER` | — | Lists all `OPEN` orders in the active shift (both `TABLE` and `QUICK_BAR`). |
-| `GET` | `/api/orders/:id` | `OWNER`, `CASHIER`, `WAITER` | — | Full order detail: `items`, `payments`, `table`, `waiter`, totals. |
-| `POST` | `/api/orders` | `OWNER`, `CASHIER`, `WAITER` | `{ type: "TABLE" \| "QUICK_BAR", tableId?: string, notes?: string }` | Requires `OPEN` shift. Creates order and marks table `OCCUPIED`. |
-| `POST` | `/api/orders/:id/items` | `OWNER`, `CASHIER`, `WAITER` | `{ items: [{ productId: string, quantity: number, notes?: string }] }` | Adds a new round (`roundNumber + 1`), decrements stock if `trackInventory`, recalculates order totals, emits KDS event. |
-| `POST` | `/api/orders/:id/move` | `OWNER`, `CASHIER`, `WAITER` | `{ targetTableId: string }` | Moves order to a `FREE` table. |
-| `POST` | `/api/orders/:id/merge` | `OWNER`, `CASHIER`, `WAITER` | `{ targetOrderId: string }` | Merges current order into `targetOrderId`, cancels source, frees source table. |
-| `POST` | `/api/orders/:id/items/:itemId/void` | `OWNER`, `CASHIER`, `WAITER` | `{ adminPin: string, reason: string }` | Verifies `OWNER` PIN, marks item `VOIDED`, creates `VoidLog`, restores stock, recalculates totals, emits `void:created`. |
+| `GET` | `/api/catalog` | All | — | Returns active `categories` with their active `products` (ordered by `sortOrder` / `name`). |
+| `GET` | `/api/catalog/manage` | `OWNER` | — | Returns all `categories` and `products` (including inactive) for management. |
+| `POST` | `/api/catalog/categories` | `OWNER` | `{ name, sortOrder? }` | Creates category (`409` on duplicate name within tenant). |
+| `PATCH` | `/api/catalog/categories/:id` | `OWNER` | `{ name?, sortOrder?, isActive? }` | Updates category details or active status. |
+| `POST` | `/api/catalog/products` | `OWNER` | `{ categoryId, name, priceCop, trackInventory?, stock?, minStock?, sendToKds? }` | Creates a product. |
+| `PATCH` | `/api/catalog/products/:id` | `OWNER` | Partial product fields (`isActive?` included) | Updates product; logs `PRODUCT_PRICE_CHANGED` in `AuditLog` when `priceCop` changes. |
+| `PATCH` | `/api/catalog/products/:id/stock` | `OWNER` | `{ stock: number }` | Direct stock adjustment ($\ge 0$). |
 
-### 2.7. Payments (`src/core/payments`)
+### 2.7. Tables & Zones (`src/modules/tables`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/orders/:id/payments` | `OWNER`, `CASHIER` | `{ payments: [{ method: "CASH" \| "NEQUI" \| "CARD" \| "OTHER", amountCop: number, reference?: string }] }` | Registers one or more payments (supports mixed & partial/split payments). If `paidCop >= totalCop`, marks order `PAID` and frees table. |
+| `GET` | `/api/tables` | `OWNER`, `CASHIER`, `WAITER` | — | Returns active tables ordered by `zone, number`, with `status`, `zone`, `capacity`, active `OPEN` order summary (`orderId`, `openedAt`, `totalCop`, `paidCop`, `waiterName`, `itemsCount`, `pendingKdsCount`). |
+| `GET` | `/api/tables/manage` | `OWNER` | — | Returns all tables (including inactive) with `hasOpenOrder` summary. |
+| `POST` | `/api/tables` | `OWNER` | `{ name, number, capacity?, zone? }` | Creates table, emits `table:updated`, logs `TABLE_CREATED`. |
+| `PATCH` | `/api/tables/:id` | `OWNER` | `{ name?, number?, capacity?, zone?, isActive? }` | Updates table (blocks deactivating with `OPEN` order), emits `table:updated`, logs audit event. |
+| `PATCH` | `/api/tables/:id/status` | `OWNER`, `CASHIER`, `WAITER` | `{ status: "OCCUPIED" \| "PAYING" }` | Marks table `OCCUPIED` or `PAYING` and emits `table:updated`. |
 
-### 2.8. Live Bar KDS (`src/modules/kds`)
+### 2.8. Orders, Rounds, Tips, Discounts, Splits & Voids (`src/modules/orders`)
+| Method | Endpoint | Roles | Request Body | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/orders/open` | `OWNER`, `CASHIER`, `WAITER` | — | Lists all `OPEN` orders in the active shift (`TABLE` and `QUICK_BAR`). |
+| `GET` | `/api/orders/:id` | `OWNER`, `CASHIER`, `WAITER` | — | Full order detail: `items` (with `product`, `addedBy`), `payments`, `table`, `waiter`, `subtotalCop`, `discountCop`, `discountReason`, `tipCop`, `totalCop`, `paidCop`. |
+| `POST` | `/api/orders` | `OWNER`, `CASHIER`, `WAITER` | `{ type: "TABLE" \| "QUICK_BAR", tableId?: string, notes?: string }` | Requires `OPEN` shift. Creates order, marks active `FREE` table `OCCUPIED`, emits `order:updated` & `table:updated`. |
+| `POST` | `/api/orders/:id/items` | `OWNER`, `CASHIER`, `WAITER` | `{ items: [{ productId: string, quantity: number, notes?: string }] }` | Requires `OPEN` shift & `OPEN` order. Adds round (`roundNumber + 1`), decrements stock if `trackInventory`, recalculates totals, emits `kds:round_created` (if `sendToKds` items exist), `order:updated`, and `table:updated`. |
+| `POST` | `/api/orders/:id/move` | `OWNER`, `CASHIER`, `WAITER` | `{ targetTableId: string }` | Moves order to active `FREE` table; frees source table; emits `table:updated` & `order:updated`. |
+| `POST` | `/api/orders/:id/merge` | `OWNER`, `CASHIER`, `WAITER` | `{ targetOrderId: string }` | Merges items/payments/discounts/tips into `targetOrderId`, cancels source, frees source table, auto-closes target if covered, emits `table:updated` & `order:updated`. |
+| `POST` | `/api/orders/:id/split` | `OWNER`, `CASHIER`, `WAITER` | `{ items: [{ orderItemId: string, quantity: number }] }` | Moves selected quantities into a new `QUICK_BAR` order; blocked if discount active, all units selected, or remaining total `< paidCop`. Auto-closes source if covered. Returns `{ sourceOrder, splitOrder }`. |
+| `PATCH` | `/api/orders/:id/tip` | `OWNER`, `CASHIER`, `WAITER` | `{ tipCop: number }` | Updates voluntary tip ($\ge 0$); rejects if `subtotalCop === 0 && tipCop > 0` or `newTotal < paidCop`; auto-closes if `paidCop > 0 && totalCop <= paidCop`. |
+| `POST` | `/api/orders/:id/discount` | `OWNER`, `CASHIER`, `WAITER` (5/min) | `{ type: "PERCENT" \| "AMOUNT", value: number, reason: string, adminPin: string }` | Verifies `OWNER` PIN, applies discount (100% clears tip and closes order), blocks if `newTotal < paidCop`, logs `ORDER_DISCOUNT_APPLIED` in `AuditLog`, emits `order:updated` & `table:updated`. |
+| `POST` | `/api/orders/:id/items/:itemId/void` | `OWNER`, `CASHIER`, `WAITER` (5/min) | `{ adminPin: string, reason: string }` | Verifies `OWNER` PIN, blocks if `newTotal < paidCop`, marks `VOIDED`, creates `VoidLog`, restores stock only for `"Error de digitación"` / `"Cliente canceló"`, recalculates totals (auto-closes if covered/zero), emits `void:created`, `order:updated`, and `table:updated`. |
+| `POST` | `/api/orders/:id/cancel` | `OWNER`, `CASHIER`, `WAITER` | — | Cancels empty `OPEN` order (no non-voided items and `paidCop === 0`), frees table, emits `order:updated` & `table:updated`. |
+
+### 2.9. Payments (`src/core/payments`)
+| Method | Endpoint | Roles | Request Body | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/orders/:id/payments` | `OWNER`, `CASHIER` | `{ payments: [{ method: "CASH" \| "NEQUI" \| "CARD" \| "OTHER", amountCop: number, reference?: string }] }` | Registers mixed/partial payments. Non-cash methods are applied first (rejected if exceeding remaining balance); cash overpayment returns `changeCop`. If `paidCop >= totalCop`, closes order (`PAID`) and frees table. Emits `order:updated` & `table:updated`. |
+
+### 2.10. Live Bar KDS (`src/modules/kds`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/kds/queue` | `OWNER`, `BARTENDER` | — | Returns all `PENDING` and `READY` items (`sendToKds === true`) from `OPEN` orders, grouped by `orderId` + `roundNumber`. |
 | `PATCH` | `/api/kds/items/:itemId/ready` | `OWNER`, `BARTENDER` | — | Marks item `READY`, sets `readyAt`, emits `kds:item_ready`. |
 | `PATCH` | `/api/kds/rounds/ready` | `OWNER`, `BARTENDER` | `{ orderId: string, roundNumber: number }` | 1-tap action: marks all `PENDING` items in that round as `READY` and emits `kds:item_ready`. |
 
-### 2.9. Owner Dashboard (`src/modules/dashboard`)
+### 2.11. Owner Dashboard (`src/modules/dashboard`)
 | Method | Endpoint | Roles | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/dashboard/summary` | `OWNER` | Active shift KPIs: `paidSalesCop`, `openTabsCop`, `byMethod: { CASH, NEQUI, CARD, OTHER }`, `expensesCop`, `voidsCount`, `voidsTotalCop`. |
+| `GET` | `/api/dashboard/summary` | `OWNER` | Active shift KPIs: `activeShiftId`, `paidSalesCop`, `netSalesCop`, `tipsCop`, `discountsTotalCop`, `openTabsCop`, `byMethod: { CASH, NEQUI, CARD, OTHER }`, `expensesCop`, `voidsCount`, `voidsTotalCop`, `hourlySales`, `topProducts`. |
 | `GET` | `/api/dashboard/voids` | `OWNER` | Live list of `VoidLog` entries for the active shift (newest first). |
-| `GET` | `/api/dashboard/low-stock` | `OWNER` | Products where `trackInventory === true` and `stock <= minStock`. |
+| `GET` | `/api/dashboard/low-stock` | `OWNER` | Active products where `trackInventory === true` and `stock <= minStock`. |
+
+### 2.12. Platform Super-Admin (`src/core/platform`)
+| Method | Endpoint | Roles | Request Body | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/platform/login` | Public (5/min) | `{ username: string, password: string }` | Authenticates against `SUPER_ADMIN_USERNAME`/`SUPER_ADMIN_PASSWORD` env vars; returns `{ accessToken, user: { username, role: "SUPER_ADMIN" } }`. |
+| `GET` | `/api/platform/tenants` | `SUPER_ADMIN` | — | Lists all tenants with counts (`users`, `tables`, `products`, `orders`) and `hasOpenShift`. |
+| `POST` | `/api/platform/tenants` | `SUPER_ADMIN` | `{ name, slug, planType?, status?, maxDevices?, maxStations?, ownerName, ownerUsername, ownerPassword, ownerPin, seedTemplate? }` | Creates tenant + initial `OWNER` + optional template tables & catalog. |
+| `PATCH` | `/api/platform/tenants/:id` | `SUPER_ADMIN` | `{ name?, status?, planType?, maxDevices?, maxStations?, subscriptionEndsAt?, features? }` | Updates tenant config; setting `status: "SUSPENDED"` immediately disconnects all tenant sockets. |
+| `POST` | `/api/platform/tenants/:id/reset-owner-credentials` | `SUPER_ADMIN` | `{ password?, pin? }` | Updates password and/or PIN of the earliest active `OWNER` of that tenant. |
 
 ---
 
@@ -92,27 +125,25 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 
 ### Connection & Room Isolation
 * **Endpoint:** `/socket.io` (proxied by Nginx with WebSocket Upgrade headers).
-* **Auth:** Client sends JWT in handshake: `io({ auth: { token } })`.
-* **Room Joining:** On successful JWT verification, server automatically joins the socket to room `tenant:${user.tenantId}`.
-* **Client Reconnection:** Frontend MUST enable automatic reconnection and re-fetch active state (`GET /api/tables` or `GET /api/kds/queue`) on `reconnect` to prevent stale UI after Wi-Fi drops.
+* **Auth:** Client sends JWT in handshake: `io("/", { auth: { token } })` (or `Authorization` header).
+* **Room Joining:** On successful JWT verification (and active user + non-suspended tenant), server automatically joins socket to room `tenant:${user.tenantId}`.
+* **Client Reconnection:** Frontend enables automatic reconnection and re-fetches active state on `reconnect` event to prevent stale UI after Wi-Fi drops.
 
 ### Event Constants (`packages/shared/src/socket-events.ts`)
 
 | Event Name | Direction | Payload | Triggered When |
 | :--- | :--- | :--- | :--- |
-| `table:updated` | Server $\rightarrow$ Client | `{ tableId: string, status: TableStatus, orderId: string \| null, totalCop: number }` | Table opened, moved, merged, set to `PAYING`, or freed. |
-| `order:updated` | Server $\rightarrow$ Client | `{ orderId: string, tableId: string \| null, totalCop: number, paidCop: number, status: OrderStatus }` | Round added, item voided, or partial payment registered. |
+| `table:updated` | Server $\rightarrow$ Client | `{ tableId: string, status: TableStatus, orderId: string \| null, totalCop: number }` | Table created/updated/opened/moved/merged/set to `PAYING`/freed. |
+| `order:updated` | Server $\rightarrow$ Client | `{ orderId: string, tableId: string \| null, totalCop: number, paidCop: number, status: OrderStatus }` | Order created, round added, tip/discount/split/void applied, cancelled, or payment registered. |
 | `kds:round_created` | Server $\rightarrow$ Client | `{ orderId: string, orderNumber: number, tableName: string, waiterName: string, roundNumber: number, items: KdsItemDto[], sentAt: string }` | New round submitted with `sendToKds` items. Triggers KDS sound alert. |
-| `kds:item_ready` | Server $\rightarrow$ Client | `{ orderId: string, tableName: string, waiterId: string, roundNumber: number, itemIds: string[] }` | Bartender marks item/round ready. Triggers toast/vibration on Waiter's phone. |
+| `kds:item_ready` | Server $\rightarrow$ Client | `{ orderId: string, tableName: string, waiterId: string, roundNumber: number, itemIds: string[] }` | Bartender marks item/round ready. Triggers toast + vibration on Waiter's phone. |
 | `void:created` | Server $\rightarrow$ Client | `{ voidLogId: string, tableName: string, productName: string, amountCop: number, reason: string, requestedByName: string, authorizedByName: string, createdAt: string }` | Item voided with Admin PIN. Updates Owner Dashboard live feed. |
-| `shift:updated` | Server $\rightarrow$ Client | `{ shiftId: string, status: CashShiftStatus }` | Cash shift opened or closed. |
+| `shift:updated` | Server $\rightarrow$ Client | `{ shiftId: string, status: CashShiftStatus }` | Cash shift opened, movement logged, or shift closed. |
 
 ---
 
 ## 4. `packages/shared` Mandatory Exports
-
-Before building `apps/api` or `apps/web` features, `packages/shared` MUST export:
-1. **Enums:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`.
-2. **Zod Schemas & Inferred Types:** For all request bodies listed in Section 2 (`LoginSchema`, `OpenShiftSchema`, `CloseShiftSchema`, `CreateOrderSchema`, `AddOrderItemsSchema`, `VoidItemSchema`, `CreatePaymentsSchema`, etc.).
-3. **Socket Constants:** `SOCKET_EVENTS` object containing the exact strings from Section 3.
-4. **Utilities:** `formatCop(amount: number): string` (e.g., `12000` $\rightarrow$ `"$ 12.000"`).
+1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`.
+2. **Zod Request Schemas & DTOs:** `auth`, `catalog`, `orders`, `payments`, `platform`, `shifts`, `tables`, `users`.
+3. **Socket Constants:** `SOCKET_EVENTS` and `SocketEventName`.
+4. **Utilities & DTO Interfaces:** `formatCop(amount: number): string`, `KdsItemDto`, `TableSummaryDto`.

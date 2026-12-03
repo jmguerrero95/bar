@@ -34,6 +34,53 @@ export class OrdersService {
     return { effectiveDiscount, effectiveTip, totalCop };
   }
 
+  private async verifyOwnerPin(
+    tenantId: string,
+    adminPin: string,
+  ): Promise<{ id: string; name: string }> {
+    const owners = await this.prisma.user.findMany({
+      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
+    });
+    for (const owner of owners) {
+      if (owner.pinHash && (await bcrypt.compare(adminPin, owner.pinHash))) {
+        return { id: owner.id, name: owner.name };
+      }
+    }
+    throw new ForbiddenException("PIN de administrador inválido");
+  }
+
+  private emitOrderAndTable(
+    tenantId: string,
+    params: {
+      orderId: string;
+      tableId: string | null;
+      totalCop: number;
+      paidCop: number;
+      status: string;
+      tableStatus?: "FREE" | "OCCUPIED" | "PAYING";
+    },
+  ): void {
+    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+      orderId: params.orderId,
+      tableId: params.tableId,
+      totalCop: params.totalCop,
+      paidCop: params.paidCop,
+      status: params.status,
+    });
+    if (params.tableId) {
+      const freed =
+        params.tableStatus === "FREE" ||
+        params.status === "PAID" ||
+        params.status === "CANCELLED";
+      this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+        tableId: params.tableId,
+        status: params.tableStatus ?? (freed ? "FREE" : "OCCUPIED"),
+        orderId: freed ? null : params.orderId,
+        totalCop: freed ? 0 : params.totalCop,
+      });
+    }
+  }
+
   private async getActiveShift(tenantId: string) {
     const shift = await this.prisma.cashShift.findFirst({
       where: { tenantId, status: "OPEN" },
@@ -112,21 +159,13 @@ export class OrdersService {
       return { order: o, table };
     });
 
-    const table = order.table;
-    if (table) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: table.id,
-        status: "OCCUPIED",
-        orderId: order.order.id,
-        totalCop: 0,
-      });
-    }
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.emitOrderAndTable(tenantId, {
       orderId: order.order.id,
-      tableId: order.order.tableId,
+      tableId: order.table?.id ?? order.order.tableId,
       totalCop: 0,
       paidCop: 0,
       status: "OPEN",
+      tableStatus: order.table ? "OCCUPIED" : undefined,
     });
     return order.order;
   }
@@ -212,15 +251,6 @@ export class OrdersService {
     // fetch updated order
     const updatedOrder = await this.prisma.order.findUnique({ where: { id: orderId } });
 
-    // emit order:updated
-    this.realtime.emitToTenant(tenantId, "order:updated", {
-      orderId,
-      tableId: order.tableId,
-      totalCop: updatedOrder?.totalCop ?? 0,
-      paidCop: updatedOrder?.paidCop ?? 0,
-      status: updatedOrder?.status ?? "OPEN",
-    });
-
     // kds round created
     const kdsItems = createdItems.filter((ci) => {
       const p = productMap.get(ci.productId);
@@ -250,15 +280,14 @@ export class OrdersService {
       this.realtime.emitToTenant(tenantId, "kds:round_created", kdsPayload);
     }
 
-    // table updated total
-    if (order.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: order.tableId,
-        status: "OCCUPIED",
-        orderId,
-        totalCop: updatedOrder?.totalCop ?? 0,
-      });
-    }
+    this.emitOrderAndTable(tenantId, {
+      orderId,
+      tableId: order.tableId,
+      totalCop: updatedOrder?.totalCop ?? 0,
+      paidCop: updatedOrder?.paidCop ?? 0,
+      status: updatedOrder?.status ?? "OPEN",
+      tableStatus: order.tableId ? "OCCUPIED" : undefined,
+    });
 
     return { orderId, roundNumber: nextRound, items: createdItems };
   }
@@ -283,26 +312,21 @@ export class OrdersService {
 
     const { order, target, sourceTableId } = result;
 
-    this.realtime.emitToTenant(tenantId, "table:updated", {
-      tableId: target.id,
-      status: "OCCUPIED",
-      orderId,
-      totalCop: order.totalCop,
-    });
     if (sourceTableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
+      this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
         tableId: sourceTableId,
         status: "FREE",
         orderId: null,
         totalCop: 0,
       });
     }
-    this.realtime.emitToTenant(tenantId, "order:updated", {
+    this.emitOrderAndTable(tenantId, {
       orderId,
       tableId: target.id,
       totalCop: order.totalCop,
       paidCop: order.paidCop,
       status: order.status,
+      tableStatus: "OCCUPIED",
     });
     return this.prisma.order.findUnique({ where: { id: orderId } });
   }
@@ -359,7 +383,7 @@ export class OrdersService {
     const { source, target, autoClose } = result;
 
     if (source.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
+      this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
         tableId: source.tableId,
         status: "FREE",
         orderId: null,
@@ -367,37 +391,19 @@ export class OrdersService {
       });
     }
     const updatedTarget = await this.prisma.order.findUnique({ where: { id: target.id } });
-    this.realtime.emitToTenant(tenantId, "order:updated", {
+    this.emitOrderAndTable(tenantId, {
       orderId: target.id,
       tableId: target.tableId,
       totalCop: updatedTarget?.totalCop ?? 0,
       paidCop: updatedTarget?.paidCop ?? 0,
-      status: updatedTarget?.status ?? "OPEN",
+      status: autoClose ? "PAID" : (updatedTarget?.status ?? "OPEN"),
+      tableStatus: target.tableId ? (autoClose ? "FREE" : "OCCUPIED") : undefined,
     });
-    if (target.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: target.tableId,
-        status: autoClose ? "FREE" : "OCCUPIED",
-        orderId: autoClose ? null : target.id,
-        totalCop: autoClose ? 0 : (updatedTarget?.totalCop ?? 0),
-      });
-    }
     return updatedTarget;
   }
 
   async voidItem(tenantId: string, userId: string, orderId: string, itemId: string, dto: VoidItemDto) {
-    // verify admin PIN
-    const owners = await this.prisma.user.findMany({
-      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
-    });
-    let authorized: { id: string; name: string } | null = null;
-    for (const o of owners) {
-      if (o.pinHash && (await bcrypt.compare(dto.adminPin, o.pinHash))) {
-        authorized = { id: o.id, name: o.name };
-        break;
-      }
-    }
-    if (!authorized) throw new ForbiddenException("PIN de administrador inválido");
+    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
 
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
@@ -490,22 +496,14 @@ export class OrdersService {
       createdAt: new Date().toISOString(),
     });
 
-    this.realtime.emitToTenant(tenantId, "order:updated", {
+    this.emitOrderAndTable(tenantId, {
       orderId,
       tableId: order.tableId,
       totalCop: newTotal,
       paidCop,
       status: autoClose ? "PAID" : order.status,
+      tableStatus: order.tableId ? (autoClose ? "FREE" : "OCCUPIED") : undefined,
     });
-
-    if (order.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: order.tableId,
-        status: autoClose ? "FREE" : "OCCUPIED",
-        orderId: autoClose ? null : orderId,
-        totalCop: autoClose ? 0 : newTotal,
-      });
-    }
 
     return { success: true };
   }
@@ -549,21 +547,14 @@ export class OrdersService {
       return updated;
     });
 
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.emitOrderAndTable(tenantId, {
       orderId,
       tableId: updated.tableId,
       totalCop: updated.totalCop,
       paidCop: updated.paidCop,
       status: updated.status,
+      tableStatus: updated.tableId ? (updated.status === "PAID" ? "FREE" : "OCCUPIED") : undefined,
     });
-    if (updated.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: updated.tableId,
-        status: updated.status === "PAID" ? "FREE" : "OCCUPIED",
-        orderId: updated.status === "PAID" ? null : orderId,
-        totalCop: updated.status === "PAID" ? 0 : updated.totalCop,
-      });
-    }
 
     return updated;
   }
@@ -574,17 +565,7 @@ export class OrdersService {
     orderId: string,
     dto: ApplyDiscountDto,
   ) {
-    const owners = await this.prisma.user.findMany({
-      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
-    });
-    let authorized: { id: string; name: string } | null = null;
-    for (const owner of owners) {
-      if (owner.pinHash && (await bcrypt.compare(dto.adminPin, owner.pinHash))) {
-        authorized = { id: owner.id, name: owner.name };
-        break;
-      }
-    }
-    if (!authorized) throw new ForbiddenException("PIN de administrador inválido");
+    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
 
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
@@ -658,21 +639,14 @@ export class OrdersService {
       },
     });
 
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.emitOrderAndTable(tenantId, {
       orderId,
       tableId: result.order.tableId,
       totalCop: result.updated.totalCop,
       paidCop: result.updated.paidCop,
       status: result.updated.status,
+      tableStatus: result.order.tableId ? (result.autoClose ? "FREE" : "OCCUPIED") : undefined,
     });
-    if (result.order.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: result.order.tableId,
-        status: result.autoClose ? "FREE" : "OCCUPIED",
-        orderId: result.autoClose ? null : orderId,
-        totalCop: result.autoClose ? 0 : result.updated.totalCop,
-      });
-    }
 
     return result.updated;
   }
@@ -814,28 +788,21 @@ export class OrdersService {
       return { source: updatedSource ?? source, splitOrder: updatedSplit, sourceAutoClose };
     });
 
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.emitOrderAndTable(tenantId, {
       orderId: result.source.id,
       tableId: result.source.tableId,
       totalCop: result.source.totalCop,
       paidCop: result.source.paidCop,
       status: result.source.status,
+      tableStatus: result.source.tableId ? (result.sourceAutoClose ? "FREE" : "OCCUPIED") : undefined,
     });
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.ORDER_UPDATED, {
+    this.emitOrderAndTable(tenantId, {
       orderId: result.splitOrder.id,
       tableId: null,
       totalCop: result.splitOrder.totalCop,
       paidCop: result.splitOrder.paidCop,
       status: result.splitOrder.status,
     });
-    if (result.source.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: result.source.tableId,
-        status: result.sourceAutoClose ? "FREE" : "OCCUPIED",
-        orderId: result.sourceAutoClose ? null : result.source.id,
-        totalCop: result.sourceAutoClose ? 0 : result.source.totalCop,
-      });
-    }
 
     return { sourceOrder: result.source, splitOrder: result.splitOrder };
   }
@@ -863,21 +830,14 @@ export class OrdersService {
     });
 
     const order = result;
-    this.realtime.emitToTenant(tenantId, "order:updated", {
+    this.emitOrderAndTable(tenantId, {
       orderId,
       tableId: order.tableId,
       totalCop: 0,
       paidCop: 0,
       status: "CANCELLED",
+      tableStatus: order.tableId ? "FREE" : undefined,
     });
-    if (order.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
-        tableId: order.tableId,
-        status: "FREE",
-        orderId: null,
-        totalCop: 0,
-      });
-    }
     return { success: true };
   }
 }

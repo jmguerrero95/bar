@@ -8,12 +8,20 @@
   --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
   --tooltip-bg: #ffffff;
   --tooltip-border: #e2e8f0;
+  --tooltip-text: #0f172a;
+  --tooltip-cursor: rgba(15, 23, 42, 0.06);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.45);
+  --scrollbar-thumb-hover: rgba(100, 116, 139, 0.65);
 }
 
 .dark {
   color-scheme: dark;
   --tooltip-bg: #111827;
   --tooltip-border: #334155;
+  --tooltip-text: #f1f5f9;
+  --tooltip-cursor: rgba(148, 163, 184, 0.12);
+  --scrollbar-thumb: rgba(71, 85, 105, 0.55);
+  --scrollbar-thumb-hover: rgba(100, 116, 139, 0.8);
 }
 
 html {
@@ -34,4 +42,103 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Native select/option contrast in dark mode */
+.dark select,
+.dark option {
+  background-color: #18181b;
+  color: #f1f5f9;
+}
+
+/* Subtle cross-theme scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle modal entrance animation */
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 150ms ease-out;
+}
+
+/* Thermal 80mm receipt printing */
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .printable-receipt,
+  .printable-receipt * {
+    visibility: visible !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+  }
+
+  .printable-receipt {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 76mm !important;
+    padding: 2mm !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
 }
