@@ -22,6 +22,9 @@ import { HqModule } from "./modules/hq/hq.module";
 import { DianModule } from "./core/dian/dian.module";
 import { CustomersModule } from "./core/customers/customers.module";
 import { PurchasesModule } from "./core/purchases/purchases.module";
+import { CoversModule } from "./core/covers/covers.module";
+import { PromotersModule } from "./core/promoters/promoters.module";
+import { PublicMenuModule } from "./modules/public-menu/public-menu.module";
 import { HealthController } from "./health/health.controller";
 
 @Module({
@@ -34,6 +37,9 @@ import { HealthController } from "./health/health.controller";
     DianModule,
     CustomersModule,
     PurchasesModule,
+    CoversModule,
+    PromotersModule,
+    PublicMenuModule,
     BranchesModule,
     PrintingModule,
     AuthModule,

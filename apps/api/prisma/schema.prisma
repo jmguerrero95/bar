@@ -88,6 +88,14 @@ enum PrintJobKind {
   RECEIPT
   Z_REPORT
   TEST
+  COVER_TICKET
+}
+
+enum CoverStatus {
+  ACTIVE
+  EXHAUSTED
+  EXPIRED
+  CANCELLED
 }
 
 enum PrintJobStatus {
@@ -149,6 +157,9 @@ model Tenant {
   purchaseInvoices  PurchaseInvoice[]
   purchaseItems     PurchaseItem[]
   shiftBottleCounts ShiftBottleCount[]
+  promoters         Promoter[]
+  coverTickets      CoverTicket[]
+  coverRedemptions  CoverRedemption[]
   cashShifts        CashShift[]
   cashMovements     CashMovement[]
   orders            Order[]
@@ -208,6 +219,9 @@ model Branch {
   auditLogs         AuditLog[]
   purchaseInvoices  PurchaseInvoice[]
   shiftBottleCounts ShiftBottleCount[]
+  promoters         Promoter[]
+  coverTickets      CoverTicket[]
+  coverRedemptions  CoverRedemption[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -239,6 +253,8 @@ model User {
   authorizedVoids  VoidLog[]      @relation("VoidAuthorizedBy")
   auditLogs        AuditLog[]
   purchaseInvoices PurchaseInvoice[]
+  soldCovers       CoverTicket[]     @relation("CoverSoldBy")
+  redeemedCovers   CoverRedemption[] @relation("CoverRedeemedBy")
 
   @@unique([tenantId, username])
   @@index([tenantId])
@@ -453,17 +469,20 @@ model PrintJob {
 // ==========================================
 
 model Table {
-  id        String      @id @default(cuid())
-  tenantId  String
-  branchId  String
-  name      String // e.g. "Mesa 1", "Barra 2", "VIP 1"
-  number    Int
-  capacity  Int         @default(4)
-  zone      String      @default("Salón Principal")
-  status    TableStatus @default(FREE)
-  isActive  Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  id                String      @id @default(cuid())
+  tenantId          String
+  branchId          String
+  name              String // e.g. "Mesa 1", "Barra 2", "VIP 1"
+  number            Int
+  capacity          Int         @default(4)
+  zone              String      @default("Salón Principal")
+  status            TableStatus @default(FREE)
+  isVip             Boolean     @default(false)
+  minConsumptionCop Int         @default(0)
+  depositCop        Int         @default(0)
+  isActive          Boolean     @default(true)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -483,9 +502,11 @@ model Order {
   cashShiftId          String
   waiterId             String
   customerId           String?
+  promoterId           String?
   orderNumber          Int // Sequential per shift/day or branch
   type                 OrderType   @default(TABLE)
   status               OrderStatus @default(OPEN)
+  minConsumptionCop    Int         @default(0)
   subtotalCop          Int         @default(0)
   discountCop          Int         @default(0)
   discountReason       String?
@@ -506,21 +527,24 @@ model Order {
   closedAt             DateTime?
   updatedAt            DateTime    @updatedAt
 
-  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  table     Table?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
-  cashShift CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
-  waiter    User        @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
-  customer  Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  items     OrderItem[]
-  payments  Payment[]
-  voidLogs  VoidLog[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch           Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table            Table?            @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  cashShift        CashShift         @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  waiter           User              @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
+  customer         Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  promoter         Promoter?         @relation(fields: [promoterId], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  payments         Payment[]
+  voidLogs         VoidLog[]
+  coverRedemptions CoverRedemption[]
 
   @@index([tenantId])
   @@index([tenantId, status])
   @@index([tenantId, cashShiftId])
   @@index([tenantId, branchId, status])
   @@index([tenantId, dianStatus])
+  @@index([tenantId, branchId, promoterId])
   @@map("orders")
 }
 
@@ -644,10 +668,12 @@ model CashShift {
   cashRegister  CashRegister   @relation(fields: [cashRegisterId], references: [id], onDelete: Restrict)
   openedBy      User           @relation("ShiftOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
   closedBy      User?          @relation("ShiftClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
-  orders        Order[]
-  payments      Payment[]
-  cashMovements CashMovement[]
-  bottleCounts  ShiftBottleCount[]
+  orders           Order[]
+  payments         Payment[]
+  cashMovements    CashMovement[]
+  bottleCounts     ShiftBottleCount[]
+  coverTickets     CoverTicket[]
+  coverRedemptions CoverRedemption[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -792,4 +818,86 @@ model ShiftBottleCount {
   @@unique([cashShiftId, productId])
   @@index([tenantId, branchId, cashShiftId])
   @@map("shift_bottle_counts")
+}
+
+// ==========================================
+// V2.5: NIGHTCLUB — VIP TABLES, COVERS & PROMOTERS
+// ==========================================
+
+model Promoter {
+  id                  String   @id @default(uuid())
+  tenantId            String
+  branchId            String? // Null = global promoter across branches
+  name                String
+  phone               String?
+  docNumber           String?
+  commissionCoverPct  Int      @default(10)
+  commissionVipPct    Int      @default(5)
+  commissionBottlePct Int      @default(0)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  coverTickets CoverTicket[]
+  orders       Order[]
+
+  @@unique([tenantId, docNumber])
+  @@index([tenantId, isActive])
+  @@map("promoters")
+}
+
+model CoverTicket {
+  id                  String        @id @default(uuid())
+  tenantId            String
+  branchId            String
+  cashShiftId         String
+  code                String
+  faceValueCop        Int
+  remainingBalanceCop Int
+  paymentMethod       PaymentMethod @default(CASH)
+  status              CoverStatus   @default(ACTIVE)
+  soldById            String
+  promoterId          String?
+  customerDoc         String?
+  customerName        String?
+  expiresAt           DateTime
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashShift   CashShift         @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  soldBy      User              @relation("CoverSoldBy", fields: [soldById], references: [id], onDelete: Restrict)
+  promoter    Promoter?         @relation(fields: [promoterId], references: [id], onDelete: SetNull)
+  redemptions CoverRedemption[]
+
+  @@unique([branchId, code])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, branchId, promoterId])
+  @@map("cover_tickets")
+}
+
+model CoverRedemption {
+  id            String   @id @default(uuid())
+  tenantId      String
+  branchId      String
+  coverTicketId String
+  orderId       String
+  cashShiftId   String
+  amountCop     Int
+  redeemedById  String
+  createdAt     DateTime @default(now())
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  coverTicket CoverTicket @relation(fields: [coverTicketId], references: [id], onDelete: Restrict)
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  cashShift   CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  redeemedBy  User        @relation("CoverRedeemedBy", fields: [redeemedById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, branchId, coverTicketId])
+  @@index([orderId])
+  @@map("cover_redemptions")
 }

@@ -25,6 +25,9 @@ export interface ManagedTable {
   number: number;
   capacity: number;
   zone: string;
+  isVip?: boolean;
+  minConsumptionCop?: number;
+  depositCop?: number;
   isActive: boolean;
   status: string;
   hasOpenOrder: boolean;

@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   MonitorSmartphone,
   Printer,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,9 +21,10 @@ import { BranchesTab } from "./components/BranchesTab";
 import { RegistersStationsTab } from "./components/RegistersStationsTab";
 import { PrintersTab } from "./components/PrintersTab";
 import { DianInvoicesTab } from "./components/DianInvoicesTab";
+import { PromotersTab } from "./components/PromotersTab";
 import type { AuditEntry, ManagedTable, TeamMember } from "./components/types";
 
-type Tab = "team" | "tables" | "branches" | "registers" | "printers" | "dian" | "audit";
+type Tab = "team" | "tables" | "branches" | "registers" | "printers" | "promoters" | "dian" | "audit";
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -73,6 +75,7 @@ export default function SettingsPage() {
     { id: "branches", label: "Sedes", icon: Building2, visible: Boolean(user?.allBranches) },
     { id: "registers", label: "Cajas y Estaciones", icon: MonitorSmartphone, visible: true },
     { id: "printers", label: "Impresoras", icon: Printer, visible: true },
+    { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: true },
     { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
     { id: "audit", label: "Auditoría", icon: History, visible: true },
   ];
@@ -88,7 +91,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl overflow-x-auto no-scrollbar max-w-full">
+      <div className="flex md:flex-wrap gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl overflow-x-auto no-scrollbar max-w-full">
         {tabs
           .filter((t) => t.visible)
           .map((t) => (
@@ -132,6 +135,8 @@ export default function SettingsPage() {
       {tab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
 
       {tab === "printers" && <PrintersTab onAuditRefresh={loadAudit} />}
+
+      {tab === "promoters" && <PromotersTab onAuditRefresh={loadAudit} />}
 
       {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
 

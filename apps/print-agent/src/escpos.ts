@@ -3,7 +3,8 @@ export type PrintJobKind =
   | "PRECHECK"
   | "RECEIPT"
   | "Z_REPORT"
-  | "TEST";
+  | "TEST"
+  | "COVER_TICKET";
 
 export interface PrintJobPrinter {
   id: string;
@@ -388,6 +389,37 @@ function buildTicketSegments(
           align: "center",
         },
       );
+    }
+    return segs;
+  }
+
+  if (kind === "COVER_TICKET") {
+    const tenantName = asStr(payload.tenantName, "Bar / Discoteca");
+    const branchName = asStr(payload.branchName, "Sede Principal");
+    const code = asStr(payload.code, "C-0000");
+    const faceValue = asNum(payload.faceValueCop, 0);
+    const promoterName = asStr(payload.promoterName, "");
+
+    segs.push(
+      { text: tenantName, align: "center", bold: true, doubleHeight: true },
+      { text: branchName, align: "center", bold: true },
+      { text: `Fecha: ${formatBogotaDate(asStr(payload.timestamp))}`, align: "center" },
+      { text: heavy },
+      { text: "COVER CONSUMIBLE", align: "center", bold: true, doubleHeight: true },
+      { text: `${formatCop(faceValue)} COP`, align: "center", bold: true, doubleHeight: true },
+      { text: heavy },
+      { text: `[QR ${code}]`, align: "center", qrData: code },
+      { text: `CODIGO: ${code}`, align: "center", bold: true, doubleHeight: true },
+    );
+    if (promoterName) {
+      segs.push({ text: `RRPP: ${promoterName}`, align: "center" });
+    }
+    segs.push({ text: line });
+    for (const wrapped of wrapText(
+      "Presenta este codigo en barra o mesa para redimir en tu consumo. No reembolsable.",
+      width,
+    )) {
+      segs.push({ text: wrapped, align: "center" });
     }
     return segs;
   }

@@ -12,3 +12,5 @@ export * from "./reports";
 export * from "./dian";
 export * from "./customers";
 export * from "./purchases";
+export * from "./covers";
+export * from "./promoters";

@@ -1,4 +1,4 @@
-# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v1.5.0)
+# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v2.5.0)
 
 All shared Zod schemas, TypeScript types, enums, and Socket.io event name constants live in `packages/shared` (`@app/shared`) and are imported by both `apps/api` and `apps/web`.
 
@@ -167,6 +167,23 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `POST` | `/api/purchases` | `OWNER`, `CASHIER` | `CreatePurchaseSchema` | Increments stock, recalculates weighted average `costCop` (+ child portions), logs audit. |
 | `GET` | `/api/shifts/bottle-targets` | `OWNER`, `CASHIER` | — | Lists `trackBottleCount` products blindly (no expected stock exposed). |
 
+### 2.17. Nightclub V2.5: Covers, VIP Palcos, Promoters RRPP & Public QR Menu (`src/core/covers`, `src/core/promoters`, `src/modules/public-menu`) — v2.5.0
+| Method | Endpoint | Roles | Body / Query | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/covers` | `OWNER`, `CASHIER` | `CreateCoverSchema` | Issues 1–50 `C-XXXX` cover tickets against open shift, increments shift gross, enqueues `COVER_TICKET` print job. |
+| `GET` | `/api/covers/recent` | `OWNER`, `CASHIER` | `?limit=` | Lists recent branch covers with promoter & issuer. |
+| `POST` | `/api/covers/:id/reprint` | `OWNER`, `CASHIER` | — | Re-enqueues `COVER_TICKET` thermal print job. |
+| `GET` | `/api/covers/validate/:code` | Authenticated | — | Validates status/expiry/remaining balance (`isValid`, `reason?`). Auto-expires past-due tickets. |
+| `POST` | `/api/orders/:id/redeem-cover` | `OWNER`, `CASHIER` | `RedeemCoverSchema` | Atomically applies up to `remainingBalanceCop` onto order, logs `CoverRedemption` + `Payment(OTHER)`. |
+| `POST` | `/api/orders/:id/vip-penalty` | `OWNER`, `CASHIER`, `WAITER` | `ApplyVipPenaltySchema` | Appends shortfall line item when `minConsumptionCop` is unmet. |
+| `POST` | `/api/orders/:id/waive-vip-penalty` | `OWNER`, `CASHIER`, `WAITER` | `WaiveVipPenaltySchema` | Requires Owner PIN + reason; lowers `minConsumptionCop` to current consumption and audits. |
+| `PATCH` | `/api/orders/:id/promoter` | `OWNER`, `CASHIER`, `WAITER` | `AssignPromoterSchema` | Assigns or clears active `promoterId` on an order. |
+| `GET` | `/api/promoters` | `OWNER`, `CASHIER`, `WAITER` | `?activeOnly=true` | Lists tenant promoters for Taquilla, Order selector & Settings. |
+| `POST` | `/api/promoters` | `OWNER` | `CreatePromoterSchema` | Creates promoter with `commissionCoverPct` and `commissionVipPct`. |
+| `PATCH` | `/api/promoters/:id` | `OWNER` | `UpdatePromoterSchema` | Updates promoter metadata, commissions, or active status. |
+| `GET` | `/api/reports/promoters` | `OWNER` | `?from=&to=&branchId=` | Returns per-promoter cover + VIP sales & calculated dual commissions. |
+| `GET` | `/api/public/menu/:tenantSlug/:branchCode` | Public (rate-limited) | — | Returns public active categories & products (no costs/stock exposed). |
+
 ---
 
 ## 3. Socket.io Real-Time Contracts
@@ -192,11 +209,12 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `print:ack` | Server $\rightarrow$ Client (Branch) | `{ jobId, status, error? }` | Print job succeeds or fails on local agent. |
 | `hq:alert` | Server $\rightarrow$ Client (HQ) | `{ type, branchId, ... }` | Void created, negative shift shortage, or `BOTTLE_SHORTAGE`. |
 | `dian:updated` | Server $\rightarrow$ Client (Branch) | `{ orderId, dianStatus, dianNumber, dianCude, dianQrCode, dianError }` | Asynchronous MATIAS DIAN issuance completes, retries, or fails. |
+| `cover:updated` | Server $\rightarrow$ Client (Branch) | `{ action, code?, count?, remainingBalanceCop?, status? }` | Cover tickets emitted in Taquilla or redeemed at order payment. |
 
 ---
 
 ## 4. `packages/shared` Mandatory Exports
-1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`, `DianEnvironment`, `DianStatus`, `DianTaxType`, `CustomerDocType`.
-2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `customers`, `dian`, `orders`, `payments`, `platform`, `printers`, `purchases`, `reports`, `shifts`, `tables`, `users`.
+1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`, `DianEnvironment`, `DianStatus`, `DianTaxType`, `CustomerDocType`, `CoverStatus`.
+2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `covers`, `customers`, `dian`, `orders`, `payments`, `platform`, `printers`, `promoters`, `purchases`, `reports`, `shifts`, `tables`, `users`.
 3. **Socket Constants:** `SOCKET_EVENTS` and `SocketEventName`.
 4. **Utilities & DTO Interfaces:** `formatCop(amount: number): string`, `KdsItemDto`, `TableSummaryDto`.

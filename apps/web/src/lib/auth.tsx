@@ -18,6 +18,7 @@ export interface AuthUser {
   allBranches: boolean;
   tenantId: string;
   tenantName: string;
+  tenantSlug?: string;
   branches: UserBranchSummary[];
   defaultBranchId: string | null;
 }
@@ -41,6 +42,7 @@ function normalizeUser(raw: Partial<AuthUser>): AuthUser {
     allBranches: Boolean(raw.allBranches),
     tenantId: raw.tenantId ?? "",
     tenantName: raw.tenantName ?? "",
+    tenantSlug: raw.tenantSlug ?? undefined,
     branches: Array.isArray(raw.branches) ? raw.branches : [],
     defaultBranchId: raw.defaultBranchId ?? null,
   };

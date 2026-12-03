@@ -1,4 +1,4 @@
-# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v1.5.0)
+# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v2.5.0)
 
 ## 1. Roles & Permissions Matrix
 
@@ -130,6 +130,25 @@ Accessible only by `OWNER`:
   - Real `cogsCop`, `grossProfitCop`, and `grossMarginPct` exposed in live Dashboard and Reports (screen, print, and Excel `Rentabilidad` sheet).
 - **Blind Bottle Count (`src/core/cash-shifts`):** Optional `trackBottleCount` targets counted blindly at shift close (`ShiftBottleCount`), triggering `HQ_ALERT` (`BOTTLE_SHORTAGE`) on negative discrepancies while keeping expected counts hidden from cashiers.
 - **Native ESC/POS QR (`apps/print-agent`):** `GS ( k` Model 2 QR encoding + Colombian POS Electronic Equivalent fiscal header & CUDE on 58mm/80mm thermal receipts.
+
+### 2.12. Nightclub Specialization: VIP Palcos, Taquilla Covers, RRPP Promoters & Public Digital QR Menu (v2.5.0)
+- **VIP Tables / Palcos (`Table.isVip`, `minConsumptionCop`, `depositCop`):**
+  - Tables/palcos can be configured as VIP with an agreed `minConsumptionCop` goal and an optional prior `depositCop` reserve payment.
+  - Opening a VIP table automatically copies `Table.minConsumptionCop` to `Order.minConsumptionCop` and registers a `Payment` (`method = OTHER`, `reference = "Abono Reserva Palco"`) for `depositCop` when `> 0`.
+  - When requesting Pre-check or Payment while `minConsumptionCop > Math.max(0, subtotalCop - discountCop)`, cashiers/waiters must resolve the shortfall via:
+    1. `POST /api/orders/:id/vip-penalty`: Adds `"Consumo Mínimo No Alcanzado"` line item for the exact shortfall (`VIP_PENALTY_APPLIED` audit log).
+    2. `POST /api/orders/:id/waive-vip-penalty`: Requires valid Owner PIN + mandatory reason; lowers `Order.minConsumptionCop` to actual consumption (`VIP_PENALTY_WAIVED` audit log).
+- **Taquilla Express & Consumable Covers (`src/core/covers`):**
+  - Sold at `/box-office` (`POST /api/covers`) against an active `OPEN` `CashShift` in `CASH`, `NEQUI`, or `CARD`, generating 24h-expiring non-colliding `C-XXXX` ticket codes (`CoverStatus`: `ACTIVE`, `EXHAUSTED`, `EXPIRED`, `CANCELLED`), optional RRPP promoter attribution, and ESC/POS `COVER_TICKET` thermal jobs with `GS ( k` native QR.
+  - Reconciled by `paymentMethod` inside `CashShiftsService.close()` blind shift totals (`grossPaymentsCop` + expected `CASH`/`NEQUI`/`CARD` include cover sales from that shift).
+  - Redeemed at checkout (`POST /api/orders/:id/redeem-cover`): supports manual code or camera QR scan; supports **partial consumption** (deducts up to `remainingBalanceCop` from order total, keeps remaining balance `ACTIVE`) and **full exhaustion** (marks cover `EXHAUSTED`), recording `CoverRedemption` + `Payment` (`method = OTHER`, `reference = "Cover C-XXXX"`).
+- **RRPP Promoters & Settlement (`src/core/promoters`, `/reports`):**
+  - Tenant-scoped `Promoter` catalog (`name`, `phone`, `document`, `commissionCoverPct`, `commissionVipPct`, `isActive`).
+  - Covers sold in Taquilla and Orders opened/updated in POS (`PATCH /api/orders/:id/promoter`) attribute revenue to a promoter.
+  - `/reports` -> `"Liquidación RRPP"` (`GET /api/reports/promoters` + Excel/CSV export `dataset=promoters`) computes dual commission: `coversSalesCop * commissionCoverPct / 100` + `vipConsumptionCop * commissionVipPct / 100`.
+- **Public Digital QR Menu (`/m/:tenantSlug/:branchCode`, `src/modules/public-menu`):**
+  - Public read-only rate-limited endpoint (`GET /api/public/menu/:tenantSlug/:branchCode`) returning brand, active branch categories, public products (`branchPrice ?? productPrice`), combo component summaries, and `?mesa=N` context **without** leaking costs (`costCop`), stock (`stock`), or internal IDs.
+  - Printable batch Table QR sheets in `/settings` -> `"Mesas y Zonas"` -> `"Descargar QRs de Mesas"`.
 
 ---
 

@@ -14,6 +14,9 @@ import {
   ApplyDiscountDto,
   UpdateTipDto,
   SplitOrderDto,
+  WaiveVipPenaltyDto,
+  ApplyVipPenaltyDto,
+  AssignPromoterDto,
 } from "./orders.dto";
 import * as bcrypt from "bcrypt";
 
@@ -312,8 +315,12 @@ export class OrdersService {
       include: {
         table: true,
         waiter: true,
+        promoter: { select: { id: true, name: true } },
         items: { include: { product: true, addedBy: true, station: true } },
         payments: true,
+        coverRedemptions: {
+          include: { coverTicket: { select: { code: true } } },
+        },
       },
     });
     if (!order) throw new NotFoundException("Comanda no encontrada");
@@ -340,10 +347,23 @@ export class OrdersService {
         if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
       }
 
+      if (dto.promoterId) {
+        const promo = await tx.promoter.findFirst({
+          where: { id: dto.promoterId, tenantId, isActive: true },
+          select: { id: true },
+        });
+        if (!promo) throw new BadRequestException("Promotor RRPP inválido");
+      }
+
       const count = await tx.order.count({
         where: { tenantId, branchId, cashShiftId: shift.id },
       });
       const orderNumber = count + 1;
+
+      const minConsumptionCop =
+        table && table.isVip ? Math.max(0, table.minConsumptionCop ?? 0) : 0;
+      const depositCop =
+        table && table.isVip ? Math.max(0, table.depositCop ?? 0) : 0;
 
       const o = await tx.order.create({
         data: {
@@ -352,12 +372,31 @@ export class OrdersService {
           tableId: dto.type === "TABLE" ? dto.tableId : null,
           cashShiftId: shift.id,
           waiterId: userId,
+          promoterId: dto.promoterId ?? null,
           orderNumber,
           type: dto.type,
           status: "OPEN",
+          minConsumptionCop,
+          paidCop: depositCop,
           notes: dto.notes,
         },
       });
+
+      if (depositCop > 0) {
+        await tx.payment.create({
+          data: {
+            tenantId,
+            branchId,
+            orderId: o.id,
+            cashShiftId: shift.id,
+            receivedById: userId,
+            method: "OTHER",
+            amountCop: depositCop,
+            reference: "Abono Reserva Palco",
+          },
+        });
+      }
+
       if (table) {
         await tx.table.update({
           where: { id: table.id },
@@ -371,7 +410,7 @@ export class OrdersService {
       orderId: order.order.id,
       tableId: order.table?.id ?? order.order.tableId,
       totalCop: 0,
-      paidCop: 0,
+      paidCop: order.order.paidCop,
       status: "OPEN",
       tableStatus: order.table ? "OCCUPIED" : undefined,
     });
@@ -1356,5 +1395,205 @@ export class OrdersService {
       tableStatus: result.tableId ? "FREE" : undefined,
     });
     return { success: true };
+  }
+
+  async applyVipPenalty(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    orderId: string,
+    dto: ApplyVipPenaltyDto,
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, tenantId, branchId },
+      });
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN") {
+        throw new BadRequestException("La comanda no está abierta");
+      }
+
+      const currentConsumption = Math.max(0, order.subtotalCop - order.discountCop);
+      const shortfall = Math.max(0, order.minConsumptionCop - currentConsumption);
+      const penaltyCop =
+        dto.penaltyCop !== undefined && dto.penaltyCop > 0
+          ? dto.penaltyCop
+          : shortfall;
+
+      if (penaltyCop <= 0) {
+        throw new BadRequestException("La meta de consumo mínimo ya fue alcanzada");
+      }
+
+      let category = await tx.category.findUnique({
+        where: { tenantId_name: { tenantId, name: "Cargos VIP" } },
+      });
+      if (!category) {
+        category = await tx.category.create({
+          data: { tenantId, name: "Cargos VIP", sortOrder: 999, isActive: false },
+        });
+      }
+
+      let penaltyProduct = await tx.product.findFirst({
+        where: {
+          tenantId,
+          categoryId: category.id,
+          name: "Consumo Mínimo No Alcanzado",
+        },
+      });
+      if (!penaltyProduct) {
+        penaltyProduct = await tx.product.create({
+          data: {
+            tenantId,
+            categoryId: category.id,
+            name: "Consumo Mínimo No Alcanzado",
+            priceCop: 0,
+            costCop: 0,
+            trackInventory: false,
+            sendToKds: false,
+            isActive: false,
+          },
+        });
+      }
+
+      await tx.orderItem.create({
+        data: {
+          tenantId,
+          branchId,
+          orderId,
+          productId: penaltyProduct.id,
+          addedById: userId,
+          roundNumber: 1,
+          quantity: 1,
+          unitPriceCop: penaltyCop,
+          unitCostCop: 0,
+          totalPriceCop: penaltyCop,
+          notes: "Ajuste por consumo mínimo pactado",
+          status: "DELIVERED",
+        },
+      });
+
+      const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
+      const subtotalCop = allItems
+        .filter((i) => i.status !== "VOIDED")
+        .reduce((s, i) => s + i.totalPriceCop, 0);
+      const { totalCop } = this.computeTotals(subtotalCop, order.discountCop, order.tipCop);
+
+      const updated = await tx.order.update({
+        where: { id: orderId },
+        data: { subtotalCop, totalCop },
+      });
+
+      return { updated, penaltyCop };
+    });
+
+    await this.audit.log({
+      tenantId,
+      branchId,
+      userId,
+      action: "VIP_PENALTY_APPLIED",
+      entity: "Order",
+      entityId: orderId,
+      metadata: {
+        orderNumber: result.updated.orderNumber,
+        penaltyCop: result.penaltyCop,
+      },
+    });
+
+    this.emitOrderAndTable(tenantId, branchId, {
+      orderId: result.updated.id,
+      tableId: result.updated.tableId,
+      totalCop: result.updated.totalCop,
+      paidCop: result.updated.paidCop,
+      status: result.updated.status,
+    });
+
+    return result.updated;
+  }
+
+  async waiveVipPenalty(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    orderId: string,
+    dto: WaiveVipPenaltyDto,
+  ) {
+    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, tenantId, branchId },
+    });
+    if (!order) throw new NotFoundException("Comanda no encontrada");
+    if (order.status !== "OPEN") {
+      throw new BadRequestException("La comanda no está abierta");
+    }
+
+    const previousMin = order.minConsumptionCop;
+    const adjustedMin = Math.max(0, order.subtotalCop - order.discountCop);
+
+    const updated = await this.prisma.order.update({
+      where: { id: order.id },
+      data: { minConsumptionCop: adjustedMin },
+    });
+
+    await this.audit.log({
+      tenantId,
+      branchId,
+      userId,
+      action: "VIP_PENALTY_WAIVED",
+      entity: "Order",
+      entityId: order.id,
+      metadata: {
+        orderNumber: order.orderNumber,
+        previousMinConsumptionCop: previousMin,
+        adjustedMinConsumptionCop: adjustedMin,
+        reason: dto.reason,
+        authorizedByName: authorized.name,
+      },
+    });
+
+    this.emitOrderAndTable(tenantId, branchId, {
+      orderId: updated.id,
+      tableId: updated.tableId,
+      totalCop: updated.totalCop,
+      paidCop: updated.paidCop,
+      status: updated.status,
+    });
+
+    return updated;
+  }
+
+  async assignPromoter(
+    tenantId: string,
+    branchId: string,
+    orderId: string,
+    dto: AssignPromoterDto,
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, tenantId, branchId },
+    });
+    if (!order) throw new NotFoundException("Comanda no encontrada");
+
+    if (dto.promoterId) {
+      const promoter = await this.prisma.promoter.findFirst({
+        where: { id: dto.promoterId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!promoter) throw new BadRequestException("Promotor RRPP inválido");
+    }
+
+    const updated = await this.prisma.order.update({
+      where: { id: order.id },
+      data: { promoterId: dto.promoterId },
+      include: { promoter: { select: { id: true, name: true } } },
+    });
+
+    this.emitOrderAndTable(tenantId, branchId, {
+      orderId: updated.id,
+      tableId: updated.tableId,
+      totalCop: updated.totalCop,
+      paidCop: updated.paidCop,
+      status: updated.status,
+    });
+
+    return updated;
   }
 }

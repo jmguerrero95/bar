@@ -54,9 +54,46 @@ export const PrintJobKindValues = [
   "RECEIPT",
   "Z_REPORT",
   "TEST",
+  "COVER_TICKET",
 ] as const;
 export const PrintJobKindSchema = z.enum(PrintJobKindValues);
 export type PrintJobKind = z.infer<typeof PrintJobKindSchema>;
+
+export const CoverStatusValues = [
+  "ACTIVE",
+  "EXHAUSTED",
+  "EXPIRED",
+  "CANCELLED",
+] as const;
+export const CoverStatusSchema = z.enum(CoverStatusValues);
+export type CoverStatus = z.infer<typeof CoverStatusSchema>;
+
+export const AuditActionValues = [
+  "USER_CREATED",
+  "USER_UPDATED",
+  "USER_ACTIVATED",
+  "USER_DEACTIVATED",
+  "USER_ROLE_CHANGED",
+  "PIN_CHANGED",
+  "PASSWORD_CHANGED",
+  "TABLE_CREATED",
+  "TABLE_UPDATED",
+  "TABLE_ACTIVATED",
+  "TABLE_DEACTIVATED",
+  "PRODUCT_PRICE_CHANGED",
+  "ORDER_DISCOUNT_APPLIED",
+  "PURCHASE_RECORDED",
+  "DIAN_CONFIG_UPDATED",
+  "DIAN_CREDIT_NOTE_ISSUED",
+  "COVER_EMITTED",
+  "COVER_REDEEMED",
+  "VIP_PENALTY_APPLIED",
+  "VIP_PENALTY_WAIVED",
+  "PROMOTER_CREATED",
+  "PROMOTER_UPDATED",
+] as const;
+export const AuditActionSchema = z.enum(AuditActionValues);
+export type AuditAction = z.infer<typeof AuditActionSchema>;
 
 export const PrintJobStatusValues = ["PENDING", "SENT", "PRINTED", "FAILED"] as const;
 export const PrintJobStatusSchema = z.enum(PrintJobStatusValues);
@@ -150,6 +187,14 @@ export const PrintJobKind = {
   RECEIPT: "RECEIPT",
   Z_REPORT: "Z_REPORT",
   TEST: "TEST",
+  COVER_TICKET: "COVER_TICKET",
+} as const;
+
+export const CoverStatus = {
+  ACTIVE: "ACTIVE",
+  EXHAUSTED: "EXHAUSTED",
+  EXPIRED: "EXPIRED",
+  CANCELLED: "CANCELLED",
 } as const;
 
 export const PrintJobStatus = {

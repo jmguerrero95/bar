@@ -30,10 +30,11 @@ import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { PageLoader } from "../../components/ui/Skeleton";
 import { PurchasesTab } from "./components/PurchasesTab";
+import { PromotersReportTab } from "./components/PromotersReportTab";
 
 type Preset = "today" | "yesterday" | "7d" | "month" | "lastMonth" | "custom";
-type ReportSubTab = "products" | "staff" | "tips" | "purchases";
-type ExportDataset = "sales" | "shifts" | "staff" | "voids";
+type ReportSubTab = "products" | "staff" | "tips" | "purchases" | "promoters";
+type ExportDataset = "sales" | "shifts" | "staff" | "voids" | "promoters";
 
 interface OverviewResponse {
   range: { from: string; to: string };
@@ -135,6 +136,7 @@ const DATASET_OPTIONS: { value: ExportDataset; label: string }[] = [
   { value: "sales", label: "Ventas diarias" },
   { value: "shifts", label: "Turnos cerrados" },
   { value: "staff", label: "Equipo y propinas" },
+  { value: "promoters", label: "Liquidación RRPP" },
   { value: "voids", label: "Anulaciones" },
 ];
 
@@ -626,6 +628,7 @@ export default function ReportsPage() {
               ["staff", "Desempeño del Equipo"],
               ["tips", "Propinas"],
               ["purchases", "Compras y Proveedores"],
+              ["promoters", "Liquidación RRPP"],
             ] as [ReportSubTab, string][]
           ).map(([id, label]) => (
             <button
@@ -798,6 +801,14 @@ export default function ReportsPage() {
         )}
 
         {subTab === "purchases" && <PurchasesTab branchId={branchFilter} />}
+
+        {subTab === "promoters" && (
+          <PromotersReportTab
+            queryParams={queryParams}
+            from={from}
+            to={to}
+          />
+        )}
       </Card>
 
       {/* Consolidado completo para impresión / PDF */}

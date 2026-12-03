@@ -24,6 +24,13 @@ export interface StationTicketInput {
   }[];
 }
 
+export interface CoverTicketPrintInput {
+  code: string;
+  faceValueCop: number;
+  expiresAt: string;
+  promoterName?: string | null;
+}
+
 @Injectable()
 export class PrintingService {
   constructor(
@@ -262,7 +269,7 @@ export class PrintingService {
       widthMm: number;
       openCashDrawer: boolean;
     },
-    kind: "STATION_TICKET" | "PRECHECK" | "RECEIPT" | "Z_REPORT" | "TEST",
+    kind: "STATION_TICKET" | "PRECHECK" | "RECEIPT" | "Z_REPORT" | "TEST" | "COVER_TICKET",
     payload: Prisma.InputJsonValue,
   ) {
     const job = await this.prisma.printJob.create({
@@ -549,6 +556,48 @@ export class PrintingService {
       }
     } catch (error) {
       console.error("[PrintingService] Error enviando comanda a impresora de estación", error);
+    }
+  }
+
+  async enqueueCoverTickets(
+    tenantId: string,
+    branchId: string,
+    tickets: CoverTicketPrintInput[],
+  ): Promise<void> {
+    try {
+      if (tickets.length === 0 || !this.printAgent.isAgentOnline(branchId)) return;
+
+      const [printer, branch] = await Promise.all([
+        this.prisma.printer.findFirst({
+          where: {
+            tenantId,
+            branchId,
+            role: "CASHIER",
+            isActive: true,
+            type: { not: "BROWSER" },
+          },
+          orderBy: { createdAt: "asc" },
+        }),
+        this.prisma.branch.findFirst({
+          where: { id: branchId, tenantId },
+          include: { tenant: { select: { name: true } } },
+        }),
+      ]);
+      if (!printer || !branch) return;
+
+      for (const ticket of tickets) {
+        await this.createAndDispatch(tenantId, branchId, printer, "COVER_TICKET", {
+          tenantName: branch.tenant.name,
+          branchName: branch.name,
+          code: ticket.code,
+          faceValueCop: ticket.faceValueCop,
+          expiresAt: ticket.expiresAt,
+          promoterName: ticket.promoterName ?? null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    } catch (error) {
+      console.error("[PrintingService] Error enviando tirillas de cover", error);
     }
   }
 }

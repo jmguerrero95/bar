@@ -5,6 +5,7 @@ export const CreateOrderSchema = z.object({
   type: OrderTypeSchema,
   tableId: z.string().min(1).optional(),
   notes: z.string().optional(),
+  promoterId: z.string().min(1).optional().nullable(),
 });
 export type CreateOrderDto = z.infer<typeof CreateOrderSchema>;
 
@@ -66,3 +67,19 @@ export const SplitOrderSchema = z.object({
     .min(1),
 });
 export type SplitOrderDto = z.infer<typeof SplitOrderSchema>;
+
+export const WaiveVipPenaltySchema = z.object({
+  adminPin: z.string().min(4).max(6),
+  reason: z.string().trim().min(2, "Ingresa el motivo de exoneración").max(200),
+});
+export type WaiveVipPenaltyDto = z.infer<typeof WaiveVipPenaltySchema>;
+
+export const ApplyVipPenaltySchema = z.object({
+  penaltyCop: z.number().int().min(0).optional(),
+});
+export type ApplyVipPenaltyDto = z.infer<typeof ApplyVipPenaltySchema>;
+
+export const AssignPromoterSchema = z.object({
+  promoterId: z.string().min(1).nullable(),
+});
+export type AssignPromoterDto = z.infer<typeof AssignPromoterSchema>;

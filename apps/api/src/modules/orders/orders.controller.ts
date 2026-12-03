@@ -10,6 +10,9 @@ import {
   ApplyDiscountDto,
   UpdateTipDto,
   SplitOrderDto,
+  WaiveVipPenaltyDto,
+  ApplyVipPenaltyDto,
+  AssignPromoterDto,
 } from "./orders.dto";
 import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
 import { RolesGuard } from "../../core/auth/roles.guard";
@@ -141,5 +144,38 @@ export class OrdersController {
     @Body() dto: SplitOrderDto,
   ) {
     return this.service.split(user.tenantId, branch.id, id, dto);
+  }
+
+  @Post(":id/vip-penalty")
+  @Roles(UserRole.OWNER, UserRole.CASHIER)
+  applyVipPenalty(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentBranch() branch: BranchContext,
+    @Param("id") id: string,
+    @Body() dto: ApplyVipPenaltyDto,
+  ) {
+    return this.service.applyVipPenalty(user.tenantId, branch.id, user.id, id, dto);
+  }
+
+  @Post(":id/waive-vip-penalty")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  waiveVipPenalty(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentBranch() branch: BranchContext,
+    @Param("id") id: string,
+    @Body() dto: WaiveVipPenaltyDto,
+  ) {
+    return this.service.waiveVipPenalty(user.tenantId, branch.id, user.id, id, dto);
+  }
+
+  @Patch(":id/promoter")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  assignPromoter(
+    @CurrentUser() user: { tenantId: string },
+    @CurrentBranch() branch: BranchContext,
+    @Param("id") id: string,
+    @Body() dto: AssignPromoterDto,
+  ) {
+    return this.service.assignPromoter(user.tenantId, branch.id, id, dto);
   }
 }

@@ -397,6 +397,110 @@ export class ReportsService {
       .sort((a, b) => b.netSalesCop - a.netSalesCop);
   }
 
+  async promoters(filter: ReportFilter) {
+    const { start, end } = this.resolveDateRange(filter.from, filter.to);
+    const { branchIds } = await this.resolveBranchScope(filter);
+    const branchWhere = branchIds ? { branchId: { in: branchIds } } : {};
+
+    const [promotersList, covers, orders] = await Promise.all([
+      this.prisma.promoter.findMany({
+        where: { tenantId: filter.tenantId },
+        orderBy: { name: "asc" },
+      }),
+      this.prisma.coverTicket.findMany({
+        where: {
+          tenantId: filter.tenantId,
+          ...branchWhere,
+          promoterId: { not: null },
+          status: { not: "CANCELLED" },
+          createdAt: { gte: start, lte: end },
+        },
+        select: { promoterId: true, faceValueCop: true },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          tenantId: filter.tenantId,
+          ...branchWhere,
+          promoterId: { not: null },
+          status: "PAID",
+          closedAt: { gte: start, lte: end },
+        },
+        select: {
+          promoterId: true,
+          subtotalCop: true,
+          discountCop: true,
+        },
+      }),
+    ]);
+
+    const aggMap = new Map<
+      string,
+      {
+        promoterId: string;
+        name: string;
+        phone: string | null;
+        isActive: boolean;
+        commissionCoverPct: number;
+        commissionVipPct: number;
+        coversCount: number;
+        coversSalesCop: number;
+        vipOrdersCount: number;
+        vipConsumptionCop: number;
+      }
+    >();
+
+    for (const p of promotersList) {
+      aggMap.set(p.id, {
+        promoterId: p.id,
+        name: p.name,
+        phone: p.phone,
+        isActive: p.isActive,
+        commissionCoverPct: p.commissionCoverPct,
+        commissionVipPct: p.commissionVipPct,
+        coversCount: 0,
+        coversSalesCop: 0,
+        vipOrdersCount: 0,
+        vipConsumptionCop: 0,
+      });
+    }
+
+    for (const c of covers) {
+      if (!c.promoterId) continue;
+      const cur = aggMap.get(c.promoterId);
+      if (!cur) continue;
+      cur.coversCount += 1;
+      cur.coversSalesCop += c.faceValueCop;
+    }
+
+    for (const o of orders) {
+      if (!o.promoterId) continue;
+      const cur = aggMap.get(o.promoterId);
+      if (!cur) continue;
+      cur.vipOrdersCount += 1;
+      cur.vipConsumptionCop += Math.max(0, o.subtotalCop - o.discountCop);
+    }
+
+    return Array.from(aggMap.values())
+      .map((row) => {
+        const coverCommissionCop = Math.round(
+          (row.coversSalesCop * row.commissionCoverPct) / 100,
+        );
+        const vipCommissionCop = Math.round(
+          (row.vipConsumptionCop * row.commissionVipPct) / 100,
+        );
+        return {
+          ...row,
+          coverCommissionCop,
+          vipCommissionCop,
+          totalCommissionCop: coverCommissionCop + vipCommissionCop,
+        };
+      })
+      .filter(
+        (r) => r.coversCount > 0 || r.vipOrdersCount > 0 || r.isActive,
+      )
+      .sort((a, b) => b.totalCommissionCop - a.totalCommissionCop);
+  }
+
   private csvCell(value: string | number): string {
     const str = String(value);
     if (/[",\r\n]/.test(str)) {
@@ -537,7 +641,7 @@ export class ReportsService {
 
   async exportReport(
     format: "xlsx" | "csv",
-    dataset: "sales" | "shifts" | "staff" | "voids",
+    dataset: "sales" | "shifts" | "staff" | "voids" | "promoters",
     filter: ReportFilter,
   ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     const { fromStr, toStr, start, end } = this.resolveDateRange(filter.from, filter.to);
@@ -651,7 +755,7 @@ export class ReportsService {
           diff,
         ];
       });
-    } else {
+    } else if (dataset === "voids") {
       sheetName = "Anulaciones";
       const voids = await this.prisma.voidLog.findMany({
         where: {
@@ -691,6 +795,33 @@ export class ReportsService {
         v.reason,
         v.requestedBy.name,
         v.authorizedBy.name,
+      ]);
+    } else {
+      sheetName = "Liquidación RRPP";
+      const rowsPromoters = await this.promoters(filter);
+      headers = [
+        "Promotor",
+        "Covers Vendidos",
+        "Venta Covers (COP)",
+        "% Com. Cover",
+        "Comisión Covers (COP)",
+        "Mesas / Palcos",
+        "Consumo Palcos (COP)",
+        "% Com. VIP",
+        "Comisión Palcos (COP)",
+        "Total a Liquidar (COP)",
+      ];
+      rows = rowsPromoters.map((p) => [
+        p.name,
+        p.coversCount,
+        p.coversSalesCop,
+        p.commissionCoverPct,
+        p.coverCommissionCop,
+        p.vipOrdersCount,
+        p.vipConsumptionCop,
+        p.commissionVipPct,
+        p.vipCommissionCop,
+        p.totalCommissionCop,
       ]);
     }
 

@@ -80,6 +80,25 @@ export class ReportsController {
     });
   }
 
+  @Get("promoters")
+  promoters(
+    @CurrentUser() user: ReportUser,
+    @Req() req: HeaderReq,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("branchId") branchId?: string,
+  ) {
+    return this.service.promoters({
+      tenantId: user.tenantId,
+      userId: user.id,
+      allBranches: Boolean(user.allBranches),
+      requestedBranchId: branchId,
+      headerBranchId: this.headerBranch(req),
+      from,
+      to,
+    });
+  }
+
   @Get("export")
   async export(
     @CurrentUser() user: ReportUser,
@@ -99,7 +118,8 @@ export class ReportsController {
       dataset !== "sales" &&
       dataset !== "shifts" &&
       dataset !== "staff" &&
-      dataset !== "voids"
+      dataset !== "voids" &&
+      dataset !== "promoters"
     ) {
       throw new BadRequestException("Dataset inválido");
     }

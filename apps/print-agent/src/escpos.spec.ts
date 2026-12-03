@@ -200,4 +200,29 @@ describe("ESC/POS generator", () => {
     expect(buf.includes(Buffer.from([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30]))).toBe(true);
     expect(buf.toString("utf8")).toContain("searchqr?documentkey=9a8b7c");
   });
+
+  it("genera COVER_TICKET con valor gigante, código corto y QR nativo GS ( k", () => {
+    const coverJob = baseJob({
+      kind: "COVER_TICKET",
+      payload: {
+        tenantName: "La Rockola Club",
+        branchName: "Sede Poblado",
+        code: "C-9428",
+        faceValueCop: 50000,
+        promoterName: "Carlos RRPP",
+        timestamp: "2026-12-06T23:00:00.000Z",
+      },
+    });
+
+    const preview = renderEscPosPreview(coverJob);
+    expect(preview).toContain("COVER CONSUMIBLE");
+    expect(preview).toContain("$ 50.000 COP");
+    expect(preview).toContain("CODIGO: C-9428");
+    expect(preview).toContain("RRPP: Carlos RRPP");
+    expect(preview).toContain("No reembolsable");
+
+    const buf = buildEscPosBuffer(coverJob);
+    expect(buf.includes(Buffer.from([0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]))).toBe(true);
+    expect(buf.toString("utf8")).toContain("C-9428");
+  });
 });

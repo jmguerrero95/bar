@@ -43,10 +43,17 @@ export class TablesService {
         capacity: t.capacity,
         status: t.status,
         zone: t.zone,
+        isVip: t.isVip,
+        minConsumptionCop: t.minConsumptionCop,
+        depositCop: t.depositCop,
         orderId: order?.id ?? null,
         openedAt: order?.openedAt ?? null,
         totalCop: order?.totalCop ?? 0,
         paidCop: order?.paidCop ?? 0,
+        orderMinConsumptionCop: order?.minConsumptionCop ?? t.minConsumptionCop,
+        netConsumptionCop: order
+          ? Math.max(0, order.subtotalCop - order.discountCop)
+          : 0,
         waiterName: order?.waiter?.name ?? null,
         itemsCount,
         pendingKdsCount,
@@ -74,6 +81,9 @@ export class TablesService {
         number: t.number,
         capacity: t.capacity,
         zone: t.zone,
+        isVip: t.isVip,
+        minConsumptionCop: t.minConsumptionCop,
+        depositCop: t.depositCop,
         isActive: t.isActive,
         status: t.status,
         hasOpenOrder: Boolean(order),
@@ -105,6 +115,9 @@ export class TablesService {
         number: dto.number,
         capacity: dto.capacity,
         zone: dto.zone,
+        isVip: Boolean(dto.isVip),
+        minConsumptionCop: dto.isVip ? (dto.minConsumptionCop ?? 0) : 0,
+        depositCop: dto.isVip ? (dto.depositCop ?? 0) : 0,
       },
     });
 
@@ -165,6 +178,7 @@ export class TablesService {
       }
     }
 
+    const nextIsVip = dto.isVip !== undefined ? dto.isVip : existing.isVip;
     const updated = await this.prisma.table.update({
       where: { id },
       data: {
@@ -172,6 +186,9 @@ export class TablesService {
         number: dto.number,
         capacity: dto.capacity,
         zone: dto.zone,
+        isVip: dto.isVip,
+        minConsumptionCop: nextIsVip ? dto.minConsumptionCop : 0,
+        depositCop: nextIsVip ? dto.depositCop : 0,
         isActive: dto.isActive,
       },
     });

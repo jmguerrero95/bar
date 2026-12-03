@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, FileCheck2, Loader2, Printer, Search, UserCheck, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera, CheckCircle2, FileCheck2, Loader2, Printer, Search, Ticket, UserCheck, X } from "lucide-react";
 import api from "../../lib/api";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
@@ -36,6 +36,25 @@ interface DianOrderEvent {
   dianError: string | null;
 }
 
+interface CoverValidationResult {
+  id: string;
+  code: string;
+  status: string;
+  faceValueCop: number;
+  remainingBalanceCop: number;
+  expiresAt: string;
+  isValid: boolean;
+  reason?: string;
+}
+
+interface BarcodeDetectorInstance {
+  detect(source: HTMLVideoElement): Promise<{ rawValue?: string }[]>;
+}
+
+interface WindowWithBarcodeDetector extends Window {
+  BarcodeDetector?: new (options?: { formats?: string[] }) => BarcodeDetectorInstance;
+}
+
 export default function PaymentModal({
   order,
   onClose,
@@ -54,10 +73,11 @@ export default function PaymentModal({
   onDone: () => void;
 }) {
   const [totalCop, setTotalCop] = useState(order.totalCop);
+  const [paidCopState, setPaidCopState] = useState(order.paidCop);
   const [tipCop, setTipCop] = useState(order.tipCop ?? 0);
   const [tipInput, setTipInput] = useState(String(order.tipCop ?? 0));
   const [tipLoading, setTipLoading] = useState(false);
-  const remaining = Math.max(0, totalCop - order.paidCop);
+  const remaining = Math.max(0, totalCop - paidCopState);
   const tipBase = Math.max(0, (order.subtotalCop ?? 0) - (order.discountCop ?? 0));
   const suggestedTip = Math.round(tipBase * 0.1);
   const [cash, setCash] = useState(String(remaining));
@@ -71,6 +91,20 @@ export default function PaymentModal({
   const [hasThermalPrinter, setHasThermalPrinter] = useState(false);
   const [paidResult, setPaidResult] = useState<{ changeCop: number } | null>(null);
   const [printingReceipt, setPrintingReceipt] = useState(false);
+
+  // V2.5: Consumable Cover redemption state
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [coverCode, setCoverCode] = useState("");
+  const [coverCheckLoading, setCoverCheckLoading] = useState(false);
+  const [coverRedeemLoading, setCoverRedeemLoading] = useState(false);
+  const [coverPreview, setCoverPreview] = useState<CoverValidationResult | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    setPaidCopState(order.paidCop);
+  }, [order.paidCop]);
 
   // V2.0: DIAN & Customer billing state
   const [dianEnabled, setDianEnabled] = useState(false);
@@ -170,7 +204,7 @@ export default function PaymentModal({
       setTotalCop(newTotal);
       setTipCop(nextTip);
       setTipInput(String(nextTip));
-      const nextRemaining = Math.max(0, newTotal - order.paidCop);
+      const nextRemaining = Math.max(0, newTotal - paidCopState);
       const cashAmount = Number(cash) || 0;
       const nequiAmount = Number(nequi) || 0;
       const cardAmount = Number(card) || 0;
@@ -257,7 +291,7 @@ export default function PaymentModal({
         setTipCop(parsedTip);
         setTipInput(String(parsedTip));
 
-        const nextRemaining = Math.max(0, effectiveTotal - order.paidCop);
+        const nextRemaining = Math.max(0, effectiveTotal - paidCopState);
         const otherAmounts =
           activeMethod === "CASH"
             ? localNequi + localCard
@@ -346,6 +380,115 @@ export default function PaymentModal({
       setLoading(false);
     }
   }
+
+  async function validateCover(rawCode?: string) {
+    const clean = (rawCode ?? coverCode).trim().toUpperCase();
+    if (!clean) return;
+    setCoverCode(clean);
+    setCoverCheckLoading(true);
+    setError(null);
+    try {
+      const res = await api.get(`/covers/validate/${encodeURIComponent(clean)}`);
+      setCoverPreview(res.data as CoverValidationResult);
+    } catch (e) {
+      setCoverPreview(null);
+      toast.error(e instanceof Error ? e.message : "No se pudo validar el cover");
+    } finally {
+      setCoverCheckLoading(false);
+    }
+  }
+
+  async function redeemCover() {
+    const clean = (coverPreview?.code ?? coverCode).trim().toUpperCase();
+    if (!clean) return;
+    setCoverRedeemLoading(true);
+    setError(null);
+    try {
+      const res = await api.post(`/orders/${order.id}/redeem-cover`, { code: clean });
+      const appliedCop = Number(res.data?.appliedCop ?? 0);
+      const nextPaid = Number(res.data?.order?.paidCop ?? paidCopState + appliedCop);
+      const nextTotal = Number(res.data?.order?.totalCop ?? totalCop);
+      toast.success(`Cover ${clean} aplicado: -${formatCop(appliedCop)}`);
+      setCoverCode("");
+      setCoverPreview(null);
+      if (res.data?.order?.status === "PAID") {
+        onDone();
+        return;
+      }
+      setPaidCopState(nextPaid);
+      setTotalCop(nextTotal);
+      const nextRemaining = Math.max(0, nextTotal - nextPaid);
+      setMethodAmount(activeMethod, String(nextRemaining));
+      if (activeMethod !== "CASH") setCash("0");
+      if (activeMethod !== "NEQUI") setNequi("0");
+      if (activeMethod !== "CARD") setCard("0");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error al redimir cover");
+    } finally {
+      setCoverRedeemLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!scannerOpen) return;
+    let active = true;
+    let stream: MediaStream | null = null;
+    let intervalId: number | null = null;
+    setScannerError(null);
+
+    const w = window as WindowWithBarcodeDetector;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setScannerError("Tu navegador no permite acceso a la cámara. Ingresa el código manualmente.");
+      return;
+    }
+
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: "environment" } })
+      .then((mediaStream) => {
+        if (!active) {
+          mediaStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream = mediaStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = mediaStream;
+          void videoRef.current.play();
+        }
+        if (!w.BarcodeDetector) {
+          setScannerError(
+            "Escaneo automático no soportado en este navegador. Lee el código del ticket e ingrésalo manualmente.",
+          );
+          return;
+        }
+        const detector = new w.BarcodeDetector({ formats: ["qr_code", "code_128"] });
+        intervalId = window.setInterval(async () => {
+          if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            const raw = codes[0]?.rawValue?.trim();
+            if (raw) {
+              const extracted = raw.includes("/") ? raw.split("/").pop() ?? raw : raw;
+              setScannerOpen(false);
+              setCoverOpen(true);
+              void validateCover(extracted);
+            }
+          } catch {
+            /* ignore transient detection frames */
+          }
+        }, 350);
+      })
+      .catch(() => {
+        if (active) {
+          setScannerError("No se pudo abrir la cámara. Verifica permisos o digita el código.");
+        }
+      });
+
+    return () => {
+      active = false;
+      if (intervalId !== null) window.clearInterval(intervalId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [scannerOpen]);
 
   const methodTabs: { key: "CASH" | "NEQUI" | "CARD"; label: string }[] = [
     { key: "CASH", label: "Efectivo" },
@@ -488,6 +631,99 @@ export default function PaymentModal({
               placeholder="Otra"
             />
           </div>
+        </div>
+
+        {/* V2.5: Cover Consumible */}
+        <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setCoverOpen((v) => !v)}
+              className="flex items-center gap-2 text-xs font-medium text-amber-600 dark:text-amber-400"
+            >
+              <Ticket className="w-4 h-4 shrink-0" />
+              <span>Redimir Cover / Bono de Taquilla</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCoverOpen(true);
+                setScannerOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-amber-500"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {scannerOpen ? "Cerrar cámara" : "Escanear QR"}
+            </button>
+          </div>
+
+          {scannerOpen && (
+            <div className="space-y-2 pt-1">
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                className="w-full max-h-40 rounded-lg bg-black object-cover"
+              />
+              {scannerError && (
+                <div className="text-xs text-amber-600 dark:text-amber-400">{scannerError}</div>
+              )}
+            </div>
+          )}
+
+          {coverOpen && (
+            <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-zinc-800">
+              <div className="flex gap-2">
+                <input
+                  value={coverCode}
+                  onChange={(e) => {
+                    setCoverCode(e.target.value.toUpperCase());
+                    setCoverPreview(null);
+                  }}
+                  placeholder="Código del cover (ej. C-7842)"
+                  className="flex-1 px-2.5 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs uppercase tabular-nums"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={coverCheckLoading || !coverCode.trim()}
+                  onClick={() => validateCover()}
+                >
+                  {coverCheckLoading ? "..." : "Validar"}
+                </Button>
+              </div>
+              {coverPreview && (
+                <div
+                  className={`p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                    coverPreview.isValid
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  <div>
+                    <div className="font-semibold">
+                      {coverPreview.code} · Saldo: {formatCop(coverPreview.remainingBalanceCop)}
+                    </div>
+                    {coverPreview.reason && (
+                      <div className="text-[11px] opacity-90">{coverPreview.reason}</div>
+                    )}
+                  </div>
+                  {coverPreview.isValid && remaining > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      disabled={coverRedeemLoading}
+                      onClick={redeemCover}
+                    >
+                      {coverRedeemLoading ? "..." : "Aplicar saldo"}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">

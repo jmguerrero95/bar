@@ -19,6 +19,8 @@ import ReportsPage from "./features/reports/ReportsPage";
 import HqPage from "./features/hq/HqPage";
 import PlatformLoginPage from "./features/platform/PlatformLoginPage";
 import PlatformDashboardPage from "./features/platform/PlatformDashboardPage";
+import BoxOfficePage from "./features/covers/BoxOfficePage";
+import PublicMenuPage from "./features/public/PublicMenuPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -68,6 +70,7 @@ export default function App() {
       <ErrorBoundary>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/m/:tenantSlug/:branchCode" element={<PublicMenuPage />} />
           <Route path="/admin/login" element={<PlatformLoginPage />} />
           <Route path="/admin" element={<PlatformDashboardPage />} />
           <Route element={<Protected />}>
@@ -136,6 +139,16 @@ export default function App() {
               element={
                 <RequireRoles roles={["OWNER", "CASHIER"]}>
                   <ShiftsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/box-office"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER"]}>
+                  <ShiftGate>
+                    <BoxOfficePage />
+                  </ShiftGate>
                 </RequireRoles>
               }
             />

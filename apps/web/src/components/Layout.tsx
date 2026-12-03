@@ -22,6 +22,7 @@ import {
   Globe2,
   MoreHorizontal,
   MapPin,
+  Ticket,
   X,
   Download,
 } from "lucide-react";
@@ -40,6 +41,7 @@ interface NavItem {
 const NAV: Record<string, NavItem[]> = {
   OWNER: [
     { label: "Mesas", to: "/", icon: UtensilsCrossed },
+    { label: "Taquilla", to: "/box-office", icon: Ticket },
     { label: "KDS", to: "/kds", icon: ChefHat },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
     { label: "Turno", to: "/shift", icon: Wallet },
@@ -49,6 +51,7 @@ const NAV: Record<string, NavItem[]> = {
   ],
   CASHIER: [
     { label: "Mesas", to: "/", icon: UtensilsCrossed },
+    { label: "Taquilla", to: "/box-office", icon: Ticket },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
   WAITER: [{ label: "Mesas", to: "/", icon: UtensilsCrossed }],

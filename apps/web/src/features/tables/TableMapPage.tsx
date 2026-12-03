@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useSocketEvent } from "../../lib/socket";
 import { TABLE_STATUS_LABELS } from "../../lib/labels";
 import { formatCop, formatElapsed, formatItemsCount } from "../../lib/utils";
-import { Plus, Clock, Users, AlertTriangle, ChevronRight } from "lucide-react";
+import { Plus, Clock, Users, AlertTriangle, ChevronRight, Crown } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
@@ -25,6 +25,10 @@ interface Table {
   pendingKdsCount: number;
   zone: string;
   capacity: number;
+  isVip?: boolean;
+  minConsumptionCop?: number;
+  orderMinConsumptionCop?: number;
+  netConsumptionCop?: number;
 }
 
 const STATUS_STRIPE: Record<string, string> = {
@@ -136,12 +140,25 @@ export default function TableMapPage() {
       >
         <div className={`absolute top-0 left-0 right-0 h-1 ${STATUS_STRIPE[t.status]}`} />
         <div className="flex items-center justify-between mb-2">
-          <span className="font-display font-semibold text-base">{t.name}</span>
-          <Badge tone={STATUS_BADGE[t.status]}>{TABLE_STATUS_LABELS[t.status]}</Badge>
+          <span className="font-display font-semibold text-base flex items-center gap-1.5">
+            {t.isVip && <Crown className="w-4 h-4 text-amber-500 shrink-0" />}
+            {t.name}
+          </span>
+          <div className="flex items-center gap-1">
+            {t.isVip && <Badge tone="warning">VIP</Badge>}
+            <Badge tone={STATUS_BADGE[t.status]}>{TABLE_STATUS_LABELS[t.status]}</Badge>
+          </div>
         </div>
-        <div className="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400 mb-2">
-          <Users className="w-3 h-3" />
-          <span>{t.capacity}</span>
+        <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 mb-2">
+          <span className="flex items-center gap-1">
+            <Users className="w-3 h-3" />
+            <span>{t.capacity}</span>
+          </span>
+          {t.isVip && (t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0) > 0 && (
+            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 tabular-nums">
+              Meta {formatCop(t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0)}
+            </span>
+          )}
         </div>
         {t.status !== "FREE" ? (
           <div className="space-y-1.5">

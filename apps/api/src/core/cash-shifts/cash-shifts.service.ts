@@ -307,7 +307,7 @@ export class CashShiftsService {
         }
       }
 
-      const [payments, movements, paidOrders] = await Promise.all([
+      const [payments, movements, paidOrders, covers] = await Promise.all([
         tx.payment.findMany({
           where: { tenantId, cashShiftId: shift.id },
         }),
@@ -318,6 +318,16 @@ export class CashShiftsService {
           where: { tenantId, cashShiftId: shift.id, status: "PAID" },
           select: { tipCop: true },
         }),
+        typeof (tx as unknown as { coverTicket?: { findMany: (args: unknown) => Promise<{ faceValueCop: number; paymentMethod: string }[]> } }).coverTicket?.findMany === "function"
+          ? tx.coverTicket.findMany({
+              where: {
+                tenantId,
+                cashShiftId: shift.id,
+                status: { not: "CANCELLED" },
+              },
+              select: { faceValueCop: true, paymentMethod: true },
+            })
+          : Promise.resolve([]),
       ]);
 
       let cashPayments = 0;
@@ -331,6 +341,15 @@ export class CashShiftsService {
         else if (p.method === "OTHER") otherPayments += p.amountCop;
       }
 
+      let coverCash = 0;
+      let coverNequi = 0;
+      let coverCard = 0;
+      for (const c of covers) {
+        if (c.paymentMethod === "CASH") coverCash += c.faceValueCop;
+        else if (c.paymentMethod === "NEQUI") coverNequi += c.faceValueCop;
+        else if (c.paymentMethod === "CARD") coverCard += c.faceValueCop;
+      }
+
       let expenseTotal = 0;
       let incomeTotal = 0;
       for (const m of movements) {
@@ -339,11 +358,17 @@ export class CashShiftsService {
       }
 
       const grossPaymentsCop =
-        cashPayments + nequiPayments + cardPayments + otherPayments;
+        cashPayments +
+        nequiPayments +
+        cardPayments +
+        otherPayments +
+        coverCash +
+        coverNequi +
+        coverCard;
       const expectedCashCop =
-        shift.baseCashCop + cashPayments + incomeTotal - expenseTotal;
-      const expectedNequiCop = nequiPayments;
-      const expectedCardCop = cardPayments;
+        shift.baseCashCop + cashPayments + coverCash + incomeTotal - expenseTotal;
+      const expectedNequiCop = nequiPayments + coverNequi;
+      const expectedCardCop = cardPayments + coverCard;
 
       const discrepancyCashCop = dto.countedCashCop - expectedCashCop;
       const discrepancyNequiCop = dto.countedNequiCop - expectedNequiCop;

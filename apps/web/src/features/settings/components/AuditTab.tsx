@@ -31,6 +31,12 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   PURCHASE_RECORDED: "Compra a proveedor registrada",
   DIAN_CONFIG_UPDATED: "Configuración DIAN actualizada",
   DIAN_CREDIT_NOTE_ISSUED: "Nota Crédito DIAN emitida",
+  COVER_EMITTED: "Cover emitido en taquilla",
+  COVER_REDEEMED: "Cover redimido en consumo",
+  VIP_PENALTY_APPLIED: "Penalidad consumo mínimo aplicada",
+  VIP_PENALTY_WAIVED: "Penalidad VIP exonerada",
+  PROMOTER_CREATED: "Promotor RRPP creado",
+  PROMOTER_UPDATED: "Promotor RRPP actualizado",
 };
 
 const AUDIT_ENTITY_LABELS: Record<string, string> = {
@@ -45,6 +51,8 @@ const AUDIT_ENTITY_LABELS: Record<string, string> = {
   BranchProduct: "Catálogo local",
   PurchaseInvoice: "Compra",
   Tenant: "Local",
+  CoverTicket: "Cover Taquilla",
+  Promoter: "Promotor RRPP",
 };
 
 function metaString(meta: Record<string, unknown> | null, key: string): string | null {
