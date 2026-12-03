@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Store,
@@ -26,11 +26,28 @@ const DEMO_USERS = [
   { label: "Barra", username: "barra1" },
 ];
 
+const RESERVED_SUBDOMAINS = new Set(["www", "app", "admin", "api"]);
+
+function detectTenantSlugFromHost(): string | null {
+  if (typeof window === "undefined") return null;
+  const host = window.location.hostname.toLowerCase();
+  if (!host || host === "localhost") return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  if (host.endsWith(".ts.net")) return null;
+  const parts = host.split(".");
+  if (parts.length < 3) return null;
+  const sub = parts[0];
+  if (!sub || RESERVED_SUBDOMAINS.has(sub)) return null;
+  return sub;
+}
+
 export default function LoginPage() {
   const { login } = useAuth();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
-  const [tenantSlug, setTenantSlug] = useState("la-33");
+  const detectedSlug = useMemo(() => detectTenantSlugFromHost(), []);
+  const [tenantSlug, setTenantSlug] = useState(detectedSlug ?? "la-33");
+  const [editingSlug, setEditingSlug] = useState(!detectedSlug);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -108,7 +125,7 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
-        <div className="relative text-xs text-slate-500">Bar Tomadero · v1.0</div>
+        <div className="relative text-xs text-slate-500">Bar Tomadero · v1.5</div>
       </div>
 
       {/* Right panel */}
@@ -136,17 +153,33 @@ export default function LoginPage() {
             </div>
           )}
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Código del establecimiento</label>
-              <div className="relative">
-                <Store className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                <input
-                  className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm"
-                  value={tenantSlug}
-                  onChange={(e) => setTenantSlug(e.target.value)}
-                />
+            {detectedSlug && !editingSlug ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs">
+                <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-medium">
+                  <Store className="w-3.5 h-3.5" />
+                  Local detectado: <strong>{tenantSlug}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditingSlug(true)}
+                  className="text-amber-600 dark:text-amber-400 underline hover:no-underline"
+                >
+                  Cambiar
+                </button>
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Código del establecimiento</label>
+                <div className="relative">
+                  <Store className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                  <input
+                    className="w-full pl-10 pr-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm"
+                    value={tenantSlug}
+                    onChange={(e) => setTenantSlug(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
             <div>
               <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Usuario</label>
               <div className="relative">

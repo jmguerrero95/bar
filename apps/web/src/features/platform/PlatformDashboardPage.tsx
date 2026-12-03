@@ -312,11 +312,11 @@ export default function PlatformDashboardPage() {
                       <td className="px-4 py-3">
                         <div>{PLAN_LABELS[tenant.planType]}</div>
                         <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                          {tenant.maxDevices} disp. · {tenant.maxStations} est.
+                          {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-zinc-500 dark:text-zinc-400">
-                        {tenant.counts.users} usuarios · {tenant.counts.tables} mesas
+                        {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas
                         <br />
                         {tenant.counts.products} productos · {tenant.counts.orders} comandas
                       </td>
@@ -381,8 +381,8 @@ export default function PlatformDashboardPage() {
                         {PLAN_LABELS[tenant.planType]}
                       </span>
                     </div>
-                    <div>Límites: {tenant.maxDevices} disp. · {tenant.maxStations} est.</div>
-                    <div>Uso: {tenant.counts.users} usuarios · {tenant.counts.tables} mesas</div>
+                    <div>Límites: {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.</div>
+                    <div>Uso: {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas</div>
                     <div>Suscripción: {formatDate(tenant.subscriptionEndsAt)}</div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">

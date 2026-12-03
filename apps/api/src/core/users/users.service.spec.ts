@@ -10,11 +10,13 @@ interface UserRow {
   name: string;
   username: string;
   role: string;
+  allBranches: boolean;
   isActive: boolean;
   pinHash: string | null;
   passwordHash: string;
   createdAt: Date;
   updatedAt: Date;
+  branches?: { branch: { id: string; name: string; code: string; city: string } }[];
 }
 
 function createHarness(options?: { otherActiveOwners?: number }) {
@@ -24,24 +26,47 @@ function createHarness(options?: { otherActiveOwners?: number }) {
     name: "Administrador",
     username: "admin",
     role: "OWNER",
+    allBranches: true,
     isActive: true,
     pinHash: "pin-hash",
     passwordHash: "password-hash",
     createdAt: new Date("2026-12-01T12:00:00.000Z"),
     updatedAt: new Date("2026-12-01T12:00:00.000Z"),
+    branches: [],
   };
 
+  let latestUser = { ...owner };
+
+  const user = {
+    findFirst: vi.fn().mockResolvedValue(owner),
+    findUnique: vi.fn().mockResolvedValue(owner),
+    findUniqueOrThrow: vi.fn().mockImplementation(() => Promise.resolve(latestUser)),
+    findMany: vi.fn().mockResolvedValue([owner]),
+    count: vi.fn().mockResolvedValue(options?.otherActiveOwners ?? 0),
+    update: vi.fn().mockImplementation(
+      ({ data }: { data: Record<string, unknown> }) => {
+        latestUser = { ...owner, ...data };
+        return Promise.resolve(latestUser);
+      },
+    ),
+  };
+
+  const userBranch = {
+    deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    create: vi.fn().mockResolvedValue({}),
+  };
+
+  const tx = { user, userBranch };
+
   const prisma = {
-    user: {
-      findFirst: vi.fn().mockResolvedValue(owner),
-      findUnique: vi.fn().mockResolvedValue(owner),
-      findMany: vi.fn().mockResolvedValue([owner]),
-      count: vi.fn().mockResolvedValue(options?.otherActiveOwners ?? 0),
-      update: vi.fn().mockImplementation(
-        ({ data }: { data: Record<string, unknown> }) =>
-          Promise.resolve({ ...owner, ...data }),
-      ),
+    ...tx,
+    branch: {
+      findFirst: vi.fn().mockResolvedValue({ id: "branch-1" }),
+      findMany: vi.fn().mockResolvedValue([{ id: "branch-1" }]),
     },
+    $transaction: vi.fn(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    ),
     auditLog: {
       create: vi.fn().mockResolvedValue({}),
     },

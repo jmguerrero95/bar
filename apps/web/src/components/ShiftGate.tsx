@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../lib/auth";
+import { useBranch } from "../lib/branch";
 import { useSocketEvent } from "../lib/socket";
 import api from "../lib/api";
 import { Button } from "./ui/Button";
@@ -8,13 +9,23 @@ import { Wallet } from "lucide-react";
 
 interface Shift {
   id: string;
+  cashRegisterId: string;
   status: string;
   baseCashCop: number;
 }
 
+interface RegisterSummary {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
 export default function ShiftGate({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const [shift, setShift] = useState<Shift | null>(null);
+  const { activeBranchId, activeBranch } = useBranch();
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [registers, setRegisters] = useState<RegisterSummary[]>([]);
+  const [selectedRegisterId, setSelectedRegisterId] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [baseCash, setBaseCash] = useState("0");
   const [opening, setOpening] = useState(false);
@@ -22,11 +33,23 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
 
-  async function fetchShift(showLoading = true) {
+  async function fetchActive(showLoading = true) {
     if (showLoading) setLoading(true);
     try {
-      const res = await api.get("/shifts/current");
-      setShift(res.data);
+      const res = await api.get("/shifts/active");
+      const data = res.data as {
+        shifts?: Shift[];
+        registers?: RegisterSummary[];
+      };
+      const nextShifts = Array.isArray(data?.shifts) ? data.shifts : [];
+      const nextRegisters = Array.isArray(data?.registers) ? data.registers : [];
+      setShifts(nextShifts);
+      setRegisters(nextRegisters);
+      setSelectedRegisterId((prev) =>
+        prev && nextRegisters.some((r) => r.id === prev)
+          ? prev
+          : nextRegisters[0]?.id ?? "",
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
     } finally {
@@ -35,18 +58,26 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
   }
 
   useEffect(() => {
-    fetchShift();
-  }, []);
+    fetchActive();
+  }, [activeBranchId]);
 
-  useSocketEvent("shift:updated", () => fetchShift(false));
-  useSocketEvent("reconnect", () => fetchShift(false));
+  useSocketEvent("shift:updated", () => fetchActive(false));
+  useSocketEvent("reconnect", () => fetchActive(false));
 
   async function handleOpen() {
     setOpening(true);
     setError(null);
     try {
-      const res = await api.post("/shifts/open", { baseCashCop: Number(baseCash) || 0 });
-      setShift(res.data);
+      const payload: { baseCashCop: number; cashRegisterId?: string } = {
+        baseCashCop: Number(baseCash) || 0,
+      };
+      if (registers.length > 1 && selectedRegisterId) {
+        payload.cashRegisterId = selectedRegisterId;
+      } else if (registers.length === 1) {
+        payload.cashRegisterId = registers[0].id;
+      }
+      await api.post("/shifts/open", payload);
+      await fetchActive(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error");
     } finally {
@@ -56,11 +87,11 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
 
   if (loading) return <PageLoader variant="default" />;
 
-  if (!shift) {
+  if (shifts.length === 0) {
     if (!canOpen) {
       return (
         <div className="p-4 text-center text-amber-600 dark:text-amber-400">
-          No hay turno abierto. Contacta al cajero o administrador.
+          No hay turno abierto en {activeBranch?.name ?? "esta sede"}. Contacta al cajero o administrador.
         </div>
       );
     }
@@ -73,10 +104,28 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
             </div>
             <div>
               <h2 className="text-lg font-semibold">Abrir Turno</h2>
-              <p className="text-xs text-zinc-500">No hay turno activo</p>
+              <p className="text-xs text-zinc-500">
+                No hay turno activo{activeBranch ? ` en ${activeBranch.name}` : ""}
+              </p>
             </div>
           </div>
           {error && <div className="text-sm text-rose-500">{error}</div>}
+          {registers.length > 1 && (
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1.5">Caja</label>
+              <select
+                value={selectedRegisterId}
+                onChange={(e) => setSelectedRegisterId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
+              >
+                {registers.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-xs text-zinc-500 mb-1.5">Efectivo base (COP)</label>
             <input

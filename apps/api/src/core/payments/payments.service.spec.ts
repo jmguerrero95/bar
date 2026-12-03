@@ -8,6 +8,7 @@ import type { CreatePaymentsDto } from "./payments.dto";
 interface OrderRow {
   id: string;
   tenantId: string;
+  branchId: string;
   status: string;
   totalCop: number;
   paidCop: number;
@@ -19,10 +20,17 @@ interface CreatedPayment {
   data: {
     method: string;
     amountCop: number;
+    cashShiftId: string;
   };
 }
 
-function createHarness(order: OrderRow) {
+function createHarness(
+  order: OrderRow,
+  options?: {
+    openShifts?: { id: string }[];
+    shiftForRegister?: { id: string } | null;
+  },
+) {
   const tx = {
     order: {
       findFirst: vi.fn().mockResolvedValue(order),
@@ -31,6 +39,18 @@ function createHarness(order: OrderRow) {
         paidCop: order.totalCop,
         status: "PAID",
       }),
+    },
+    cashShift: {
+      findMany: vi
+        .fn()
+        .mockResolvedValue(options?.openShifts ?? [{ id: "shift-1" }]),
+      findFirst: vi
+        .fn()
+        .mockResolvedValue(
+          options?.shiftForRegister === undefined
+            ? { id: "shift-2" }
+            : options.shiftForRegister,
+        ),
     },
     payment: {
       create: vi.fn().mockResolvedValue({}),
@@ -53,7 +73,7 @@ function createHarness(order: OrderRow) {
     },
   };
 
-  const realtime = { emitToTenant: vi.fn() };
+  const realtime = { emitToBranch: vi.fn() };
 
   const service = new PaymentsService(
     prisma as unknown as PrismaService,
@@ -67,6 +87,7 @@ function baseOrder(overrides: Partial<OrderRow> = {}): OrderRow {
   return {
     id: "order-1",
     tenantId: "tenant-1",
+    branchId: "branch-1",
     status: "OPEN",
     totalCop: 10000,
     paidCop: 0,
@@ -84,18 +105,25 @@ function createdPayments(tx: ReturnType<typeof createHarness>["tx"]): CreatedPay
 
 describe("PaymentsService.create", () => {
   it("pago exacto en efectivo cierra la orden y libera la mesa sin vueltas", async () => {
-    const { service, tx } = createHarness(baseOrder());
+    const { service, tx, realtime } = createHarness(baseOrder());
     const dto: CreatePaymentsDto = {
       payments: [{ method: "CASH", amountCop: 10000 }],
     };
 
-    const result = await service.create("tenant-1", "user-1", "order-1", dto);
+    const result = await service.create(
+      "tenant-1",
+      "branch-1",
+      "user-1",
+      "order-1",
+      dto,
+    );
 
     expect(result.changeCop).toBe(0);
     expect(tx.payment.create).toHaveBeenCalledTimes(1);
     expect(createdPayments(tx)[0].data).toMatchObject({
       method: "CASH",
       amountCop: 10000,
+      cashShiftId: "shift-1",
     });
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "order-1" },
@@ -105,6 +133,7 @@ describe("PaymentsService.create", () => {
       where: { id: "table-1" },
       data: { status: "FREE" },
     });
+    expect(realtime.emitToBranch).toHaveBeenCalledTimes(2);
   });
 
   it("efectivo mayor al saldo calcula vueltas y registra solo el monto neto", async () => {
@@ -113,7 +142,13 @@ describe("PaymentsService.create", () => {
       payments: [{ method: "CASH", amountCop: 15000 }],
     };
 
-    const result = await service.create("tenant-1", "user-1", "order-1", dto);
+    const result = await service.create(
+      "tenant-1",
+      "branch-1",
+      "user-1",
+      "order-1",
+      dto,
+    );
 
     expect(result.changeCop).toBe(5000);
     expect(createdPayments(tx)[0].data.amountCop).toBe(10000);
@@ -132,7 +167,13 @@ describe("PaymentsService.create", () => {
       ],
     };
 
-    const result = await service.create("tenant-1", "user-1", "order-1", dto);
+    const result = await service.create(
+      "tenant-1",
+      "branch-1",
+      "user-1",
+      "order-1",
+      dto,
+    );
 
     expect(result.changeCop).toBe(2000);
     const payments = createdPayments(tx).map((p) => ({
@@ -156,9 +197,38 @@ describe("PaymentsService.create", () => {
     };
 
     await expect(
-      service.create("tenant-1", "user-1", "order-1", dto),
+      service.create("tenant-1", "branch-1", "user-1", "order-1", dto),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(tx.payment.create).not.toHaveBeenCalled();
     expect(tx.order.update).not.toHaveBeenCalled();
+  });
+
+  it("asigna el pago a la caja seleccionada cuando se especifica cashRegisterId", async () => {
+    const { service, tx } = createHarness(baseOrder(), {
+      openShifts: [{ id: "shift-1" }, { id: "shift-2" }],
+      shiftForRegister: { id: "shift-2" },
+    });
+    const dto: CreatePaymentsDto = {
+      cashRegisterId: "reg-2",
+      payments: [{ method: "CASH", amountCop: 10000 }],
+    };
+
+    await service.create("tenant-1", "branch-1", "user-1", "order-1", dto);
+
+    expect(createdPayments(tx)[0].data.cashShiftId).toBe("shift-2");
+  });
+
+  it("exige elegir caja cuando hay varias abiertas y el turno de la comanda no coincide", async () => {
+    const { service, tx } = createHarness(
+      baseOrder({ cashShiftId: "shift-old" }),
+      { openShifts: [{ id: "shift-1" }, { id: "shift-2" }] },
+    );
+
+    await expect(
+      service.create("tenant-1", "branch-1", "user-1", "order-1", {
+        payments: [{ method: "CASH", amountCop: 10000 }],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.payment.create).not.toHaveBeenCalled();
   });
 });

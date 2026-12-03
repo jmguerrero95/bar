@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./lib/auth";
-import { SocketProvider } from "./lib/socket";
-import { useSocketEvent } from "./lib/socket";
+import { useBranch } from "./lib/branch";
+import { SocketProvider, useSocketEvent } from "./lib/socket";
 import { toast } from "sonner";
 import LoginPage from "./features/auth/LoginPage";
 import Layout from "./components/Layout";
@@ -15,6 +15,8 @@ import KdsPage from "./features/kds/KdsPage";
 import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
 import SettingsPage from "./features/settings/SettingsPage";
+import ReportsPage from "./features/reports/ReportsPage";
+import HqPage from "./features/hq/HqPage";
 import PlatformLoginPage from "./features/platform/PlatformLoginPage";
 import PlatformDashboardPage from "./features/platform/PlatformDashboardPage";
 
@@ -29,13 +31,16 @@ function SocketBridge() {
 
 function RequireRoles({
   roles,
+  requireAllBranches = false,
   children,
 }: {
   roles: string[];
+  requireAllBranches?: boolean;
   children: ReactNode;
 }) {
   const { user } = useAuth();
   if (!user || !roles.includes(user.role)) return <Navigate to="/" replace />;
+  if (requireAllBranches && !user.allBranches) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -47,9 +52,10 @@ function HomeRedirect({ children }: { children: ReactNode }) {
 
 function Protected() {
   const { user, token } = useAuth();
+  const { activeBranchId } = useBranch();
   if (!user) return <Navigate to="/login" replace />;
   return (
-    <SocketProvider token={token}>
+    <SocketProvider token={token} branchId={activeBranchId}>
       <SocketBridge />
       <Layout />
     </SocketProvider>
@@ -61,73 +67,89 @@ export default function App() {
     <BrowserRouter>
       <ErrorBoundary>
         <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/admin/login" element={<PlatformLoginPage />} />
-        <Route path="/admin" element={<PlatformDashboardPage />} />
-        <Route element={<Protected />}>
-          <Route
-            path="/"
-            element={
-              <HomeRedirect>
-                <ShiftGate>
-                  <TableMapPage />
-                </ShiftGate>
-              </HomeRedirect>
-            }
-          />
-          <Route
-            path="/orders/:id"
-            element={
-              <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
-                <ShiftGate>
-                  <OrderPage />
-                </ShiftGate>
-              </RequireRoles>
-            }
-          />
-          <Route
-            path="/catalog"
-            element={
-              <RequireRoles roles={["OWNER"]}>
-                <CatalogPage />
-              </RequireRoles>
-            }
-          />
-          <Route
-            path="/kds"
-            element={
-              <RequireRoles roles={["OWNER", "BARTENDER"]}>
-                <KdsPage />
-              </RequireRoles>
-            }
-          />
-          <Route
-            path="/dashboard"
-            element={
-              <RequireRoles roles={["OWNER"]}>
-                <DashboardPage />
-              </RequireRoles>
-            }
-          />
-          <Route
-            path="/shift"
-            element={
-              <RequireRoles roles={["OWNER", "CASHIER"]}>
-                <ShiftsPage />
-              </RequireRoles>
-            }
-          />
-          <Route
-            path="/settings"
-            element={
-              <RequireRoles roles={["OWNER"]}>
-                <SettingsPage />
-              </RequireRoles>
-            }
-          />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/admin/login" element={<PlatformLoginPage />} />
+          <Route path="/admin" element={<PlatformDashboardPage />} />
+          <Route element={<Protected />}>
+            <Route
+              path="/"
+              element={
+                <HomeRedirect>
+                  <ShiftGate>
+                    <TableMapPage />
+                  </ShiftGate>
+                </HomeRedirect>
+              }
+            />
+            <Route
+              path="/orders/:id"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
+                  <ShiftGate>
+                    <OrderPage />
+                  </ShiftGate>
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/catalog"
+              element={
+                <RequireRoles roles={["OWNER"]}>
+                  <CatalogPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/kds"
+              element={
+                <RequireRoles roles={["OWNER", "BARTENDER"]}>
+                  <KdsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/dashboard"
+              element={
+                <RequireRoles roles={["OWNER"]}>
+                  <DashboardPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/reports"
+              element={
+                <RequireRoles roles={["OWNER"]}>
+                  <ReportsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/hq"
+              element={
+                <RequireRoles roles={["OWNER"]} requireAllBranches>
+                  <HqPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/shift"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER"]}>
+                  <ShiftsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <RequireRoles roles={["OWNER"]}>
+                  <SettingsPage />
+                </RequireRoles>
+              }
+            />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </ErrorBoundary>
     </BrowserRouter>
   );

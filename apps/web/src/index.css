@@ -116,6 +116,14 @@ body {
     overflow: visible !important;
   }
 
+  [role="dialog"],
+  [role="dialog"] > div {
+    position: static !important;
+    overflow: visible !important;
+    max-height: none !important;
+    backdrop-filter: none !important;
+  }
+
   body * {
     visibility: hidden !important;
   }

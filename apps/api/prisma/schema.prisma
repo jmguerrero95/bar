@@ -71,8 +71,34 @@ enum CashMovementType {
   INCOME
 }
 
+enum PrinterType {
+  NETWORK
+  USB
+  BROWSER
+}
+
+enum PrinterRole {
+  CASHIER
+  STATION
+}
+
+enum PrintJobKind {
+  STATION_TICKET
+  PRECHECK
+  RECEIPT
+  Z_REPORT
+  TEST
+}
+
+enum PrintJobStatus {
+  PENDING
+  SENT
+  PRINTED
+  FAILED
+}
+
 // ==========================================
-// CORE: TENANTS & USERS
+// CORE: TENANTS, BRANCHES & USERS
 // ==========================================
 
 model Tenant {
@@ -83,24 +109,66 @@ model Tenant {
   planType           PlanType     @default(SMALL)
   maxDevices         Int          @default(3)
   maxStations        Int          @default(1)
+  maxBranches        Int          @default(1)
   features           Json         @default("{\"inventory\": false, \"dian\": false}")
   subscriptionEndsAt DateTime?
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
-  users         User[]
-  tables        Table[]
-  categories    Category[]
-  products      Product[]
-  cashShifts    CashShift[]
-  cashMovements CashMovement[]
-  orders        Order[]
-  orderItems    OrderItem[]
-  payments      Payment[]
-  voidLogs      VoidLog[]
-  auditLogs     AuditLog[]
+  branches       Branch[]
+  userBranches   UserBranch[]
+  branchProducts BranchProduct[]
+  cashRegisters  CashRegister[]
+  stations       Station[]
+  printers       Printer[]
+  printJobs      PrintJob[]
+  users          User[]
+  tables         Table[]
+  categories     Category[]
+  products       Product[]
+  cashShifts     CashShift[]
+  cashMovements  CashMovement[]
+  orders         Order[]
+  orderItems     OrderItem[]
+  payments       Payment[]
+  voidLogs       VoidLog[]
+  auditLogs      AuditLog[]
 
   @@map("tenants")
+}
+
+model Branch {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  name                String
+  code                String
+  city                String   @default("Principal")
+  address             String?
+  phone               String?
+  isActive            Boolean  @default(true)
+  printAgentTokenHash String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userBranches   UserBranch[]
+  branchProducts BranchProduct[]
+  cashRegisters  CashRegister[]
+  stations       Station[]
+  printers       Printer[]
+  printJobs      PrintJob[]
+  tables         Table[]
+  cashShifts     CashShift[]
+  cashMovements  CashMovement[]
+  orders         Order[]
+  orderItems     OrderItem[]
+  payments       Payment[]
+  voidLogs       VoidLog[]
+  auditLogs      AuditLog[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("branches")
 }
 
 model User {
@@ -109,30 +177,48 @@ model User {
   name         String
   username     String
   passwordHash String
-  pinHash      String? // Required for OWNER / Admin PIN authorizations (voids)
+  pinHash      String? // Required for OWNER / Admin PIN authorizations (voids/discounts)
   role         UserRole @default(WAITER)
+  allBranches  Boolean  @default(false)
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  tenant             Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  openedShifts       CashShift[]    @relation("ShiftOpenedBy")
-  closedShifts       CashShift[]    @relation("ShiftClosedBy")
-  cashMovements      CashMovement[]
-  waiterOrders       Order[]        @relation("OrderWaiter")
-  addedItems         OrderItem[]    @relation("OrderItemAddedBy")
-  receivedPayments   Payment[]      @relation("PaymentReceivedBy")
-  requestedVoids     VoidLog[]      @relation("VoidRequestedBy")
-  authorizedVoids    VoidLog[]      @relation("VoidAuthorizedBy")
-  auditLogs          AuditLog[]
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branches         UserBranch[]
+  openedShifts     CashShift[]    @relation("ShiftOpenedBy")
+  closedShifts     CashShift[]    @relation("ShiftClosedBy")
+  cashMovements    CashMovement[]
+  waiterOrders     Order[]        @relation("OrderWaiter")
+  addedItems       OrderItem[]    @relation("OrderItemAddedBy")
+  receivedPayments Payment[]      @relation("PaymentReceivedBy")
+  requestedVoids   VoidLog[]      @relation("VoidRequestedBy")
+  authorizedVoids  VoidLog[]      @relation("VoidAuthorizedBy")
+  auditLogs        AuditLog[]
 
   @@unique([tenantId, username])
   @@index([tenantId])
   @@map("users")
 }
 
+model UserBranch {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  branchId  String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, branchId])
+  @@index([tenantId, branchId])
+  @@map("user_branches")
+}
+
 // ==========================================
-// CORE: CATALOG & SIMPLE INVENTORY
+// CORE: CATALOG, BRANCH OVERRIDES & STATIONS
 // ==========================================
 
 model Category {
@@ -157,22 +243,135 @@ model Product {
   tenantId       String
   categoryId     String
   name           String
-  priceCop       Int // Stored as integer COP (e.g. 12000)
+  priceCop       Int // Base corporate price in COP (e.g. 12000)
   trackInventory Boolean  @default(true)
   stock          Int      @default(0)
   minStock       Int      @default(5)
   sendToKds      Boolean  @default(true)
+  stationKey     String   @default("BAR")
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category   Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  orderItems OrderItem[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category       Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  branchProducts BranchProduct[]
+  orderItems     OrderItem[]
 
   @@index([tenantId])
   @@index([tenantId, categoryId])
   @@map("products")
+}
+
+model BranchProduct {
+  id               String   @id @default(cuid())
+  tenantId         String
+  branchId         String
+  productId        String
+  priceCopOverride Int?
+  stock            Int      @default(0)
+  minStock         Int      @default(5)
+  isActive         Boolean  @default(true)
+  stationId        String?
+  updatedAt        DateTime @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  station Station? @relation(fields: [stationId], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, productId])
+  @@index([tenantId, branchId])
+  @@map("branch_products")
+}
+
+// ==========================================
+// INFRASTRUCTURE PER BRANCH: REGISTERS, STATIONS & PRINTING
+// ==========================================
+
+model CashRegister {
+  id        String   @id @default(cuid())
+  tenantId  String
+  branchId  String
+  name      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashShifts CashShift[]
+
+  @@unique([branchId, name])
+  @@index([tenantId, branchId])
+  @@map("cash_registers")
+}
+
+model Station {
+  id        String   @id @default(cuid())
+  tenantId  String
+  branchId  String
+  name      String
+  key       String
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch         Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  branchProducts BranchProduct[]
+  orderItems     OrderItem[]
+  printers       Printer[]
+
+  @@unique([branchId, key])
+  @@index([tenantId, branchId])
+  @@map("stations")
+}
+
+model Printer {
+  id             String      @id @default(cuid())
+  tenantId       String
+  branchId       String
+  name           String
+  type           PrinterType
+  host           String?
+  port           Int         @default(9100)
+  widthMm        Int         @default(80)
+  role           PrinterRole
+  stationId      String?
+  openCashDrawer Boolean     @default(false)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  station   Station?   @relation(fields: [stationId], references: [id], onDelete: SetNull)
+  printJobs PrintJob[]
+
+  @@index([tenantId, branchId])
+  @@map("printers")
+}
+
+model PrintJob {
+  id        String         @id @default(cuid())
+  tenantId  String
+  branchId  String
+  printerId String?
+  kind      PrintJobKind
+  status    PrintJobStatus @default(PENDING)
+  payload   Json
+  error     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  printer Printer? @relation(fields: [printerId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId, createdAt])
+  @@map("print_jobs")
 }
 
 // ==========================================
@@ -182,6 +381,7 @@ model Product {
 model Table {
   id        String      @id @default(cuid())
   tenantId  String
+  branchId  String
   name      String // e.g. "Mesa 1", "Barra 2", "VIP 1"
   number    Int
   capacity  Int         @default(4)
@@ -192,34 +392,38 @@ model Table {
   updatedAt DateTime    @updatedAt
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
   orders Order[]
 
-  @@unique([tenantId, number])
+  @@unique([branchId, number])
   @@index([tenantId])
+  @@index([tenantId, branchId])
   @@map("tables")
 }
 
 model Order {
-  id          String      @id @default(cuid())
-  tenantId    String
-  tableId     String? // Null for QUICK_BAR sales
-  cashShiftId String
-  waiterId    String
-  orderNumber Int // Sequential per shift/day or tenant
-  type        OrderType   @default(TABLE)
-  status      OrderStatus @default(OPEN)
-  subtotalCop Int         @default(0)
-  discountCop Int         @default(0)
+  id             String      @id @default(cuid())
+  tenantId       String
+  branchId       String
+  tableId        String? // Null for QUICK_BAR sales
+  cashShiftId    String
+  waiterId       String
+  orderNumber    Int // Sequential per shift/day or branch
+  type           OrderType   @default(TABLE)
+  status         OrderStatus @default(OPEN)
+  subtotalCop    Int         @default(0)
+  discountCop    Int         @default(0)
   discountReason String?
-  tipCop      Int         @default(0)
-  totalCop    Int         @default(0)
-  paidCop     Int         @default(0)
-  notes       String?
-  openedAt    DateTime    @default(now())
-  closedAt    DateTime?
-  updatedAt   DateTime    @updatedAt
+  tipCop         Int         @default(0)
+  totalCop       Int         @default(0)
+  paidCop        Int         @default(0)
+  notes          String?
+  openedAt       DateTime    @default(now())
+  closedAt       DateTime?
+  updatedAt      DateTime    @updatedAt
 
   tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
   table     Table?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
   cashShift CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   waiter    User        @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
@@ -230,14 +434,17 @@ model Order {
   @@index([tenantId])
   @@index([tenantId, status])
   @@index([tenantId, cashShiftId])
+  @@index([tenantId, branchId, status])
   @@map("orders")
 }
 
 model OrderItem {
   id            String          @id @default(cuid())
   tenantId      String
+  branchId      String
   orderId       String
   productId     String
+  stationId     String?
   addedById     String
   roundNumber   Int             @default(1)
   quantity      Int             @default(1)
@@ -251,14 +458,17 @@ model OrderItem {
   updatedAt     DateTime        @updatedAt
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   order    Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product  Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  station  Station?  @relation(fields: [stationId], references: [id], onDelete: SetNull)
   addedBy  User      @relation("OrderItemAddedBy", fields: [addedById], references: [id], onDelete: Restrict)
   voidLogs VoidLog[]
 
   @@index([tenantId])
   @@index([tenantId, orderId])
   @@index([tenantId, status]) // Fast KDS queries
+  @@index([tenantId, branchId, stationId, status])
   @@map("order_items")
 }
 
@@ -269,6 +479,7 @@ model OrderItem {
 model Payment {
   id           String        @id @default(cuid())
   tenantId     String
+  branchId     String
   orderId      String
   cashShiftId  String
   receivedById String
@@ -278,45 +489,52 @@ model Payment {
   createdAt    DateTime      @default(now())
 
   tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
   cashShift  CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   receivedBy User      @relation("PaymentReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
 
   @@index([tenantId])
   @@index([tenantId, cashShiftId])
+  @@index([tenantId, branchId])
   @@map("payments")
 }
 
 model CashShift {
-  id                  String          @id @default(cuid())
-  tenantId            String
-  openedById          String
-  closedById          String?
-  status              CashShiftStatus @default(OPEN)
-  openedAt            DateTime        @default(now())
-  closedAt            DateTime?
-  baseCashCop         Int             @default(0)
-  tipsCop             Int             @default(0)
+  id               String          @id @default(cuid())
+  tenantId         String
+  branchId         String
+  cashRegisterId   String
+  openedById       String
+  closedById       String?
+  status           CashShiftStatus @default(OPEN)
+  openedAt         DateTime        @default(now())
+  closedAt         DateTime?
+  baseCashCop      Int             @default(0)
+  grossPaymentsCop Int             @default(0)
+  tipsCop          Int             @default(0)
 
   // System calculated totals at close (hidden from cashier during blind close)
-  expectedCashCop     Int?
-  expectedNequiCop    Int?
-  expectedCardCop     Int?
+  expectedCashCop  Int?
+  expectedNequiCop Int?
+  expectedCardCop  Int?
 
   // Blind counts entered by cashier
-  countedCashCop      Int?
-  countedNequiCop     Int?
-  countedCardCop      Int?
+  countedCashCop  Int?
+  countedNequiCop Int?
+  countedCardCop  Int?
 
   // Discrepancies (counted - expected; negative = missing money)
   discrepancyCashCop  Int?
   discrepancyNequiCop Int?
   discrepancyCardCop  Int?
 
-  notes               String?
-  updatedAt           DateTime        @updatedAt
+  notes     String?
+  updatedAt DateTime @updatedAt
 
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashRegister  CashRegister   @relation(fields: [cashRegisterId], references: [id], onDelete: Restrict)
   openedBy      User           @relation("ShiftOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
   closedBy      User?          @relation("ShiftClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
   orders        Order[]
@@ -325,12 +543,15 @@ model CashShift {
 
   @@index([tenantId])
   @@index([tenantId, status])
+  @@index([tenantId, branchId, status])
+  @@index([cashRegisterId, status])
   @@map("cash_shifts")
 }
 
 model CashMovement {
   id          String           @id @default(cuid())
   tenantId    String
+  branchId    String
   cashShiftId String
   userId      String
   type        CashMovementType @default(EXPENSE)
@@ -339,17 +560,20 @@ model CashMovement {
   createdAt   DateTime         @default(now())
 
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   cashShift CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Cascade)
   user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([tenantId])
   @@index([tenantId, cashShiftId])
+  @@index([tenantId, branchId])
   @@map("cash_movements")
 }
 
 model VoidLog {
   id             String   @id @default(cuid())
   tenantId       String
+  branchId       String
   orderId        String
   orderItemId    String
   requestedById  String
@@ -360,6 +584,7 @@ model VoidLog {
   createdAt      DateTime @default(now())
 
   tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
   orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   requestedBy  User      @relation("VoidRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
@@ -367,6 +592,7 @@ model VoidLog {
 
   @@index([tenantId])
   @@index([tenantId, createdAt])
+  @@index([tenantId, branchId, createdAt])
   @@map("void_logs")
 }
 
@@ -377,17 +603,20 @@ model VoidLog {
 model AuditLog {
   id        String   @id @default(cuid())
   tenantId  String
+  branchId  String?
   userId    String?
   action    String // e.g. "USER_CREATED", "USER_DEACTIVATED", "PIN_CHANGED", "TABLE_CREATED", "PRODUCT_PRICE_CHANGED"
-  entity    String // e.g. "User", "Table", "Product", "Order"
+  entity    String // e.g. "User", "Table", "Product", "Order", "Branch"
   entityId  String?
   metadata  Json?
   createdAt DateTime @default(now())
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, createdAt])
   @@index([tenantId, entity])
+  @@index([tenantId, branchId, createdAt])
   @@map("audit_logs")
 }

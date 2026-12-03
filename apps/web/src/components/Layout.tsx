@@ -1,10 +1,11 @@
 import * as React from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/auth";
+import { useBranch } from "../lib/branch";
 import { useSocketContext, useSocketEvent } from "../lib/socket";
 import { useTheme } from "../lib/theme";
 import api from "../lib/api";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { USER_ROLE_LABELS } from "../lib/labels";
 import { cn } from "../lib/utils";
 import {
@@ -17,15 +18,27 @@ import {
   Settings,
   Sun,
   Moon,
+  BarChart3,
+  Globe2,
+  MoreHorizontal,
+  MapPin,
+  X,
 } from "lucide-react";
 
-const NAV: Record<string, { label: string; to: string; icon: React.ComponentType<{ className?: string }> }[]> = {
+interface NavItem {
+  label: string;
+  to: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const NAV: Record<string, NavItem[]> = {
   OWNER: [
     { label: "Mesas", to: "/", icon: UtensilsCrossed },
     { label: "KDS", to: "/kds", icon: ChefHat },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-    { label: "Menú", to: "/catalog", icon: Package },
     { label: "Turno", to: "/shift", icon: Wallet },
+    { label: "Reportes", to: "/reports", icon: BarChart3 },
+    { label: "Menú", to: "/catalog", icon: Package },
     { label: "Ajustes", to: "/settings", icon: Settings },
   ],
   CASHIER: [
@@ -38,21 +51,42 @@ const NAV: Record<string, { label: string; to: string; icon: React.ComponentType
 
 export default function Layout() {
   const { user, logout } = useAuth();
+  const {
+    branches,
+    activeBranchId,
+    setActiveBranchId,
+    isMultiBranch,
+    canAccessHq,
+  } = useBranch();
   const { connected } = useSocketContext();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
-  const items = user ? NAV[user.role] ?? [] : [];
+  const location = useLocation();
+  const items = useMemo(() => (user ? NAV[user.role] ?? [] : []), [user]);
   const [occupiedCount, setOccupiedCount] = useState(0);
   const [kdsCount, setKdsCount] = useState(0);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
-  async function fetchCounts() {
+  const groupedBranches = useMemo(() => {
+    const map = new Map<string, typeof branches>();
+    for (const b of branches) {
+      const city = b.city || "General";
+      if (!map.has(city)) map.set(city, []);
+      map.get(city)!.push(b);
+    }
+    return Array.from(map.entries());
+  }, [branches]);
+
+  const fetchCounts = useCallback(async () => {
     const role = user?.role;
     const canTables = role === "OWNER" || role === "CASHIER" || role === "WAITER";
     const canKds = role === "OWNER" || role === "BARTENDER";
     if (canTables) {
       try {
         const t = await api.get("/tables");
-        setOccupiedCount(t.data.filter((x: { status: string }) => x.status !== "FREE").length);
+        setOccupiedCount(
+          t.data.filter((x: { status: string }) => x.status !== "FREE").length,
+        );
       } catch {
         /* ignore */
       }
@@ -69,11 +103,15 @@ export default function Layout() {
         /* ignore */
       }
     }
-  }
+  }, [user?.role]);
 
   useEffect(() => {
     fetchCounts();
-  }, []);
+  }, [fetchCounts, activeBranchId]);
+
+  useEffect(() => {
+    setMobileMoreOpen(false);
+  }, [location.pathname]);
 
   useSocketEvent("table:updated", () => fetchCounts());
   useSocketEvent("order:updated", () => fetchCounts());
@@ -86,12 +124,34 @@ export default function Layout() {
     navigate("/login");
   }
 
+  function handleBranchChange(branchId: string) {
+    if (branchId === "__HQ__") {
+      navigate("/hq");
+      return;
+    }
+    setActiveBranchId(branchId);
+  }
+
   const initials = (user?.name ?? "?")
     .split(" ")
     .map((w) => w[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
+
+  const useMoreDrawer = items.length > 4 || canAccessHq;
+  const mobilePrimaryItems = useMoreDrawer ? items.slice(0, 4) : items;
+  const mobileDrawerItems = useMemo(() => {
+    const extra = items.slice(4);
+    if (canAccessHq) {
+      return [...extra, { label: "Vista Nacional (HQ)", to: "/hq", icon: Globe2 }];
+    }
+    return extra;
+  }, [items, canAccessHq]);
+
+  const isDrawerRouteActive = mobileDrawerItems.some(
+    (it) => location.pathname === it.to,
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex">
@@ -105,6 +165,32 @@ export default function Layout() {
             <div className="font-display font-bold text-lg tracking-tight">Bar Tomadero</div>
           </div>
           <div className="text-xs text-slate-400 mt-0.5">{user?.tenantName}</div>
+
+          {isMultiBranch && (
+            <div className="mt-3 space-y-2">
+              <label className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-400">
+                <MapPin className="w-3 h-3 text-amber-400" />
+                Sede activa
+              </label>
+              <select
+                aria-label="Sede activa"
+                value={activeBranchId ?? ""}
+                onChange={(e) => handleBranchChange(e.target.value)}
+                className="w-full rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 px-2.5 py-2 outline-none focus:border-amber-500"
+              >
+                {groupedBranches.map(([city, list]) => (
+                  <optgroup key={city} label={city}>
+                    {list.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="mt-3 flex items-center gap-1.5 text-xs">
             <span
               className={cn(
@@ -116,6 +202,22 @@ export default function Layout() {
           </div>
         </div>
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {canAccessHq && (
+            <NavLink
+              to="/hq"
+              className={({ isActive }) =>
+                cn(
+                  "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition border-l-2 mb-2",
+                  isActive
+                    ? "bg-amber-500/15 text-amber-400 border-amber-400 font-semibold"
+                    : "text-amber-300/90 border-transparent bg-amber-500/5 hover:bg-amber-500/10 hover:text-amber-300",
+                )
+              }
+            >
+              <Globe2 className="w-4 h-4" />
+              <span className="flex-1">Vista Nacional (HQ)</span>
+            </NavLink>
+          )}
           {items.map((it) => {
             const badge =
               it.label === "Mesas" && occupiedCount > 0
@@ -175,6 +277,7 @@ export default function Layout() {
             <button
               onClick={handleLogout}
               className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              aria-label="Cerrar sesión"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -183,15 +286,29 @@ export default function Layout() {
       </aside>
 
       {/* Mobile header */}
-      <div className="lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-display font-bold leading-tight text-sm">Bar Tomadero</div>
+      <div className="lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="font-display font-bold leading-tight text-sm truncate">Bar Tomadero</div>
           {user?.tenantName && (
             <div className="text-[11px] text-slate-400 truncate leading-tight">
               {user.tenantName}
             </div>
           )}
         </div>
+        {isMultiBranch && (
+          <select
+            aria-label="Sede activa móvil"
+            value={activeBranchId ?? ""}
+            onChange={(e) => handleBranchChange(e.target.value)}
+            className="max-w-[140px] rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 px-2 py-1.5 outline-none"
+          >
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="flex items-center gap-1 shrink-0">
           <span
             className={cn(
@@ -220,12 +337,58 @@ export default function Layout() {
       </div>
 
       <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-24 lg:pb-6">
-        <Outlet />
+        <Outlet key={activeBranchId ?? "default"} />
       </main>
+
+      {/* Mobile More Drawer */}
+      {mobileMoreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full bg-slate-950 border-t border-slate-800 rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2 text-slate-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+              <span className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+                Más opciones
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                aria-label="Cerrar menú"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              {mobileDrawerItems.map((it) => (
+                <NavLink
+                  key={it.to}
+                  to={it.to}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex items-center gap-2.5 px-3 py-3 rounded-xl text-sm border transition min-h-12",
+                      isActive
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-400 font-semibold"
+                        : "bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800",
+                    )
+                  }
+                >
+                  <it.icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{it.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile bottom nav */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex items-stretch justify-around px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
-        {items.map((it) => {
+        {mobilePrimaryItems.map((it) => {
           const badge =
             it.label === "Mesas" && occupiedCount > 0
               ? occupiedCount
@@ -250,22 +413,33 @@ export default function Layout() {
                 {badge !== null && (
                   <span
                     className={cn(
-                      "absolute -top-1.5 -right-2.5 text-[9px] font-bold rounded-full px-1 min-w-[16px] h-4 flex items-center justify-center leading-none tabular-nums",
-                      kdsHot
-                        ? "bg-amber-500 text-slate-950"
-                        : "bg-slate-700 text-slate-100",
+                      "absolute -top-1.5 -right-2 text-[9px] font-bold rounded-full min-w-[15px] h-[15px] px-1 flex items-center justify-center leading-none",
+                      kdsHot ? "bg-amber-500 text-slate-950" : "bg-slate-700 text-slate-100",
                     )}
                   >
                     {badge > 99 ? "99+" : badge}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] truncate max-w-full leading-tight">
-                {it.label}
-              </span>
+              <span className="text-[10px] font-medium truncate max-w-full">{it.label}</span>
             </NavLink>
           );
         })}
+        {useMoreDrawer && (
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((v) => !v)}
+            className={cn(
+              "flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg transition",
+              mobileMoreOpen || isDrawerRouteActive
+                ? "text-amber-400"
+                : "text-slate-400 hover:text-white",
+            )}
+          >
+            <MoreHorizontal className="w-5 h-5" />
+            <span className="text-[10px] font-medium">Más</span>
+          </button>
+        )}
       </nav>
     </div>
   );

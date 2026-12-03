@@ -13,17 +13,36 @@ const Ctx = createContext<SocketContextValue>({
   subscribe: () => () => {},
 });
 
-export function SocketProvider({ token, children }: { token: string | null; children: ReactNode }) {
+export function SocketProvider({
+  token,
+  branchId,
+  children,
+}: {
+  token: string | null;
+  branchId: string | null;
+  children: ReactNode;
+}) {
   const socketRef = useRef<Socket | null>(null);
+  const initialBranchRef = useRef<string | null>(branchId);
   const handlersRef = useRef<Map<string, Set<(p: unknown) => void>>>(new Map());
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     if (!token) return;
-    const socket = io("/", { auth: { token }, transports: ["websocket", "polling"], reconnection: true });
+    initialBranchRef.current = branchId;
+    const socket = io("/", {
+      auth: { token, ...(branchId ? { branchId } : {}) },
+      transports: ["websocket", "polling"],
+      reconnection: true,
+    });
     socketRef.current = socket;
 
-    socket.on("connect", () => setConnected(true));
+    socket.on("connect", () => {
+      setConnected(true);
+      if (initialBranchRef.current) {
+        socket.emit("branch:switch", { branchId: initialBranchRef.current });
+      }
+    });
     socket.on("disconnect", () => setConnected(false));
     socket.on("reconnect", () => setConnected(true));
 
@@ -41,6 +60,13 @@ export function SocketProvider({ token, children }: { token: string | null; chil
       setConnected(false);
     };
   }, [token]);
+
+  useEffect(() => {
+    initialBranchRef.current = branchId;
+    if (socketRef.current && socketRef.current.connected && branchId) {
+      socketRef.current.emit("branch:switch", { branchId });
+    }
+  }, [branchId]);
 
   const subscribe = useCallback((event: string, handler: (payload: unknown) => void) => {
     if (!handlersRef.current.has(event)) handlersRef.current.set(event, new Set());

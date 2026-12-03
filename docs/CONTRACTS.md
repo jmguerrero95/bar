@@ -1,4 +1,4 @@
-# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v1.0.0)
+# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v1.5.0)
 
 All shared Zod schemas, TypeScript types, enums, and Socket.io event name constants live in `packages/shared` (`@app/shared`) and are imported by both `apps/api` and `apps/web`.
 
@@ -6,7 +6,7 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 
 * **Base URL:** `/api` (proxied by Nginx to `apps/api:3000`).
 * **Authentication:** `Authorization: Bearer <jwt_token>` header on all endpoints except `/api/health`, `/api/auth/login`, and `/api/platform/login`.
-* **Tenant Isolation:** `tenantId` is **NEVER** accepted in request body or query params. It is always extracted from `req.user.tenantId` after verifying the JWT and active `User`/`Tenant` status in PostgreSQL (`JwtStrategy`). Suspended tenants receive `403`.
+* **Tenant & Branch Isolation:** `tenantId` is **NEVER** accepted in request body or query params (extracted from `req.user.tenantId` in `JwtStrategy`). Operational endpoints use `BranchGuard`, reading `X-Branch-Id` header (or `?branchId=` query fallback), validating `User.allBranches` or `UserBranch` access and resolving `@CurrentBranch()`.
 * **Platform Super-Admin Auth:** `/api/platform/*` (except `/login`) requires a JWT signed with `isPlatformAdmin: true` and `role: "SUPER_ADMIN"` validated by `SuperAdminGuard`.
 * **Rate Limiting:** Global throttler (`120 req / 60s`), tightened to `5 req / 60s` on `/api/auth/login`, `/api/auth/verify-pin`, `/api/orders/:id/items/:itemId/void`, `/api/orders/:id/discount`, and `/api/platform/login`.
 * **Currency Format:** All money fields end in `Cop` and are integers (e.g., `12000` for `$ 12.000`).
@@ -119,31 +119,66 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `PATCH` | `/api/platform/tenants/:id` | `SUPER_ADMIN` | `{ name?, status?, planType?, maxDevices?, maxStations?, subscriptionEndsAt?, features? }` | Updates tenant config; setting `status: "SUSPENDED"` immediately disconnects all tenant sockets. |
 | `POST` | `/api/platform/tenants/:id/reset-owner-credentials` | `SUPER_ADMIN` | `{ password?, pin? }` | Updates password and/or PIN of the earliest active `OWNER` of that tenant. |
 
+### 2.13. Branches, Cash Registers & Stations (`src/core/branches`)
+| Method | Endpoint | Roles | Request Body | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/branches` | All | — | Accessible active branches for current user. |
+| `GET` | `/api/branches/manage` | `OWNER` (`allBranches`) | — | `{ maxBranches, branches }` with counts & open shift count. |
+| `POST` | `/api/branches` | `OWNER` (`allBranches`) | `{ name, code, city, address?, phone? }` | Enforces `Tenant.maxBranches`; provisions default register, `BAR` & `KITCHEN` stations, 6 tables, and `BranchProduct` entries. |
+| `PATCH` | `/api/branches/:id` | `OWNER` (`allBranches`) | `{ name?, city?, address?, phone?, isActive? }` | Updates branch; blocks deactivating with open shifts or last active branch. |
+| `GET` / `POST` / `PATCH` | `/api/registers` (`/:id`) | All (`GET`), `OWNER` | `{ name?, isActive? }` | Manages cash registers in current branch (blocks deactivating open/last register). |
+| `GET` / `POST` / `PATCH` | `/api/stations` (`/:id`) | All (`GET`), `OWNER` | `{ name?, key?, sortOrder?, isActive? }` | Manages KDS stations in current branch (blocks deactivating last active station). |
+| `GET` | `/api/shifts/active` | All | — | Returns `{ shifts, registers }` for all open shifts and active registers in the branch. |
+| `PATCH` | `/api/catalog/products/:id/branch` | `OWNER` | `{ priceCopOverride?, stock?, minStock?, isActive?, stationId? }` | Updates branch-specific catalog price override, stock, and availability. |
+
+### 2.14. Thermal Printers & Jobs (`src/core/printing`)
+| Method | Endpoint | Roles | Request Body | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/printers` | All | — | `{ agentOnline, printers, recentJobs }`. |
+| `POST` / `PATCH` / `DELETE` | `/api/printers` (`/:id`) | `OWNER` | `{ name, type, host?, port?, widthMm?, role, stationId?, openCashDrawer?, isActive? }` | Manages printers (`NETWORK`, `USB`, `BROWSER`). |
+| `POST` | `/api/branches/:id/print-agent-token` | `OWNER` | — | Generates one-time SHA-256 hashed agent token (`{ branchId, branchName, token }`). |
+| `POST` | `/api/printers/:id/test` | `OWNER` | — | Enqueues `TEST` print job to online agent. |
+| `POST` | `/api/printing/precheck/:orderId` | `OWNER`, `CASHIER`, `WAITER` | — | Dispatches `PRECHECK` job to active `CASHIER` thermal printer. |
+| `POST` | `/api/printing/receipt/:orderId` | `OWNER`, `CASHIER` | — | Dispatches `RECEIPT` job (with cash drawer pulse if enabled). |
+| `POST` | `/api/printing/z-report/:shiftId` | `OWNER` | — | Dispatches `Z_REPORT` closing summary for closed shift. |
+
+### 2.15. Historical Reports & National HQ (`src/modules/reports`, `src/modules/hq`)
+| Method | Endpoint | Roles | Query Params | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/reports/overview` | `OWNER` | `?from=&to=&branchId=&cashRegisterId=` | `{ range, kpis, dailySeries, byMethod, byCategory, topProducts }` (`branchId=ALL` requires `allBranches`). |
+| `GET` | `/api/reports/staff` | `OWNER` | `?from=&to=&branchId=` | Per-staff orders, `netSalesCop`, `tipsCop`, `avgTicketCop`, `voidsRequestedCount`, `voidRatePct`. |
+| `GET` | `/api/reports/export` | `OWNER` | `?format=xlsx\|csv&dataset=sales\|shifts\|staff\|voids&from=&to=&branchId=&cashRegisterId=` | Streams `.xlsx` (ExcelJS) or UTF-8 BOM `.csv` attachment. |
+| `GET` | `/api/hq/overview` | `OWNER` (`allBranches`) | `?from=&to=&city=` | National `{ range, cities, kpis, branches, alerts }` across all active branches. |
+
 ---
 
 ## 3. Socket.io Real-Time Contracts
 
 ### Connection & Room Isolation
 * **Endpoint:** `/socket.io` (proxied by Nginx with WebSocket Upgrade headers).
-* **Auth:** Client sends JWT in handshake: `io("/", { auth: { token } })` (or `Authorization` header).
-* **Room Joining:** On successful JWT verification (and active user + non-suspended tenant), server automatically joins socket to room `tenant:${user.tenantId}`.
-* **Client Reconnection:** Frontend enables automatic reconnection and re-fetches active state on `reconnect` event to prevent stale UI after Wi-Fi drops.
+* **Auth:** Client sends JWT + optional `branchId` in handshake: `io("/", { auth: { token, branchId } })`. Client emits `"branch:switch"` `{ branchId }` to move between authorized branch rooms.
+* **Room Joining:** Server joins sockets to `tenant:${tenantId}`, `tenant:${tenantId}:branch:${branchId}` (when branch access is verified), and `tenant:${tenantId}:hq` (when `role === "OWNER" && allBranches`).
+* **Print Agent Namespace (`/print-agent`):** Authenticates via `{ branchId, token }`, joins branch agent room, receives `"print:job"`, and acknowledges `"print:ack"` `{ jobId, status: "PRINTED" | "FAILED", error? }`. Server emits `"printer:status"` and `"print:ack"` to branch room.
+* **Client Reconnection:** Frontend enables automatic reconnection and re-fetches active state on `reconnect` event.
 
 ### Event Constants (`packages/shared/src/socket-events.ts`)
 
 | Event Name | Direction | Payload | Triggered When |
 | :--- | :--- | :--- | :--- |
-| `table:updated` | Server $\rightarrow$ Client | `{ tableId: string, status: TableStatus, orderId: string \| null, totalCop: number }` | Table created/updated/opened/moved/merged/set to `PAYING`/freed. |
-| `order:updated` | Server $\rightarrow$ Client | `{ orderId: string, tableId: string \| null, totalCop: number, paidCop: number, status: OrderStatus }` | Order created, round added, tip/discount/split/void applied, cancelled, or payment registered. |
-| `kds:round_created` | Server $\rightarrow$ Client | `{ orderId: string, orderNumber: number, tableName: string, waiterName: string, roundNumber: number, items: KdsItemDto[], sentAt: string }` | New round submitted with `sendToKds` items. Triggers KDS sound alert. |
-| `kds:item_ready` | Server $\rightarrow$ Client | `{ orderId: string, tableName: string, waiterId: string, roundNumber: number, itemIds: string[] }` | Bartender marks item/round ready. Triggers toast + vibration on Waiter's phone. |
-| `void:created` | Server $\rightarrow$ Client | `{ voidLogId: string, tableName: string, productName: string, amountCop: number, reason: string, requestedByName: string, authorizedByName: string, createdAt: string }` | Item voided with Admin PIN. Updates Owner Dashboard live feed. |
-| `shift:updated` | Server $\rightarrow$ Client | `{ shiftId: string, status: CashShiftStatus }` | Cash shift opened, movement logged, or shift closed. |
+| `table:updated` | Server $\rightarrow$ Client (Branch) | `{ tableId, status, orderId, totalCop }` | Table created/updated/opened/moved/merged/set to `PAYING`/freed. |
+| `order:updated` | Server $\rightarrow$ Client (Branch) | `{ orderId, tableId, totalCop, paidCop, status }` | Order created, round added, tip/discount/split/void applied, cancelled, or payment registered. |
+| `kds:round_created` | Server $\rightarrow$ Client (Branch) | `{ orderId, orderNumber, tableName, waiterName, roundNumber, stationId, stationName, items, sentAt }` | New round submitted with `sendToKds` items. |
+| `kds:item_ready` | Server $\rightarrow$ Client (Branch) | `{ orderId, tableName, waiterId, roundNumber, itemIds }` | Station marks item/round ready. |
+| `void:created` | Server $\rightarrow$ Client (Branch) | `{ voidLogId, tableName, productName, amountCop, reason, requestedByName, authorizedByName, createdAt }` | Item voided with Admin PIN. |
+| `shift:updated` | Server $\rightarrow$ Client (Branch) | `{ shiftId, cashRegisterId, status }` | Cash shift opened, movement logged, or shift closed. |
+| `printer:status` | Server $\rightarrow$ Client (Branch) | `{ branchId, online }` | Print agent connects or disconnects. |
+| `print:ack` | Server $\rightarrow$ Client (Branch) | `{ jobId, status, error? }` | Print job succeeds or fails on local agent. |
+| `hq:alert` | Server $\rightarrow$ Client (HQ) | `{ type, branchId, ... }` | Void created or negative shift shortage closed. |
 
 ---
 
 ## 4. `packages/shared` Mandatory Exports
-1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`.
-2. **Zod Request Schemas & DTOs:** `auth`, `catalog`, `orders`, `payments`, `platform`, `shifts`, `tables`, `users`.
+1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`.
+2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `orders`, `payments`, `platform`, `printers`, `reports`, `shifts`, `tables`, `users`.
 3. **Socket Constants:** `SOCKET_EVENTS` and `SocketEventName`.
 4. **Utilities & DTO Interfaces:** `formatCop(amount: number): string`, `KdsItemDto`, `TableSummaryDto`.

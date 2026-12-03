@@ -1,10 +1,19 @@
 import type { UserRole } from "@app/shared";
 
+export interface TeamBranchRef {
+  id: string;
+  name: string;
+  code: string;
+  city: string;
+}
+
 export interface TeamMember {
   id: string;
   name: string;
   username: string;
   role: string;
+  allBranches: boolean;
+  branches?: TeamBranchRef[];
   isActive: boolean;
   hasPin: boolean;
   createdAt: string;
@@ -40,6 +49,8 @@ export interface CreateUserPayload {
   password: string;
   role: UserRole;
   pin?: string;
+  allBranches?: boolean;
+  branchIds?: string[];
 }
 
 export interface UpdateUserPayload {
@@ -48,6 +59,8 @@ export interface UpdateUserPayload {
   isActive?: boolean;
   password?: string;
   pin?: string | null;
+  allBranches?: boolean;
+  branchIds?: string[];
 }
 
 export const DEFAULT_ZONES = ["Salón Principal", "Barra", "Terraza", "VIP"];

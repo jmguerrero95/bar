@@ -199,11 +199,7 @@ export default function TableMapPage() {
           {(["ALL", "FREE", "OCCUPIED"] as const).map((f) => {
             const count =
               f === "ALL" ? tables.length : f === "FREE" ? tables.filter((t) => t.status === "FREE").length : tables.filter((t) => t.status !== "FREE").length;
-            if (loading) {
-    return <PageLoader variant="grid" />;
-  }
-
-  return (
+            return (
               <button
                 key={f}
                 onClick={() => setFilter(f)}

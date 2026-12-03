@@ -1,14 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import api from "./api";
+import api, { setApiBranchId } from "./api";
+
+export interface UserBranchSummary {
+  id: string;
+  name: string;
+  code: string;
+  city: string;
+  isActive: boolean;
+}
 
 export interface AuthUser {
   id: string;
   name: string;
   username: string;
   role: string;
+  allBranches: boolean;
   tenantId: string;
   tenantName: string;
+  branches: UserBranchSummary[];
+  defaultBranchId: string | null;
 }
 
 interface AuthContextValue {
@@ -16,9 +27,24 @@ interface AuthContextValue {
   token: string | null;
   login: (token: string, user: AuthUser) => void;
   logout: () => void;
+  refreshMe: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function normalizeUser(raw: Partial<AuthUser>): AuthUser {
+  return {
+    id: raw.id ?? "",
+    name: raw.name ?? "",
+    username: raw.username ?? "",
+    role: raw.role ?? "WAITER",
+    allBranches: Boolean(raw.allBranches),
+    tenantId: raw.tenantId ?? "",
+    tenantName: raw.tenantName ?? "",
+    branches: Array.isArray(raw.branches) ? raw.branches : [],
+    defaultBranchId: raw.defaultBranchId ?? null,
+  };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem("token"));
@@ -26,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const raw = localStorage.getItem("user");
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as AuthUser;
+      return normalizeUser(JSON.parse(raw) as Partial<AuthUser>);
     } catch {
       localStorage.removeItem("user");
       return null;
@@ -44,11 +70,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const login = useCallback((t: string, u: AuthUser) => {
+    const normalized = normalizeUser(u);
+    const saved = localStorage.getItem(`activeBranchId:${normalized.tenantId}`);
+    const validSaved = normalized.branches.some((b) => b.id === saved) ? saved : null;
+    const initialBranchId =
+      validSaved ?? normalized.defaultBranchId ?? normalized.branches[0]?.id ?? null;
+    setApiBranchId(initialBranchId);
     setToken(t);
-    setUser(u);
+    setUser(normalized);
   }, []);
 
   const logout = useCallback(() => {
+    setApiBranchId(null);
     setToken(null);
     setUser(null);
   }, []);
@@ -60,7 +93,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("auth:expired", handleExpired);
   }, [logout]);
 
-  // Re-sync the stored user (role, name, tenant) with the server on startup.
+  const refreshMe = useCallback(async () => {
+    if (!localStorage.getItem("token")) return;
+    const res = await api.get("/auth/me");
+    setUser(normalizeUser(res.data as Partial<AuthUser>));
+  }, []);
+
+  // Re-sync the stored user (role, name, tenant, branches) with the server on startup.
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -68,22 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .get("/auth/me")
       .then((res) => {
         if (cancelled) return;
-        const data = res.data as {
-          id: string;
-          name: string;
-          username: string;
-          role: string;
-          tenantId: string;
-          tenantName: string;
-        };
-        setUser({
-          id: data.id,
-          name: data.name,
-          username: data.username,
-          role: data.role,
-          tenantId: data.tenantId,
-          tenantName: data.tenantName,
-        });
+        setUser(normalizeUser(res.data as Partial<AuthUser>));
       })
       .catch(() => {
         // The api interceptor already cleared the session on 401/403.
@@ -94,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout }}>
+    <AuthContext.Provider value={{ user, token, login, logout, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

@@ -17,9 +17,9 @@ export class TablesService {
     private readonly audit: AuditService,
   ) {}
 
-  async findAll(tenantId: string) {
+  async findAll(tenantId: string, branchId: string) {
     const tables = await this.prisma.table.findMany({
-      where: { tenantId, isActive: true },
+      where: { tenantId, branchId, isActive: true },
       orderBy: [{ zone: "asc" }, { number: "asc" }],
       include: {
         orders: {
@@ -54,9 +54,9 @@ export class TablesService {
     });
   }
 
-  async manage(tenantId: string) {
+  async manage(tenantId: string, branchId: string) {
     const tables = await this.prisma.table.findMany({
-      where: { tenantId },
+      where: { tenantId, branchId },
       orderBy: [{ zone: "asc" }, { number: "asc" }],
       include: {
         orders: {
@@ -84,17 +84,23 @@ export class TablesService {
     });
   }
 
-  async create(tenantId: string, userId: string, dto: CreateTableDto) {
+  async create(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    dto: CreateTableDto,
+  ) {
     const existing = await this.prisma.table.findUnique({
-      where: { tenantId_number: { tenantId, number: dto.number } },
+      where: { branchId_number: { branchId, number: dto.number } },
     });
     if (existing) {
-      throw new ConflictException("Ya existe una mesa con ese número");
+      throw new ConflictException("Ya existe una mesa con ese número en esta sede");
     }
 
     const table = await this.prisma.table.create({
       data: {
         tenantId,
+        branchId,
         name: dto.name,
         number: dto.number,
         capacity: dto.capacity,
@@ -102,7 +108,7 @@ export class TablesService {
       },
     });
 
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
       tableId: table.id,
       status: table.status,
       orderId: null,
@@ -111,6 +117,7 @@ export class TablesService {
 
     await this.audit.log({
       tenantId,
+      branchId,
       userId,
       action: "TABLE_CREATED",
       entity: "Table",
@@ -126,27 +133,35 @@ export class TablesService {
     return table;
   }
 
-  async update(tenantId: string, userId: string, id: string, dto: UpdateTableDto) {
+  async update(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    id: string,
+    dto: UpdateTableDto,
+  ) {
     const existing = await this.prisma.table.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, branchId },
     });
     if (!existing) throw new NotFoundException("Mesa no encontrada");
 
     if (dto.number !== undefined && dto.number !== existing.number) {
       const duplicate = await this.prisma.table.findUnique({
-        where: { tenantId_number: { tenantId, number: dto.number } },
+        where: { branchId_number: { branchId, number: dto.number } },
       });
       if (duplicate) {
-        throw new ConflictException("Ya existe una mesa con ese número");
+        throw new ConflictException("Ya existe una mesa con ese número en esta sede");
       }
     }
 
     if (dto.isActive === false) {
       const openOrder = await this.prisma.order.findFirst({
-        where: { tenantId, tableId: id, status: "OPEN" },
+        where: { tenantId, branchId, tableId: id, status: "OPEN" },
       });
       if (openOrder) {
-        throw new ConflictException("No puedes desactivar una mesa con comanda abierta");
+        throw new ConflictException(
+          "No puedes desactivar una mesa con comanda abierta",
+        );
       }
     }
 
@@ -162,9 +177,9 @@ export class TablesService {
     });
 
     const openOrder = await this.prisma.order.findFirst({
-      where: { tenantId, tableId: updated.id, status: "OPEN" },
+      where: { tenantId, branchId, tableId: updated.id, status: "OPEN" },
     });
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
       tableId: updated.id,
       status: updated.status,
       orderId: openOrder?.id ?? null,
@@ -180,6 +195,7 @@ export class TablesService {
 
     await this.audit.log({
       tenantId,
+      branchId,
       userId,
       action,
       entity: "Table",
@@ -196,13 +212,20 @@ export class TablesService {
     return updated;
   }
 
-  async updateStatus(tenantId: string, id: string, dto: UpdateTableStatusDto) {
-    const table = await this.prisma.table.findFirst({ where: { id, tenantId } });
+  async updateStatus(
+    tenantId: string,
+    branchId: string,
+    id: string,
+    dto: UpdateTableStatusDto,
+  ) {
+    const table = await this.prisma.table.findFirst({
+      where: { id, tenantId, branchId },
+    });
     if (!table) throw new NotFoundException("Mesa no encontrada");
 
     if ((dto.status as string) === "FREE") {
       const openOrder = await this.prisma.order.findFirst({
-        where: { tenantId, tableId: id, status: "OPEN" },
+        where: { tenantId, branchId, tableId: id, status: "OPEN" },
       });
       if (openOrder) throw new ConflictException("La mesa tiene una comanda abierta");
     }
@@ -212,9 +235,9 @@ export class TablesService {
       data: { status: dto.status },
     });
     const order = await this.prisma.order.findFirst({
-      where: { tenantId, tableId: id, status: "OPEN" },
+      where: { tenantId, branchId, tableId: id, status: "OPEN" },
     });
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.TABLE_UPDATED, {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
       tableId: updated.id,
       status: updated.status,
       orderId: order?.id ?? null,

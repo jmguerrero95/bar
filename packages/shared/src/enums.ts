@@ -40,6 +40,28 @@ export const PlanTypeValues = ["SMALL", "MEDIUM", "LARGE"] as const;
 export const PlanTypeSchema = z.enum(PlanTypeValues);
 export type PlanType = z.infer<typeof PlanTypeSchema>;
 
+export const PrinterTypeValues = ["NETWORK", "USB", "BROWSER"] as const;
+export const PrinterTypeSchema = z.enum(PrinterTypeValues);
+export type PrinterType = z.infer<typeof PrinterTypeSchema>;
+
+export const PrinterRoleValues = ["CASHIER", "STATION"] as const;
+export const PrinterRoleSchema = z.enum(PrinterRoleValues);
+export type PrinterRole = z.infer<typeof PrinterRoleSchema>;
+
+export const PrintJobKindValues = [
+  "STATION_TICKET",
+  "PRECHECK",
+  "RECEIPT",
+  "Z_REPORT",
+  "TEST",
+] as const;
+export const PrintJobKindSchema = z.enum(PrintJobKindValues);
+export type PrintJobKind = z.infer<typeof PrintJobKindSchema>;
+
+export const PrintJobStatusValues = ["PENDING", "SENT", "PRINTED", "FAILED"] as const;
+export const PrintJobStatusSchema = z.enum(PrintJobStatusValues);
+export type PrintJobStatus = z.infer<typeof PrintJobStatusSchema>;
+
 // Convenience const objects (matching Prisma enum style)
 export const UserRole = {
   OWNER: "OWNER",
@@ -87,4 +109,30 @@ export const CashShiftStatus = {
 export const CashMovementType = {
   EXPENSE: "EXPENSE",
   INCOME: "INCOME",
+} as const;
+
+export const PrinterType = {
+  NETWORK: "NETWORK",
+  USB: "USB",
+  BROWSER: "BROWSER",
+} as const;
+
+export const PrinterRole = {
+  CASHIER: "CASHIER",
+  STATION: "STATION",
+} as const;
+
+export const PrintJobKind = {
+  STATION_TICKET: "STATION_TICKET",
+  PRECHECK: "PRECHECK",
+  RECEIPT: "RECEIPT",
+  Z_REPORT: "Z_REPORT",
+  TEST: "TEST",
+} as const;
+
+export const PrintJobStatus = {
+  PENDING: "PENDING",
+  SENT: "SENT",
+  PRINTED: "PRINTED",
+  FAILED: "FAILED",
 } as const;

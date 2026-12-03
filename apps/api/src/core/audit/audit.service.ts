@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 
 export interface AuditLogInput {
   tenantId: string;
+  branchId?: string | null;
   userId?: string | null;
   action: string;
   entity: string;
@@ -24,6 +25,7 @@ export class AuditService {
       await this.prisma.auditLog.create({
         data: {
           tenantId: input.tenantId,
+          branchId: input.branchId ?? null,
           userId: input.userId ?? null,
           action: input.action,
           entity: input.entity,
@@ -36,13 +38,17 @@ export class AuditService {
     }
   }
 
-  async findRecent(tenantId: string, limit = 50) {
+  async findRecent(tenantId: string, branchId?: string | null, limit = 50) {
     return this.prisma.auditLog.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(branchId ? { OR: [{ branchId }, { branchId: null }] } : {}),
+      },
       orderBy: { createdAt: "desc" },
       take: limit,
       include: {
         user: { select: { name: true, role: true } },
+        branch: { select: { id: true, name: true } },
       },
     });
   }

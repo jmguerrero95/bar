@@ -1,10 +1,10 @@
-# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v1.0.0)
+# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v1.5.0)
 
 ## 1. Roles & Permissions Matrix
 
 | Role | Allowed Actions | Restricted Actions |
 | :--- | :--- | :--- |
-| **OWNER** | Full tenant access: Owner Dashboard, all floor/bar actions, KDS view, open/close shifts, authorize voids and discounts with Admin PIN, view shift discrepancies, manage catalog/categories/stock, manage team (`Users`), manage tables & zones (`Tables`), and inspect `AuditLog`. | Cannot access Platform Super-Admin console (`/admin`). |
+| **OWNER** | Full tenant access within assigned branches (`allBranches` grants access to all branches + `/hq` + `/settings` Branches tab): Owner Dashboard, Reports (`/reports`) with Excel/CSV export, HQ Console (`/hq`), all floor/bar actions, KDS view, open/close shifts across registers, authorize voids and discounts with Admin PIN, view shift discrepancies, manage catalog/local overrides/stock, manage team (`Users` + branch access), tables, registers, KDS stations, thermal printers, and inspect `AuditLog`. | Cannot access Platform Super-Admin console (`/admin`). Cannot access `/hq` or branch management if `allBranches === false`. |
 | **CASHIER** | Open/close cash shifts (blind close), register petty cash (`CashMovement`), take orders, process mixed payments, update voluntary tips, split/merge/move/cancel empty orders, view pre-checks (WhatsApp/copy/80mm print), request voids/discounts with Owner PIN. | **Cannot** see expected cash totals or discrepancies before or after closing shift. **Cannot** void items or apply discounts without Owner PIN. **Cannot** view Owner Dashboard, shift history, catalog admin, or settings. |
 | **WAITER** | View table map & zones, open tables or quick bar orders, add rounds (`OrderItem`), move/merge/split/cancel empty orders, update voluntary tips, request voids/discounts with Owner PIN, view digital pre-check & WhatsApp/print, receive KDS "Ready" notifications. | **Cannot** process payments (`POST /orders/:id/payments` is `OWNER`/`CASHIER` only). **Cannot** void items or apply discounts without Owner PIN. **Cannot** access Cash Shifts, Dashboard, Catalog admin, or Settings. |
 | **BARTENDER** | View Bar KDS screen, mark items or rounds `READY`. | **Cannot** access tables, orders, payments, cash shifts, catalog admin, settings, or Owner Dashboard. |
@@ -106,20 +106,28 @@ Accessible only by `OWNER`:
 
 ### 2.9. Platform Super-Admin Console (`/admin`)
 - Authenticated via `SUPER_ADMIN_USERNAME` and `SUPER_ADMIN_PASSWORD` env vars (constant-time SHA-256 comparison; blocked in `NODE_ENV=production` if password is missing, shorter than 12 chars, or uses the default placeholder).
-- Manages multi-tenant lifecycle: create tenant (optional default 8 tables + 2 bars + template catalog), edit plan/limits/subscription/status/features, reset owner password/PIN, and immediately disconnect all tenant Socket.io connections upon setting `status = SUSPENDED`.
+- Manages multi-tenant lifecycle: create tenant (optional default 8 tables + 2 bars + template catalog, plus `"Sede Principal"`, `"Caja Principal"`, `"Barra Principal"`, `"Cocina"`), edit plan/limits (`maxBranches`, `maxDevices`, `maxStations`)/subscription/status/features, reset owner password/PIN, and immediately disconnect all tenant Socket.io connections upon setting `status = SUSPENDED`.
+
+### 2.10. Multi-Branch, Multi-Register & Multi-Station Architecture (v1.5.0)
+- **Strict `(tenantId, branchId)` Isolation:** All operational requests carry `X-Branch-Id` (or `?branchId=`), validated by `BranchGuard` against `User.allBranches` or `UserBranch`. Cross-branch ID access is rejected with `403`.
+- **Progressive Complexity UI:** Single-branch tenants do NOT see the branch selector or `/hq`; single-register branches auto-select their register without prompts; single-station branches auto-display their KDS without station tabs.
+- **Multi-Register Shifts:** Multiple `CashRegister`s per branch can operate simultaneous `OPEN` `CashShift`s. Open-order closing checks block only when closing the **last** `OPEN` shift of the branch. `CashShift.grossPaymentsCop` persists exact collected payments (`CASH + NEQUI + CARD + OTHER`) at close.
+- **Multi-Station KDS & Catalog Overrides:** Products define `stationKey` (`BAR`, `KITCHEN`, etc.), routed to matching active `Station` per branch on item submission. `BranchProduct` stores per-branch stock, `minStock`, `isActive`, `stationId`, and optional `priceCopOverride`.
+- **Thermal Printing Engine (`apps/print-agent`):** `/print-agent` Socket.io namespace authenticates per-branch hashed tokens (`SHA-256`), checks `isAgentOnline(branchId)`, dispatches ESC/POS `STATION_TICKET`, `PRECHECK`, `RECEIPT`, `Z_REPORT`, and `TEST` jobs to LAN printers (`TCP 9100`) with `DRY_RUN=true` preview mode and cash drawer pulse (`ESC p`).
+- **Historical Reports & National HQ:** `/reports` aggregates multi-day sales/staff/voids/shifts with `.xlsx` (`exceljs`) and UTF-8 BOM `.csv` export; `/hq` consolidates active branches with live `hq:alert` feeds for `OWNER`s with `allBranches`.
+- **Subdomain Login Detection:** `LoginPage` extracts `{slug}` from non-reserved multi-label hostnames (`{slug}.domain.com`) while ignoring `localhost`, IPs, `*.ts.net`, `www`, `app`, `admin`, `api`.
 
 ---
 
 ## 3. Seed Data (Colombian Bar Demo)
-`apps/api/prisma/seed.ts` provisions `"La 33 Tomadero"` (`slug: "la-33"`, `status: ACTIVE`, `planType: MEDIUM`):
-- **Users (password: `123456`):** `admin` (`OWNER`, PIN `1234`), `caja1` (`CASHIER`), `mesero1` (`WAITER`), `barra1` (`BARTENDER`).
+`apps/api/prisma/seed.ts` provisions `"La 33 Tomadero"` (`slug: "la-33"`, `status: ACTIVE`, `planType: MEDIUM`) with `"Sede Principal"`, `"Caja Principal"`, stations `"Barra Principal"` (`BAR`) and `"Cocina"` (`KITCHEN`), and idempotent backfill:
+- **Users (password: `123456`):** `admin` (`OWNER`, `allBranches: true`, PIN `1234`), `caja1` (`CASHIER`), `mesero1` (`WAITER`), `barra1` (`BARTENDER`).
 - **Tables:** `Mesa 1`–`Mesa 10` (`Salón Principal`), `Barra 1`–`Barra 2` (`Barra`).
-- **Categories & Products (COP):** Cervezas, Cubetas, Botellas, Tragos (`trackInventory: false, sendToKds: false`), and Snacks.
+- **Categories & Products (COP):** Cervezas, Cubetas, Botellas, Tragos (`trackInventory: false, sendToKds: false`), and Snacks (including `"Picada Pequeña"` assigned to `KITCHEN`).
 
 ---
 
 ## 4. Strictly Out of Scope
-- DIAN electronic invoicing, tax calculations (IVA/ICO), or accounting exports.
+- DIAN electronic invoicing, tax calculations (IVA/ICO), or accounting software integrations.
 - Cocktail recipes / ml-oz ingredient deductions.
-- Native Bluetooth/USB/Wi-Fi thermal printer drivers (browser `@media print` 80mm CSS is supported).
 - Online payment gateways (Wompi, Bold, Stripe).

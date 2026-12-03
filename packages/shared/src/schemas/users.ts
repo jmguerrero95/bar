@@ -16,6 +16,8 @@ export const CreateUserSchema = z.object({
   password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
   role: UserRoleSchema,
   pin: PinSchema.optional(),
+  allBranches: z.boolean().optional(),
+  branchIds: z.array(z.string().min(1)).optional(),
 });
 export type CreateUserDto = z.infer<typeof CreateUserSchema>;
 
@@ -25,5 +27,7 @@ export const UpdateUserSchema = z.object({
   isActive: z.boolean().optional(),
   password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres").optional(),
   pin: PinSchema.nullable().optional(),
+  allBranches: z.boolean().optional(),
+  branchIds: z.array(z.string().min(1)).optional(),
 });
 export type UpdateUserDto = z.infer<typeof UpdateUserSchema>;

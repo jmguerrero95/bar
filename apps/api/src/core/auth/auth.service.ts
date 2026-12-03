@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, BadRequestException, ForbiddenException } from "@nestjs/common";
+import { Injectable, UnauthorizedException, ForbiddenException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../prisma/prisma.service";
 import * as bcrypt from "bcrypt";
@@ -11,12 +11,38 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
+  private async getAccessibleBranches(
+    tenantId: string,
+    userId: string,
+    allBranches: boolean,
+  ) {
+    if (allBranches) {
+      return this.prisma.branch.findMany({
+        where: { tenantId, isActive: true },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, name: true, code: true, city: true, isActive: true },
+      });
+    }
+    const assigned = await this.prisma.userBranch.findMany({
+      where: { tenantId, userId, branch: { isActive: true } },
+      orderBy: { createdAt: "asc" },
+      include: {
+        branch: {
+          select: { id: true, name: true, code: true, city: true, isActive: true },
+        },
+      },
+    });
+    return assigned.map((item) => item.branch);
+  }
+
   async login(dto: LoginDto) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { slug: dto.tenantSlug },
     });
     if (!tenant) throw new UnauthorizedException("Credenciales inválidas");
-    if (tenant.status === "SUSPENDED") throw new ForbiddenException("Establecimiento suspendido. Contacta a soporte.");
+    if (tenant.status === "SUSPENDED") {
+      throw new ForbiddenException("Establecimiento suspendido. Contacta a soporte.");
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { tenantId_username: { tenantId: tenant.id, username: dto.username } },
@@ -25,6 +51,15 @@ export class AuthService {
 
     const ok = await bcrypt.compare(dto.password, user.passwordHash);
     if (!ok) throw new UnauthorizedException("Credenciales inválidas");
+
+    const branches = await this.getAccessibleBranches(
+      user.tenantId,
+      user.id,
+      user.allBranches,
+    );
+    if (branches.length === 0) {
+      throw new ForbiddenException("Usuario sin sede activa asignada");
+    }
 
     const payload = { sub: user.id, tenantId: user.tenantId, role: user.role };
     const accessToken = await this.jwt.signAsync(payload);
@@ -35,8 +70,11 @@ export class AuthService {
         name: user.name,
         username: user.username,
         role: user.role,
+        allBranches: user.allBranches,
         tenantId: user.tenantId,
         tenantName: tenant.name,
+        branches,
+        defaultBranchId: branches[0].id,
       },
     };
   }
@@ -47,15 +85,25 @@ export class AuthService {
       include: { tenant: true },
     });
     if (!user) throw new UnauthorizedException("Usuario inválido");
+
+    const branches = await this.getAccessibleBranches(
+      user.tenantId,
+      user.id,
+      user.allBranches,
+    );
+
     return {
       id: user.id,
       name: user.name,
       username: user.username,
       role: user.role,
+      allBranches: user.allBranches,
       tenantId: user.tenantId,
       tenantName: user.tenant.name,
       tenantFeatures: user.tenant.features,
       tenantPlan: user.tenant.planType,
+      branches,
+      defaultBranchId: branches[0]?.id ?? null,
     };
   }
 

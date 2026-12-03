@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
+import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop, formatElapsed } from "../../lib/utils";
 import {
@@ -10,6 +11,7 @@ import {
   ArrowUpCircle,
   History,
   CheckCircle2,
+  Printer,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -21,6 +23,8 @@ import { toast } from "sonner";
 
 interface Shift {
   id: string;
+  cashRegisterId: string;
+  cashRegister?: { id: string; name: string } | null;
   status: string;
   baseCashCop: number;
   openedAt: string;
@@ -35,11 +39,19 @@ interface Shift {
   }[];
 }
 
+interface RegisterInfo {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
 interface ShiftHistory {
   id: string;
   closedAt: string;
   baseCashCop: number;
+  grossPaymentsCop?: number;
   tipsCop: number;
+  cashRegister?: { id: string; name: string } | null;
   openedBy?: { id: string; name: string } | null;
   closedBy?: { id: string; name: string } | null;
   expectedCashCop: number | null;
@@ -73,9 +85,14 @@ const QUICK_EXPENSES = ["Hielo", "Insumos barra", "Domicilio / Transporte", "Sen
 
 export default function ShiftsPage() {
   const { user } = useAuth();
+  const { activeBranchId } = useBranch();
   const navigate = useNavigate();
-  const [shift, setShift] = useState<Shift | null>(null);
-  const [openOrders, setOpenOrders] = useState<{ id: string; type: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number }[]>([]);
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [registers, setRegisters] = useState<RegisterInfo[]>([]);
+  const [selectedRegisterId, setSelectedRegisterId] = useState<string>("");
+  const [openOrders, setOpenOrders] = useState<
+    { id: string; type: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [baseCash, setBaseCash] = useState("0");
   const [expenseType, setExpenseType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
@@ -89,23 +106,33 @@ export default function ShiftsPage() {
   const [history, setHistory] = useState<ShiftHistory[]>([]);
   const [showConfirm, setShowConfirm] = useState(false);
   const [detailShift, setDetailShift] = useState<ShiftHistory | null>(null);
+  const [hasThermalCashierPrinter, setHasThermalCashierPrinter] = useState(false);
+  const [printingZ, setPrintingZ] = useState(false);
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
   const isOwner = user?.role === "OWNER";
 
-  async function fetchShift(showLoading = false) {
+  const fetchActive = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true);
     try {
-      const res = await api.get("/shifts/current");
-      setShift(res.data);
+      const res = await api.get("/shifts/active");
+      const data = res.data as { shifts?: Shift[]; registers?: RegisterInfo[] };
+      const nextShifts = Array.isArray(data?.shifts) ? data.shifts : [];
+      const nextRegisters = Array.isArray(data?.registers) ? data.registers : [];
+      setShifts(nextShifts);
+      setRegisters(nextRegisters);
+      setSelectedRegisterId((prev) => {
+        if (prev && nextRegisters.some((r) => r.id === prev)) return prev;
+        return nextShifts[0]?.cashRegisterId ?? nextRegisters[0]?.id ?? "";
+      });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     } finally {
       if (showLoading) setLoading(false);
     }
-  }
+  }, []);
 
-  async function fetchHistory() {
+  const fetchHistory = useCallback(async () => {
     if (!isOwner) return;
     try {
       const res = await api.get("/shifts/history?limit=20");
@@ -113,39 +140,72 @@ export default function ShiftsPage() {
     } catch {
       /* ignore */
     }
-  }
+  }, [isOwner]);
 
-  async function fetchOpenOrders() {
+  const fetchOpenOrders = useCallback(async () => {
     try {
       const res = await api.get("/orders/open");
       setOpenOrders(res.data);
     } catch {
       /* ignore */
     }
-  }
+  }, []);
 
-  function refreshAll() {
-    fetchShift();
+  const fetchPrintersStatus = useCallback(async () => {
+    try {
+      const res = await api.get("/printers");
+      const data = res.data as {
+        agentOnline?: boolean;
+        printers?: { role: string; type: string; isActive: boolean }[];
+      };
+      const hasPrinter = Boolean(
+        data.agentOnline &&
+          (data.printers ?? []).some(
+            (p) => p.isActive && p.role === "CASHIER" && p.type !== "BROWSER",
+          ),
+      );
+      setHasThermalCashierPrinter(hasPrinter);
+    } catch {
+      setHasThermalCashierPrinter(false);
+    }
+  }, []);
+
+  const refreshAll = useCallback(() => {
+    fetchActive();
     fetchOpenOrders();
     fetchHistory();
-  }
+  }, [fetchActive, fetchOpenOrders, fetchHistory]);
 
   useEffect(() => {
-    fetchShift(true);
+    fetchActive(true);
     fetchHistory();
     fetchOpenOrders();
-  }, []);
+    fetchPrintersStatus();
+  }, [activeBranchId, fetchActive, fetchHistory, fetchOpenOrders, fetchPrintersStatus]);
 
   useSocketEvent("order:updated", refreshAll);
   useSocketEvent("table:updated", refreshAll);
   useSocketEvent("shift:updated", refreshAll);
+  useSocketEvent("printer:status", fetchPrintersStatus);
   useSocketEvent("reconnect", refreshAll);
+
+  const activeRegisterShift = useMemo(
+    () => shifts.find((s) => s.cashRegisterId === selectedRegisterId) ?? null,
+    [shifts, selectedRegisterId],
+  );
+
+  const isMultiRegister = registers.length >= 2;
+  const blockedByOpenOrders =
+    openOrders.length > 0 && shifts.length <= 1;
 
   async function openShift() {
     try {
-      await api.post("/shifts/open", { baseCashCop: Number(baseCash) || 0 });
+      await api.post("/shifts/open", {
+        ...(selectedRegisterId ? { cashRegisterId: selectedRegisterId } : {}),
+        baseCashCop: Number(baseCash) || 0,
+      });
       toast.success("Turno abierto");
-      fetchShift();
+      fetchActive();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     }
@@ -159,6 +219,7 @@ export default function ShiftsPage() {
     }
     try {
       await api.post("/shifts/movements", {
+        ...(activeRegisterShift ? { cashRegisterId: activeRegisterShift.cashRegisterId } : {}),
         type: expenseType,
         amountCop: amount,
         reason: expenseReason.trim(),
@@ -166,7 +227,7 @@ export default function ShiftsPage() {
       toast.success("Movimiento registrado");
       setExpenseAmount("");
       setExpenseReason("");
-      fetchShift();
+      fetchActive();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     }
@@ -176,14 +237,19 @@ export default function ShiftsPage() {
     setShowConfirm(false);
     try {
       const res = await api.post("/shifts/close", {
+        ...(activeRegisterShift ? { cashRegisterId: activeRegisterShift.cashRegisterId } : {}),
         countedCashCop: Number(countedCash) || 0,
         countedNequiCop: Number(countedNequi) || 0,
         countedCardCop: Number(countedCard) || 0,
         notes,
       });
       setResult(res.data);
+      setCountedCash("");
+      setCountedNequi("");
+      setCountedCard("");
+      setNotes("");
       toast.success("Turno cerrado");
-      fetchShift();
+      fetchActive();
       fetchHistory();
       fetchOpenOrders();
     } catch (e) {
@@ -191,21 +257,35 @@ export default function ShiftsPage() {
     }
   }
 
+  async function printZReport(shiftId: string) {
+    setPrintingZ(true);
+    try {
+      await api.post(`/printing/z-report/${shiftId}`);
+      toast.success("Reporte Z enviado a impresora térmica");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo imprimir");
+    } finally {
+      setPrintingZ(false);
+    }
+  }
+
   if (loading) return <PageLoader variant="list" />;
 
   const declaredTotal = (Number(countedCash) || 0) + (Number(countedNequi) || 0) + (Number(countedCard) || 0);
   const detailTotalRecaudado = detailShift
-    ? Math.max(
-        0,
-        (detailShift.expectedCashCop ?? 0) -
-          detailShift.baseCashCop +
-          (detailShift.expectedNequiCop ?? 0) +
-          (detailShift.expectedCardCop ?? 0),
-      )
+    ? detailShift.grossPaymentsCop != null
+      ? detailShift.grossPaymentsCop
+      : Math.max(
+          0,
+          (detailShift.expectedCashCop ?? 0) -
+            detailShift.baseCashCop +
+            (detailShift.expectedNequiCop ?? 0) +
+            (detailShift.expectedCardCop ?? 0),
+        )
     : 0;
   const detailNetSales = Math.max(0, detailTotalRecaudado - (detailShift?.tipsCop ?? 0));
 
-  const shiftContent = !canOpen ? (
+  const openShiftCard = !canOpen ? (
     <Card className="max-w-lg mx-auto p-8 text-center space-y-3">
       <Wallet className="w-10 h-10 mx-auto text-zinc-400" />
       <div className="font-semibold">No hay turno abierto</div>
@@ -220,7 +300,9 @@ export default function ShiftsPage() {
           <Wallet className="w-5 h-5 text-amber-500" />
         </div>
         <div>
-          <h2 className="text-lg font-semibold">Abrir Turno de Caja</h2>
+          <h2 className="text-lg font-semibold">
+            Abrir Turno {isMultiRegister && registers.find((r) => r.id === selectedRegisterId)?.name ? `· ${registers.find((r) => r.id === selectedRegisterId)?.name}` : "de Caja"}
+          </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Ingresa el efectivo base</p>
         </div>
       </div>
@@ -248,40 +330,83 @@ export default function ShiftsPage() {
     </Card>
   );
 
-  const movements = shift?.cashMovements ?? [];
+  const movements = activeRegisterShift?.cashMovements ?? [];
 
   return (
     <div className="space-y-5">
-      <h1 className="text-2xl font-bold tracking-tight font-display">Turno de Caja</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight font-display">Turno de Caja</h1>
+        {isMultiRegister && (
+          <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
+            {registers.map((reg) => {
+              const isOpen = shifts.some((s) => s.cashRegisterId === reg.id);
+              const selected = selectedRegisterId === reg.id;
+              return (
+                <button
+                  key={reg.id}
+                  type="button"
+                  onClick={() => setSelectedRegisterId(reg.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition min-h-9 ${
+                    selected
+                      ? "bg-white dark:bg-zinc-700 shadow text-slate-900 dark:text-white"
+                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${isOpen ? "bg-emerald-500" : "bg-zinc-400"}`}
+                  />
+                  {reg.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Banner / sin turno */}
-      {!shift ? (
-        shiftContent
+      {!activeRegisterShift ? (
+        openShiftCard
       ) : (
         <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               Turno abierto
             </span>
+            {isMultiRegister && activeRegisterShift.cashRegister && (
+              <Badge tone="neutral">{activeRegisterShift.cashRegister.name}</Badge>
+            )}
             <div className="text-sm">
               <span className="text-zinc-500 dark:text-zinc-400">Abierto por </span>
-              <span className="font-medium">{shift.openedBy?.name ?? "—"}</span>
-              <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(shift.openedAt)}</span>
+              <span className="font-medium">{activeRegisterShift.openedBy?.name ?? "—"}</span>
+              <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(activeRegisterShift.openedAt)}</span>
             </div>
           </div>
           <div className="text-sm">
             <span className="text-zinc-500 dark:text-zinc-400">Base inicial: </span>
-            <span className="font-bold tabular-nums">{formatCop(shift.baseCashCop)}</span>
+            <span className="font-bold tabular-nums">{formatCop(activeRegisterShift.baseCashCop)}</span>
           </div>
         </Card>
       )}
 
       {result && (
         <Card className="p-4 border-emerald-500/30 bg-emerald-500/5">
-          <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
-            <CheckCircle2 className="w-5 h-5" />
-            Turno cerrado correctamente
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
+              <CheckCircle2 className="w-5 h-5" />
+              Turno cerrado correctamente
+            </div>
+            {isOwner && hasThermalCashierPrinter && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => printZReport(result.id)}
+                disabled={printingZ}
+              >
+                <Printer className="w-4 h-4" />
+                {printingZ ? "Enviando..." : "Imprimir Cierre Z"}
+              </Button>
+            )}
           </div>
           {isOwner && result.expectedCashCop != null && (
             <div className="mt-2 text-sm space-y-1">
@@ -295,7 +420,15 @@ export default function ShiftsPage() {
               </div>
               <div className="flex justify-between font-semibold">
                 <span>Diferencia</span>
-                <span className={`tabular-nums ${(result.discrepancyCashCop ?? 0) < 0 ? "text-rose-500" : (result.discrepancyCashCop ?? 0) > 0 ? "text-amber-500" : "text-emerald-500"}`}>
+                <span
+                  className={`tabular-nums ${
+                    (result.discrepancyCashCop ?? 0) < 0
+                      ? "text-rose-500"
+                      : (result.discrepancyCashCop ?? 0) > 0
+                        ? "text-amber-500"
+                        : "text-emerald-500"
+                  }`}
+                >
                   {(result.discrepancyCashCop ?? 0) > 0 ? "+" : ""}
                   {formatCop(result.discrepancyCashCop ?? 0)}
                 </span>
@@ -310,166 +443,197 @@ export default function ShiftsPage() {
         </Card>
       )}
 
-      {shift && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: petty cash */}
-        <Card className="lg:col-span-6 p-4 space-y-4">
-          <h3 className="font-semibold">Caja Menor (Salidas y Entradas)</h3>
-          <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
-            <button
-              onClick={() => setExpenseType("EXPENSE")}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${expenseType === "EXPENSE" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"}`}
-            >
-              Gasto
-            </button>
-            <button
-              onClick={() => setExpenseType("INCOME")}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${expenseType === "INCOME" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"}`}
-            >
-              Ingreso
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {QUICK_EXPENSES.map((q) => (
+      {activeRegisterShift && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: petty cash */}
+          <Card className="lg:col-span-6 p-4 space-y-4">
+            <h3 className="font-semibold">Caja Menor (Salidas y Entradas)</h3>
+            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
               <button
-                key={q}
-                onClick={() => setExpenseReason(q)}
-                className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                  expenseReason === q
-                    ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                    : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-600"
+                onClick={() => setExpenseType("EXPENSE")}
+                className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                  expenseType === "EXPENSE" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"
                 }`}
               >
-                {q}
+                Gasto
               </button>
-            ))}
-          </div>
-          <input
-            type="number"
-            value={expenseAmount}
-            onChange={(e) => setExpenseAmount(e.target.value)}
-            placeholder="Monto"
-            className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-          />
-          <input
-            value={expenseReason}
-            onChange={(e) => setExpenseReason(e.target.value)}
-            placeholder="Motivo"
-            className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
-          />
-          <Button onClick={addMovement} className="w-full" size="lg">
-            Registrar movimiento
-          </Button>
-
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
-            <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-2">
-              Movimientos del turno
+              <button
+                onClick={() => setExpenseType("INCOME")}
+                className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                  expenseType === "INCOME" ? "bg-white dark:bg-zinc-700 shadow" : "text-zinc-500"
+                }`}
+              >
+                Ingreso
+              </button>
             </div>
-            <div className="space-y-2 max-h-64 overflow-auto">
-              {movements.length === 0 && (
-                <div className="text-sm text-zinc-500 dark:text-zinc-400 py-4 text-center">
-                  Sin movimientos registrados
-                </div>
-              )}
-              {movements.map((m) => (
-                <div key={m.id} className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {m.type === "EXPENSE" ? (
-                      <ArrowDownCircle className="w-4 h-4 text-rose-500 shrink-0" />
-                    ) : (
-                      <ArrowUpCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-medium truncate">{m.reason}</div>
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {m.user?.name ?? "—"} · {new Date(m.createdAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota" })}
-                      </div>
-                    </div>
-                  </div>
-                  <div className={`font-bold tabular-nums ${m.type === "EXPENSE" ? "text-rose-500" : "text-emerald-500"}`}>
-                    {m.type === "EXPENSE" ? "-" : "+"}
-                    {formatCop(m.amountCop)}
-                  </div>
-                </div>
+            <div className="flex flex-wrap gap-2">
+              {QUICK_EXPENSES.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => setExpenseReason(q)}
+                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                    expenseReason === q
+                      ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-600"
+                  }`}
+                >
+                  {q}
+                </button>
               ))}
             </div>
-          </div>
-        </Card>
-
-        {/* Right: blind close */}
-        <Card className="lg:col-span-6 p-4 space-y-4">
-          <h3 className="font-semibold">Cierre de Caja Ciega</h3>
-          <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/5 border border-amber-500/20">
-            <EyeOff className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
-            <div className="text-xs text-zinc-600 dark:text-zinc-300">
-              Modo Caja Ciega activo: ingresa únicamente el dinero contado físicamente y en apps. Los totales esperados permanecen ocultos hasta cerrar el turno.
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Efectivo contado en caja</label>
             <input
               type="number"
-              value={countedCash}
-              onChange={(e) => setCountedCash(e.target.value)}
+              value={expenseAmount}
+              onChange={(e) => setExpenseAmount(e.target.value)}
+              placeholder="Monto"
               className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
             />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Total recibido en Nequi</label>
             <input
-              type="number"
-              value={countedNequi}
-              onChange={(e) => setCountedNequi(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Total recibido en Datáfono</label>
-            <input
-              type="number"
-              value={countedCard}
-              onChange={(e) => setCountedCard(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">Observaciones / Notas</label>
-            <input
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              value={expenseReason}
+              onChange={(e) => setExpenseReason(e.target.value)}
+              placeholder="Motivo"
               className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
             />
-          </div>
-          <div className="flex justify-between text-sm border-t border-slate-200 dark:border-slate-800 pt-3">
-            <span className="text-zinc-500 dark:text-zinc-400">Total declarado</span>
-            <span className="font-bold tabular-nums">{formatCop(declaredTotal)}</span>
-          </div>
-          {openOrders.length > 0 && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-              <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-                Hay {openOrders.length} comanda(s) abierta(s). Resuélvelas antes de cerrar:
+            <Button onClick={addMovement} className="w-full" size="lg">
+              Registrar movimiento
+            </Button>
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+              <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-2">
+                Movimientos del turno
               </div>
-              <div className="space-y-1">
-                {openOrders.map((o) => (
-                  <button
-                    key={o.id}
-                    onClick={() => navigate(`/orders/${o.id}`)}
-                    className="w-full flex items-center justify-between text-sm py-1.5 px-2 rounded-lg hover:bg-amber-500/10 transition"
+              <div className="space-y-2 max-h-64 overflow-auto">
+                {movements.length === 0 && (
+                  <div className="text-sm text-zinc-500 dark:text-zinc-400 py-4 text-center">
+                    Sin movimientos registrados
+                  </div>
+                )}
+                {movements.map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 text-sm py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0"
                   >
-                    <span>
-                      {o.type === "QUICK_BAR" ? `Barra Rápida #${o.orderNumber}` : (o.tableName ?? "Mesa")} · {formatCop(Math.max(o.totalCop - o.paidCop, 0))}
-                    </span>
-                    <span className="text-amber-600 dark:text-amber-400">→</span>
-                  </button>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {m.type === "EXPENSE" ? (
+                        <ArrowDownCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                      ) : (
+                        <ArrowUpCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{m.reason}</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {m.user?.name ?? "—"} ·{" "}
+                          {new Date(m.createdAt).toLocaleTimeString("es-CO", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: "America/Bogota",
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      className={`font-bold tabular-nums ${
+                        m.type === "EXPENSE" ? "text-rose-500" : "text-emerald-500"
+                      }`}
+                    >
+                      {m.type === "EXPENSE" ? "-" : "+"}
+                      {formatCop(m.amountCop)}
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
-          )}
-          <Button variant="danger" onClick={() => setShowConfirm(true)} className="w-full" size="lg" disabled={openOrders.length > 0}>
-            Cerrar Turno
-          </Button>
-        </Card>
-      </div>
+          </Card>
+
+          {/* Right: blind close */}
+          <Card className="lg:col-span-6 p-4 space-y-4">
+            <h3 className="font-semibold">Cierre de Caja Ciega</h3>
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/5 border border-amber-500/20">
+              <EyeOff className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
+              <div className="text-xs text-zinc-600 dark:text-zinc-300">
+                Modo Caja Ciega activo: ingresa únicamente el dinero contado físicamente y en apps. Los totales esperados permanecen ocultos hasta cerrar el turno.
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+                Efectivo contado en caja
+              </label>
+              <input
+                type="number"
+                value={countedCash}
+                onChange={(e) => setCountedCash(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+                Total recibido en Nequi
+              </label>
+              <input
+                type="number"
+                value={countedNequi}
+                onChange={(e) => setCountedNequi(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+                Total recibido en Datáfono
+              </label>
+              <input
+                type="number"
+                value={countedCard}
+                onChange={(e) => setCountedCard(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+                Observaciones / Notas
+              </label>
+              <input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
+              />
+            </div>
+            <div className="flex justify-between text-sm border-t border-slate-200 dark:border-slate-800 pt-3">
+              <span className="text-zinc-500 dark:text-zinc-400">Total declarado</span>
+              <span className="font-bold tabular-nums">{formatCop(declaredTotal)}</span>
+            </div>
+            {blockedByOpenOrders && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  Hay {openOrders.length} comanda(s) abierta(s). Resuélvelas antes de cerrar el último turno:
+                </div>
+                <div className="space-y-1">
+                  {openOrders.map((o) => (
+                    <button
+                      key={o.id}
+                      onClick={() => navigate(`/orders/${o.id}`)}
+                      className="w-full flex items-center justify-between text-sm py-1.5 px-2 rounded-lg hover:bg-amber-500/10 transition"
+                    >
+                      <span>
+                        {o.type === "QUICK_BAR" ? `Barra Rápida #${o.orderNumber}` : (o.tableName ?? "Mesa")} ·{" "}
+                        {formatCop(Math.max(o.totalCop - o.paidCop, 0))}
+                      </span>
+                      <span className="text-amber-600 dark:text-amber-400">→</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <Button
+              variant="danger"
+              onClick={() => setShowConfirm(true)}
+              className="w-full"
+              size="lg"
+              disabled={blockedByOpenOrders}
+            >
+              Cerrar Turno
+            </Button>
+          </Card>
+        </div>
       )}
 
       {/* History (owner) */}
@@ -484,6 +648,9 @@ export default function ShiftsPage() {
               <thead>
                 <tr className="text-zinc-500 dark:text-zinc-400 text-xs uppercase">
                   <th className="text-left py-2 pr-2 whitespace-nowrap">Cierre</th>
+                  {isMultiRegister && (
+                    <th className="text-left py-2 px-2 whitespace-nowrap">Caja</th>
+                  )}
                   <th className="text-left py-2 px-2 whitespace-nowrap">Responsable</th>
                   <th className="text-right py-2 px-2 whitespace-nowrap">Esperado</th>
                   <th className="text-right py-2 px-2 whitespace-nowrap">Contado</th>
@@ -494,19 +661,39 @@ export default function ShiftsPage() {
               </thead>
               <tbody>
                 {history.map((h) => {
-                  const exp = (h.expectedCashCop ?? 0) + (h.expectedNequiCop ?? 0) + (h.expectedCardCop ?? 0);
-                  const cnt = (h.countedCashCop ?? 0) + (h.countedNequiCop ?? 0) + (h.countedCardCop ?? 0);
-                  const diff = (h.discrepancyCashCop ?? 0) + (h.discrepancyNequiCop ?? 0) + (h.discrepancyCardCop ?? 0);
+                  const exp =
+                    (h.expectedCashCop ?? 0) +
+                    (h.expectedNequiCop ?? 0) +
+                    (h.expectedCardCop ?? 0);
+                  const cnt =
+                    (h.countedCashCop ?? 0) +
+                    (h.countedNequiCop ?? 0) +
+                    (h.countedCardCop ?? 0);
+                  const diff =
+                    (h.discrepancyCashCop ?? 0) +
+                    (h.discrepancyNequiCop ?? 0) +
+                    (h.discrepancyCardCop ?? 0);
                   return (
                     <tr key={h.id} className="border-t border-slate-100 dark:border-slate-800">
                       <td className="py-2 pr-2 text-xs tabular-nums whitespace-nowrap">
-                        {new Date(h.closedAt).toLocaleString("es-CO", { timeZone: "America/Bogota" })}
+                        {new Date(h.closedAt).toLocaleString("es-CO", {
+                          timeZone: "America/Bogota",
+                        })}
                       </td>
+                      {isMultiRegister && (
+                        <td className="py-2 px-2 text-xs whitespace-nowrap">
+                          {h.cashRegister?.name ?? "Caja Principal"}
+                        </td>
+                      )}
                       <td className="py-2 px-2 text-xs whitespace-nowrap">
                         {h.closedBy?.name ?? "—"}
                       </td>
-                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{formatCop(exp)}</td>
-                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{formatCop(cnt)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                        {formatCop(exp)}
+                      </td>
+                      <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                        {formatCop(cnt)}
+                      </td>
                       <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap text-amber-600 dark:text-amber-400">
                         {formatCop(h.tipsCop ?? 0)}
                       </td>
@@ -537,7 +724,11 @@ export default function ShiftsPage() {
       )}
 
       {/* Confirm close modal */}
-      <Modal open={showConfirm} onClose={() => setShowConfirm(false)} title="Confirmar cierre de turno">
+      <Modal
+        open={showConfirm}
+        onClose={() => setShowConfirm(false)}
+        title="Confirmar cierre de turno"
+      >
         <div className="space-y-3">
           <p className="text-sm text-zinc-600 dark:text-zinc-300">
             Esta acción cierra el turno y registra la auditoría definitiva.
@@ -572,10 +763,15 @@ export default function ShiftsPage() {
       </Modal>
 
       {/* Detail modal */}
-      <Modal open={!!detailShift} onClose={() => setDetailShift(null)} title="Detalle del turno">
+      <Modal
+        open={!!detailShift}
+        onClose={() => setDetailShift(null)}
+        title="Detalle del turno"
+      >
         {detailShift && (
           <div className="space-y-3">
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
+              {detailShift.cashRegister?.name ? `${detailShift.cashRegister.name} · ` : ""}
               Abrió: {detailShift.openedBy?.name ?? "—"} · Cerró: {detailShift.closedBy?.name ?? "—"}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -613,16 +809,42 @@ export default function ShiftsPage() {
             </div>
             <div className="space-y-2">
               {[
-                { label: "Efectivo", exp: detailShift.expectedCashCop, cnt: detailShift.countedCashCop, diff: detailShift.discrepancyCashCop },
-                { label: "Nequi", exp: detailShift.expectedNequiCop, cnt: detailShift.countedNequiCop, diff: detailShift.discrepancyNequiCop },
-                { label: "Datáfono", exp: detailShift.expectedCardCop, cnt: detailShift.countedCardCop, diff: detailShift.discrepancyCardCop },
+                {
+                  label: "Efectivo",
+                  exp: detailShift.expectedCashCop,
+                  cnt: detailShift.countedCashCop,
+                  diff: detailShift.discrepancyCashCop,
+                },
+                {
+                  label: "Nequi",
+                  exp: detailShift.expectedNequiCop,
+                  cnt: detailShift.countedNequiCop,
+                  diff: detailShift.discrepancyNequiCop,
+                },
+                {
+                  label: "Datáfono",
+                  exp: detailShift.expectedCardCop,
+                  cnt: detailShift.countedCardCop,
+                  diff: detailShift.discrepancyCardCop,
+                },
               ].map((row) => (
-                <div key={row.label} className="flex items-center justify-between text-sm border-b border-slate-100 dark:border-slate-800 py-1.5">
+                <div
+                  key={row.label}
+                  className="flex items-center justify-between text-sm border-b border-slate-100 dark:border-slate-800 py-1.5"
+                >
                   <span className="font-medium">{row.label}</span>
                   <div className="flex gap-4 tabular-nums text-xs">
                     <span>Esp: {formatCop(row.exp ?? 0)}</span>
                     <span>Cont: {formatCop(row.cnt ?? 0)}</span>
-                    <span className={(row.diff ?? 0) < 0 ? "text-rose-500" : (row.diff ?? 0) > 0 ? "text-amber-500" : "text-emerald-500"}>
+                    <span
+                      className={
+                        (row.diff ?? 0) < 0
+                          ? "text-rose-500"
+                          : (row.diff ?? 0) > 0
+                            ? "text-amber-500"
+                            : "text-emerald-500"
+                      }
+                    >
                       {(row.diff ?? 0) > 0 ? "+" : ""}
                       {formatCop(row.diff ?? 0)}
                     </span>
@@ -631,11 +853,26 @@ export default function ShiftsPage() {
               ))}
             </div>
             {detailShift.notes && (
-              <div className="text-xs text-zinc-500 dark:text-zinc-400">Notas: {detailShift.notes}</div>
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Notas: {detailShift.notes}
+              </div>
             )}
-            <Button variant="secondary" onClick={() => setDetailShift(null)} className="w-full">
-              Cerrar
-            </Button>
+            <div className="flex gap-2">
+              {hasThermalCashierPrinter && (
+                <Button
+                  variant="primary"
+                  onClick={() => printZReport(detailShift.id)}
+                  disabled={printingZ}
+                  className="flex-1"
+                >
+                  <Printer className="w-4 h-4" />
+                  {printingZ ? "Enviando..." : "Imprimir Cierre Z"}
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => setDetailShift(null)} className="flex-1">
+                Cerrar
+              </Button>
+            </div>
           </div>
         )}
       </Modal>

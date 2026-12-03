@@ -29,6 +29,7 @@ export function EditTenantModal({
   );
   const [maxDevices, setMaxDevices] = useState(String(tenant.maxDevices));
   const [maxStations, setMaxStations] = useState(String(tenant.maxStations));
+  const [maxBranches, setMaxBranches] = useState(String(tenant.maxBranches ?? 1));
   const [subscriptionEndsAt, setSubscriptionEndsAt] = useState(
     tenant.subscriptionEndsAt
       ? new Date(tenant.subscriptionEndsAt).toISOString().slice(0, 10)
@@ -51,6 +52,7 @@ export function EditTenantModal({
       planType,
       maxDevices: Number(maxDevices) || tenant.maxDevices,
       maxStations: Number(maxStations) || tenant.maxStations,
+      maxBranches: Number(maxBranches) || tenant.maxBranches || 1,
       subscriptionEndsAt: subscriptionEndsAt
         ? new Date(`${subscriptionEndsAt}T23:59:59.000Z`).toISOString()
         : null,
@@ -137,6 +139,17 @@ export function EditTenantModal({
               className={INPUT_CLASS}
               value={maxStations}
               onChange={(e) => setMaxStations(e.target.value)}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={LABEL_CLASS}>Máx. sedes</label>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              className={INPUT_CLASS}
+              value={maxBranches}
+              onChange={(e) => setMaxBranches(e.target.value)}
             />
           </div>
         </div>

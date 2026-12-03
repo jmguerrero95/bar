@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
+import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
 import { Button } from "../../components/ui/Button";
@@ -17,16 +18,19 @@ import {
   FolderPlus,
   Pencil,
   Package,
+  MapPin,
 } from "lucide-react";
-import type { Category, Product } from "./components/types";
+import type { Category, Product, StationOption } from "./components/types";
 import { CategoryModalForm } from "./components/CategoryModalForm";
 import { ProductModalForm } from "./components/ProductModalForm";
 import { StockQuickModal } from "./components/StockQuickModal";
 
 export default function CatalogPage() {
   const { user } = useAuth();
+  const { isMultiBranch, activeBranch, activeBranchId } = useBranch();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [stations, setStations] = useState<StationOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [activeCat, setActiveCat] = useState<string>("ALL");
@@ -41,8 +45,12 @@ export default function CatalogPage() {
 
   async function fetchCatalog() {
     try {
-      const res = await api.get("/catalog/manage");
-      setCategories(res.data);
+      const [catRes, stRes] = await Promise.all([
+        api.get("/catalog/manage"),
+        api.get("/stations").catch(() => ({ data: [] })),
+      ]);
+      setCategories(catRes.data);
+      setStations(((stRes.data ?? []) as StationOption[]).filter((s) => s.isActive !== false));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
     } finally {
@@ -56,7 +64,7 @@ export default function CatalogPage() {
       return;
     }
     fetchCatalog();
-  }, [user?.role]);
+  }, [user?.role, activeBranchId]);
 
   useSocketEvent("reconnect", () => {
     if (user?.role !== "OWNER") return;
@@ -117,8 +125,14 @@ export default function CatalogPage() {
 
   async function toggleProductActive(p: Product) {
     try {
-      await api.patch(`/catalog/products/${p.id}`, { isActive: !p.isActive });
-      toast.success(p.isActive ? "Producto desactivado" : "Producto activado");
+      if (isMultiBranch) {
+        const nextLocal = !(p.branchIsActive ?? p.isActive);
+        await api.patch(`/catalog/products/${p.id}/branch`, { isActive: nextLocal });
+        toast.success(nextLocal ? "Producto activado en esta sede" : "Producto desactivado en esta sede");
+      } else {
+        await api.patch(`/catalog/products/${p.id}`, { isActive: !p.isActive });
+        toast.success(p.isActive ? "Producto desactivado" : "Producto activado");
+      }
       fetchCatalog();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error");
@@ -170,6 +184,14 @@ export default function CatalogPage() {
       </div>
 
       {/* KPIs */}
+      {isMultiBranch && activeBranch && (
+        <div className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <MapPin className="w-4 h-4 shrink-0" />
+          <span>
+            Mostrando inventario, disponibilidad y precios locales para <strong>{activeBranch.name}</strong> ({activeBranch.city}).
+          </span>
+        </div>
+      )}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card className="p-3">
           <div className="text-xs text-zinc-500 dark:text-zinc-400">Total productos</div>
@@ -309,7 +331,12 @@ export default function CatalogPage() {
                     <Badge tone="neutral">{cat.name}</Badge>
                   </td>
                   <td className="py-3 px-4 text-right font-bold tabular-nums">
-                    {formatCop(p.priceCop)}
+                    <div>{formatCop(p.priceCop)}</div>
+                    {p.priceCopOverride != null && (
+                      <div className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                        Precio sede (base {formatCop(p.basePriceCop ?? p.priceCop)})
+                      </div>
+                    )}
                   </td>
                   <td className="py-3 px-4 text-center">
                     <Badge tone={p.sendToKds ? "info" : "neutral"}>
@@ -364,13 +391,13 @@ export default function CatalogPage() {
                       <button
                         onClick={() => toggleProductActive(p)}
                         className={`relative w-10 h-5 rounded-full transition ${
-                          p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
+                          (isMultiBranch ? (p.branchIsActive ?? p.isActive) : p.isActive) ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
                         }`}
-                        aria-label={p.isActive ? `Desactivar ${p.name}` : `Activar ${p.name}`}
+                        aria-label={(isMultiBranch ? (p.branchIsActive ?? p.isActive) : p.isActive) ? `Desactivar ${p.name}` : `Activar ${p.name}`}
                       >
                         <span
                           className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
-                            p.isActive ? "left-5" : "left-0.5"
+                            (isMultiBranch ? (p.branchIsActive ?? p.isActive) : p.isActive) ? "left-5" : "left-0.5"
                           }`}
                         />
                       </button>
@@ -518,6 +545,7 @@ export default function CatalogPage() {
         <ProductModalForm
           product={editingProduct}
           categories={categories.filter((c) => c.isActive)}
+          stations={stations}
           defaultCategoryId={newProductCat}
           onClose={() => setShowProductModal(false)}
           onDone={() => {

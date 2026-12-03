@@ -1,5 +1,20 @@
 import axios from "axios";
 
+let activeBranchIdMemory: string | null = null;
+
+export function setApiBranchId(branchId: string | null) {
+  activeBranchIdMemory = branchId;
+  if (branchId) {
+    localStorage.setItem("activeBranchId", branchId);
+  } else {
+    localStorage.removeItem("activeBranchId");
+  }
+}
+
+export function getApiBranchId(): string | null {
+  return activeBranchIdMemory ?? localStorage.getItem("activeBranchId");
+}
+
 const api = axios.create({
   baseURL: "/api",
   headers: { "Content-Type": "application/json" },
@@ -8,12 +23,20 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const branchId = getApiBranchId();
+  if (branchId && !config.headers["X-Branch-Id"]) {
+    config.headers["X-Branch-Id"] = branchId;
+  }
+  if (config.data === undefined && config.headers) {
+    delete config.headers["Content-Type"];
+  }
   return config;
 });
 
 function clearSession() {
   localStorage.removeItem("token");
   localStorage.removeItem("user");
+  setApiBranchId(null);
   window.dispatchEvent(new Event("auth:expired"));
 }
 

@@ -3,6 +3,7 @@ import { KeyRound, Pencil, Plus, Power, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import type { UserRole } from "@app/shared";
 import api from "../../../lib/api";
+import { useBranch } from "../../../lib/branch";
 import { USER_ROLE_LABELS } from "../../../lib/labels";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
@@ -22,6 +23,7 @@ export function TeamTab({
   users: TeamMember[];
   onChanged: () => Promise<void>;
 }) {
+  const { branches, isMultiBranch, activeBranchId } = useBranch();
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
   const [userForm, setUserForm] = useState({
@@ -30,13 +32,23 @@ export function TeamTab({
     password: "",
     role: "WAITER" as UserRole,
     pin: "",
+    allBranches: false,
+    branchIds: [] as string[],
   });
   const [clearPin, setClearPin] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
 
   function openCreateUser() {
     setEditingUser(null);
-    setUserForm({ name: "", username: "", password: "", role: "WAITER", pin: "" });
+    setUserForm({
+      name: "",
+      username: "",
+      password: "",
+      role: "WAITER",
+      pin: "",
+      allBranches: false,
+      branchIds: activeBranchId ? [activeBranchId] : branches[0] ? [branches[0].id] : [],
+    });
     setClearPin(false);
     setUserModalOpen(true);
   }
@@ -49,9 +61,23 @@ export function TeamTab({
       password: "",
       role: member.role as UserRole,
       pin: "",
+      allBranches: member.allBranches,
+      branchIds: (member.branches ?? []).map((b) => b.id),
     });
     setClearPin(false);
     setUserModalOpen(true);
+  }
+
+  function toggleBranchSelection(branchId: string) {
+    setUserForm((prev) => {
+      const exists = prev.branchIds.includes(branchId);
+      return {
+        ...prev,
+        branchIds: exists
+          ? prev.branchIds.filter((id) => id !== branchId)
+          : [...prev.branchIds, branchId],
+      };
+    });
   }
 
   async function saveUser() {
@@ -79,6 +105,10 @@ export function TeamTab({
       toast.error("El PIN debe tener entre 4 y 6 dígitos");
       return;
     }
+    if (isMultiBranch && !userForm.allBranches && userForm.branchIds.length === 0) {
+      toast.error("Asigna al menos una sede al integrante");
+      return;
+    }
 
     setSavingUser(true);
     try {
@@ -87,6 +117,10 @@ export function TeamTab({
         if (userForm.password !== "") payload.password = userForm.password;
         if (clearPin) payload.pin = null;
         else if (userForm.role === "OWNER" && pin !== "") payload.pin = pin;
+        if (isMultiBranch) {
+          payload.allBranches = userForm.allBranches;
+          payload.branchIds = userForm.allBranches ? [] : userForm.branchIds;
+        }
         await api.patch(`/users/${editingUser.id}`, payload);
         toast.success("Integrante actualizado");
       } else {
@@ -95,6 +129,12 @@ export function TeamTab({
           username,
           password: userForm.password,
           role: userForm.role,
+          ...(isMultiBranch
+            ? {
+                allBranches: userForm.allBranches,
+                branchIds: userForm.allBranches ? [] : userForm.branchIds,
+              }
+            : {}),
         };
         if (userForm.role === "OWNER" && pin !== "") payload.pin = pin;
         await api.post("/users", payload);
@@ -142,6 +182,7 @@ export function TeamTab({
                 <th className="text-left py-2">Nombre</th>
                 <th className="text-left py-2">Usuario</th>
                 <th className="text-left py-2">Rol</th>
+                {isMultiBranch && <th className="text-left py-2">Sedes</th>}
                 <th className="text-left py-2">PIN</th>
                 <th className="text-left py-2">Estado</th>
                 <th className="text-right py-2">Acciones</th>
@@ -160,6 +201,21 @@ export function TeamTab({
                       {USER_ROLE_LABELS[member.role] ?? member.role}
                     </Badge>
                   </td>
+                  {isMultiBranch && (
+                    <td className="py-2.5">
+                      {member.allBranches ? (
+                        <Badge tone="info">Todas las sedes</Badge>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {(member.branches ?? []).map((b) => (
+                            <Badge key={b.id} tone="neutral">
+                              {b.name}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  )}
                   <td className="py-2.5">
                     {member.hasPin ? (
                       <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
@@ -216,6 +272,13 @@ export function TeamTab({
                 <Badge tone={member.role === "OWNER" ? "warning" : "neutral"}>
                   {USER_ROLE_LABELS[member.role] ?? member.role}
                 </Badge>
+                {isMultiBranch && (
+                  <Badge tone={member.allBranches ? "info" : "neutral"}>
+                    {member.allBranches
+                      ? "Todas las sedes"
+                      : `${(member.branches ?? []).length} sede(s)`}
+                  </Badge>
+                )}
                 <span className="text-xs text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1">
                   <KeyRound className="w-3.5 h-3.5" />
                   {member.hasPin ? "PIN activo" : "Sin PIN"}
@@ -277,7 +340,14 @@ export function TeamTab({
             <select
               className={INPUT_CLASS}
               value={userForm.role}
-              onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })}
+              onChange={(e) => {
+                const role = e.target.value as UserRole;
+                setUserForm((prev) => ({
+                  ...prev,
+                  role,
+                  allBranches: role === "OWNER" ? true : prev.allBranches,
+                }));
+              }}
             >
               {Object.entries(USER_ROLE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -286,6 +356,41 @@ export function TeamTab({
               ))}
             </select>
           </div>
+
+          {isMultiBranch && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={userForm.allBranches}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({ ...prev, allBranches: e.target.checked }))
+                  }
+                />
+                Acceso a todas las sedes del negocio
+              </label>
+              {!userForm.allBranches && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {branches.map((b) => (
+                    <label
+                      key={b.id}
+                      className="flex items-center gap-2 text-xs p-2 rounded-lg border border-slate-200 dark:border-zinc-700 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={userForm.branchIds.includes(b.id)}
+                        onChange={() => toggleBranchSelection(b.id)}
+                      />
+                      <span className="truncate">
+                        {b.name} ({b.city})
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
               {editingUser ? "Nueva contraseña (opcional)" : "Contraseña"}

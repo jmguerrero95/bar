@@ -1,10 +1,17 @@
-import { useState } from "react";
-import { X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Printer, X } from "lucide-react";
 import api from "../../lib/api";
+import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { toast } from "sonner";
+
+interface OpenShiftOption {
+  id: string;
+  cashRegisterId: string;
+  cashRegister?: { id: string; name: string } | null;
+}
 
 export default function PaymentModal({
   order,
@@ -18,6 +25,7 @@ export default function PaymentModal({
     subtotalCop?: number;
     discountCop?: number;
     tipCop?: number;
+    cashShiftId?: string;
   };
   onClose: () => void;
   onDone: () => void;
@@ -35,6 +43,47 @@ export default function PaymentModal({
   const [activeMethod, setActiveMethod] = useState<"CASH" | "NEQUI" | "CARD">("CASH");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openShifts, setOpenShifts] = useState<OpenShiftOption[]>([]);
+  const [cashRegisterId, setCashRegisterId] = useState<string>("");
+  const [hasThermalPrinter, setHasThermalPrinter] = useState(false);
+  const [paidResult, setPaidResult] = useState<{ changeCop: number } | null>(null);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
+
+  const checkPrinters = useCallback(() => {
+    api
+      .get("/printers")
+      .then((res) => {
+        const data = res.data as {
+          agentOnline?: boolean;
+          printers?: { role: string; type: string; isActive: boolean }[];
+        };
+        const hasPrinter = Boolean(
+          data.agentOnline &&
+            (data.printers ?? []).some(
+              (p) => p.isActive && p.role === "CASHIER" && p.type !== "BROWSER",
+            ),
+        );
+        setHasThermalPrinter(hasPrinter);
+      })
+      .catch(() => setHasThermalPrinter(false));
+  }, []);
+
+  useEffect(() => {
+    api
+      .get("/shifts/active")
+      .then((res) => {
+        const shifts = (res.data?.shifts ?? []) as OpenShiftOption[];
+        setOpenShifts(shifts);
+        const matching = shifts.find((s) => s.id === order.cashShiftId);
+        setCashRegisterId(matching?.cashRegisterId ?? shifts[0]?.cashRegisterId ?? "");
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    checkPrinters();
+  }, [order.cashShiftId, checkPrinters]);
+
+  useSocketEvent("printer:status", checkPrinters);
 
   async function applyTip(nextTip: number) {
     setTipLoading(true);
@@ -98,6 +147,18 @@ export default function PaymentModal({
     setMethodAmount(activeMethod, String(part));
   }
 
+  async function printReceipt() {
+    setPrintingReceipt(true);
+    try {
+      await api.post(`/printing/receipt/${order.id}`);
+      toast.success("Recibo enviado a impresora térmica");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo imprimir el recibo");
+    } finally {
+      setPrintingReceipt(false);
+    }
+  }
+
   async function submit() {
     setLoading(true);
     setError(null);
@@ -155,12 +216,25 @@ export default function PaymentModal({
         return;
       }
 
-      const res = await api.post(`/orders/${order.id}/payments`, { payments });
+      const payload: {
+        cashRegisterId?: string;
+        payments: { method: string; amountCop: number }[];
+      } = { payments };
+      if (openShifts.length >= 2 && cashRegisterId) {
+        payload.cashRegisterId = cashRegisterId;
+      }
+
+      const res = await api.post(`/orders/${order.id}/payments`, payload);
       const changeCop = res.data?.changeCop ?? 0;
       if (changeCop > 0) {
         toast.success(`Pago registrado · Entregar vueltas: ${formatCop(changeCop)}`, { duration: 6000 });
       } else {
         toast.success("Pago registrado");
+      }
+
+      if (res.data?.status === "PAID" && hasThermalPrinter) {
+        setPaidResult({ changeCop });
+        return;
       }
       onDone();
     } catch (e) {
@@ -176,6 +250,40 @@ export default function PaymentModal({
     { key: "CARD", label: "Datáfono" },
   ];
 
+  if (paidResult) {
+    return (
+      <Modal open={true} onClose={onDone} title="Pago completado">
+        <div className="space-y-4 text-center py-2">
+          <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-7 h-7" />
+          </div>
+          <div>
+            <div className="font-semibold text-base">Comanda cerrada</div>
+            {paidResult.changeCop > 0 && (
+              <div className="text-sm text-emerald-600 dark:text-emerald-400 font-bold tabular-nums mt-1">
+                Entregar vueltas: {formatCop(paidResult.changeCop)}
+              </div>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={printReceipt}
+              disabled={printingReceipt}
+              className="flex-1"
+            >
+              <Printer className="w-4 h-4" />
+              {printingReceipt ? "Enviando..." : "Imprimir recibo"}
+            </Button>
+            <Button variant="primary" onClick={onDone} className="flex-1">
+              Listo
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <Modal open={true} onClose={onClose} title="Cobrar">
       <div className="space-y-4">
@@ -185,6 +293,25 @@ export default function PaymentModal({
         </div>
 
         {error && <div className="text-sm text-rose-500">{error}</div>}
+
+        {openShifts.length >= 2 && (
+          <div>
+            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+              Caja donde ingresa el pago
+            </label>
+            <select
+              value={cashRegisterId}
+              onChange={(e) => setCashRegisterId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
+            >
+              {openShifts.map((s) => (
+                <option key={s.id} value={s.cashRegisterId}>
+                  {s.cashRegister?.name ?? "Caja"}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800 space-y-2">
           <div className="flex items-center justify-between">

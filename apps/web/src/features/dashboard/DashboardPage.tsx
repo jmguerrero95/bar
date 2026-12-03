@@ -32,6 +32,8 @@ import { toast } from "sonner";
 
 interface Summary {
   activeShiftId: string | null;
+  openShiftsCount?: number;
+  byRegister?: { registerId: string; registerName: string; shiftId: string; paidSalesCop: number }[];
   paidSalesCop: number;
   netSalesCop: number;
   tipsCop: number;
@@ -218,6 +220,12 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="warning">Propinas del turno: {formatCop(summary?.tipsCop ?? 0)}</Badge>
         <Badge tone="neutral">Descuentos aplicados: {formatCop(summary?.discountsTotalCop ?? 0)}</Badge>
+        {(summary?.byRegister?.length ?? 0) >= 2 &&
+          summary?.byRegister?.map((reg) => (
+            <Badge key={reg.registerId} tone="info">
+              {reg.registerName}: {formatCop(reg.paidSalesCop)}
+            </Badge>
+          ))}
       </div>
 
       {/* Analytics */}

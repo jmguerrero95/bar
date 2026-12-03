@@ -14,6 +14,7 @@ export const CreateTenantSchema = z.object({
   status: z.enum(["TRIAL", "ACTIVE"]).default("TRIAL"),
   maxDevices: z.number().int().min(1).max(100).default(3),
   maxStations: z.number().int().min(1).max(20).default(1),
+  maxBranches: z.number().int().min(1).max(100).default(1),
   ownerName: z.string().min(2),
   ownerUsername: z.string().min(3).regex(/^[a-z0-9-]+$/),
   ownerPassword: z.string().min(6),
@@ -28,6 +29,7 @@ export const UpdateTenantSchema = z.object({
   planType: PlanTypeSchema.optional(),
   maxDevices: z.number().int().min(1).max(100).optional(),
   maxStations: z.number().int().min(1).max(20).optional(),
+  maxBranches: z.number().int().min(1).max(100).optional(),
   subscriptionEndsAt: z.string().datetime().nullable().optional(),
   features: z.record(z.boolean()).optional(),
 });

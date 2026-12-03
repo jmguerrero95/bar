@@ -11,30 +11,49 @@ export class KdsService {
     private readonly realtime: RealtimeGateway,
   ) {}
 
-  async queue(tenantId: string) {
+  async queue(tenantId: string, branchId: string, stationId?: string) {
     const items = await this.prisma.orderItem.findMany({
       where: {
         tenantId,
+        branchId,
+        ...(stationId ? { stationId } : {}),
         status: { in: ["PENDING", "READY"] },
         product: { sendToKds: true },
         order: { status: "OPEN" },
       },
-      include: { product: true, order: { include: { table: true, waiter: true } } },
+      include: {
+        product: true,
+        station: { select: { id: true, name: true, key: true } },
+        order: { include: { table: true, waiter: true } },
+      },
       orderBy: { sentToKdsAt: "asc" },
     });
 
-    const groups = new Map<string, {
-      orderId: string;
-      orderNumber: number;
-      tableName: string;
-      waiterName: string;
-      roundNumber: number;
-      items: { id: string; productName: string; quantity: number; notes: string | null; status: string; roundNumber: number }[];
-      sentAt: string;
-    }>();
+    const groups = new Map<
+      string,
+      {
+        orderId: string;
+        orderNumber: number;
+        tableName: string;
+        waiterName: string;
+        roundNumber: number;
+        stationId: string | null;
+        stationName: string;
+        items: {
+          id: string;
+          productName: string;
+          quantity: number;
+          notes: string | null;
+          status: string;
+          roundNumber: number;
+        }[];
+        sentAt: string;
+      }
+    >();
 
     for (const it of items) {
-      const key = `${it.orderId}:${it.roundNumber}`;
+      const stationKey = it.stationId ?? "__default__";
+      const key = `${it.orderId}:${it.roundNumber}:${stationKey}`;
       if (!groups.has(key)) {
         groups.set(key, {
           orderId: it.orderId,
@@ -42,6 +61,8 @@ export class KdsService {
           tableName: it.order.table?.name ?? "Barra",
           waiterName: it.order.waiter.name,
           roundNumber: it.roundNumber,
+          stationId: it.stationId,
+          stationName: it.station?.name ?? "Barra",
           items: [],
           sentAt: it.sentToKdsAt.toISOString(),
         });
@@ -58,9 +79,9 @@ export class KdsService {
     return Array.from(groups.values());
   }
 
-  async markReady(tenantId: string, itemId: string) {
+  async markReady(tenantId: string, branchId: string, itemId: string) {
     const item = await this.prisma.orderItem.findFirst({
-      where: { id: itemId, tenantId },
+      where: { id: itemId, tenantId, branchId },
       include: { order: { include: { table: true } } },
     });
     if (!item) throw new NotFoundException("Item no encontrado");
@@ -69,7 +90,7 @@ export class KdsService {
       data: { status: "READY", readyAt: new Date() },
     });
     const waiterId = item.order.waiterId;
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.KDS_ITEM_READY, {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.KDS_ITEM_READY, {
       orderId: item.orderId,
       tableName: item.order.table?.name ?? "Barra",
       waiterId,
@@ -79,12 +100,19 @@ export class KdsService {
     return { success: true };
   }
 
-  async markRoundReady(tenantId: string, dto: MarkRoundReadyDto) {
+  async markRoundReady(
+    tenantId: string,
+    branchId: string,
+    dto: MarkRoundReadyDto,
+    stationId?: string,
+  ) {
     const items = await this.prisma.orderItem.findMany({
       where: {
         tenantId,
+        branchId,
         orderId: dto.orderId,
         roundNumber: dto.roundNumber,
+        ...(stationId ? { stationId } : {}),
         status: "PENDING",
       },
       include: { order: { include: { table: true } } },
@@ -98,11 +126,11 @@ export class KdsService {
       data: { status: "READY", readyAt: new Date() },
     });
     const order = await this.prisma.order.findFirst({
-      where: { id: dto.orderId, tenantId },
+      where: { id: dto.orderId, tenantId, branchId },
       include: { table: true },
     });
     const waiterId = order?.waiterId ?? "";
-    this.realtime.emitToTenant(tenantId, SOCKET_EVENTS.KDS_ITEM_READY, {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.KDS_ITEM_READY, {
       orderId: dto.orderId,
       tableName: order?.table?.name ?? "Barra",
       waiterId,

@@ -31,6 +31,7 @@ const TEMPLATE_CATALOG: {
     stock?: number;
     minStock?: number;
     sendToKds?: boolean;
+    stationKey?: string;
   }[];
 }[] = [
   {
@@ -68,7 +69,7 @@ const TEMPLATE_CATALOG: {
     products: [
       { name: "Papas de Limón", priceCop: 4000, stock: 20 },
       { name: "Maní Salado", priceCop: 3500, stock: 20 },
-      { name: "Picada Pequeña", priceCop: 25000, stock: 10 },
+      { name: "Picada Pequeña", priceCop: 25000, stock: 10, stationKey: "KITCHEN" },
     ],
   },
 ];
@@ -135,10 +136,19 @@ export class PlatformService {
         planType: true,
         maxDevices: true,
         maxStations: true,
+        maxBranches: true,
         features: true,
         subscriptionEndsAt: true,
         createdAt: true,
-        _count: { select: { users: true, tables: true, products: true, orders: true } },
+        _count: {
+          select: {
+            users: true,
+            tables: true,
+            products: true,
+            orders: true,
+            branches: true,
+          },
+        },
         cashShifts: { where: { status: "OPEN" }, select: { id: true }, take: 1 },
       },
     });
@@ -151,6 +161,7 @@ export class PlatformService {
       planType: tenant.planType,
       maxDevices: tenant.maxDevices,
       maxStations: tenant.maxStations,
+      maxBranches: tenant.maxBranches,
       features: tenant.features,
       subscriptionEndsAt: tenant.subscriptionEndsAt,
       createdAt: tenant.createdAt,
@@ -178,7 +189,49 @@ export class PlatformService {
           planType: dto.planType,
           maxDevices: dto.maxDevices,
           maxStations: dto.maxStations,
+          maxBranches: dto.maxBranches ?? 1,
           features: { inventory: true, dian: false },
+        },
+      });
+
+      const branch = await tx.branch.create({
+        data: {
+          tenantId: tenant.id,
+          name: "Sede Principal",
+          code: "principal",
+          city: "Principal",
+          isActive: true,
+        },
+      });
+
+      await tx.cashRegister.create({
+        data: {
+          tenantId: tenant.id,
+          branchId: branch.id,
+          name: "Caja Principal",
+          isActive: true,
+        },
+      });
+
+      const barStation = await tx.station.create({
+        data: {
+          tenantId: tenant.id,
+          branchId: branch.id,
+          name: "Barra Principal",
+          key: "BAR",
+          sortOrder: 0,
+          isActive: true,
+        },
+      });
+
+      const kitchenStation = await tx.station.create({
+        data: {
+          tenantId: tenant.id,
+          branchId: branch.id,
+          name: "Cocina",
+          key: "KITCHEN",
+          sortOrder: 1,
+          isActive: true,
         },
       });
 
@@ -190,19 +243,40 @@ export class PlatformService {
           passwordHash,
           pinHash,
           role: "OWNER",
+          allBranches: true,
         },
         select: { id: true, name: true, username: true, role: true },
       });
 
+      await tx.userBranch.create({
+        data: {
+          tenantId: tenant.id,
+          userId: owner.id,
+          branchId: branch.id,
+        },
+      });
+
       if (dto.seedTemplate) {
-        await this.seedTenantTemplate(tx, tenant.id);
+        await this.seedTenantTemplate(
+          tx,
+          tenant.id,
+          branch.id,
+          barStation.id,
+          kitchenStation.id,
+        );
       }
 
-      return { tenant, owner };
+      return { tenant, owner, branch };
     });
   }
 
-  private async seedTenantTemplate(tx: Prisma.TransactionClient, tenantId: string) {
+  private async seedTenantTemplate(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    barStationId: string,
+    kitchenStationId: string,
+  ) {
     const tables: { name: string; zone: string; capacity: number }[] = [];
     for (let i = 1; i <= 8; i++) {
       tables.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
@@ -215,6 +289,7 @@ export class PlatformService {
       await tx.table.create({
         data: {
           tenantId,
+          branchId,
           name: table.name,
           number: tableNumber++,
           zone: table.zone,
@@ -231,7 +306,9 @@ export class PlatformService {
         data: { tenantId, name: group.category, sortOrder: sortOrder++, isActive: true },
       });
       for (const product of group.products) {
-        await tx.product.create({
+        const stationKey = product.stationKey ?? "BAR";
+        const stationId = stationKey === "KITCHEN" ? kitchenStationId : barStationId;
+        const created = await tx.product.create({
           data: {
             tenantId,
             categoryId: category.id,
@@ -241,6 +318,18 @@ export class PlatformService {
             stock: product.stock ?? 0,
             minStock: product.minStock ?? 5,
             sendToKds: product.sendToKds ?? true,
+            stationKey,
+            isActive: true,
+          },
+        });
+        await tx.branchProduct.create({
+          data: {
+            tenantId,
+            branchId,
+            productId: created.id,
+            stock: product.stock ?? 0,
+            minStock: product.minStock ?? 5,
+            stationId,
             isActive: true,
           },
         });
@@ -258,6 +347,7 @@ export class PlatformService {
     if (dto.planType !== undefined) data.planType = dto.planType;
     if (dto.maxDevices !== undefined) data.maxDevices = dto.maxDevices;
     if (dto.maxStations !== undefined) data.maxStations = dto.maxStations;
+    if (dto.maxBranches !== undefined) data.maxBranches = dto.maxBranches;
     if (dto.subscriptionEndsAt !== undefined) {
       data.subscriptionEndsAt = dto.subscriptionEndsAt
         ? new Date(dto.subscriptionEndsAt)

@@ -17,6 +17,17 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   TABLE_DEACTIVATED: "Mesa desactivada",
   PRODUCT_PRICE_CHANGED: "Precio actualizado",
   ORDER_DISCOUNT_APPLIED: "Descuento aplicado",
+  BRANCH_CREATED: "Sede creada",
+  BRANCH_UPDATED: "Sede actualizada",
+  CASH_REGISTER_CREATED: "Caja creada",
+  CASH_REGISTER_UPDATED: "Caja actualizada",
+  STATION_CREATED: "Estación creada",
+  STATION_UPDATED: "Estación actualizada",
+  PRINTER_CREATED: "Impresora creada",
+  PRINTER_UPDATED: "Impresora actualizada",
+  PRINTER_DELETED: "Impresora eliminada",
+  PRINT_AGENT_TOKEN_GENERATED: "Token de agente generado",
+  BRANCH_PRODUCT_UPDATED: "Producto local actualizado",
 };
 
 const AUDIT_ENTITY_LABELS: Record<string, string> = {
@@ -24,6 +35,11 @@ const AUDIT_ENTITY_LABELS: Record<string, string> = {
   Table: "Mesa",
   Product: "Producto",
   Order: "Comanda",
+  Branch: "Sede",
+  CashRegister: "Caja",
+  Station: "Estación",
+  Printer: "Impresora",
+  BranchProduct: "Catálogo local",
 };
 
 function metaString(meta: Record<string, unknown> | null, key: string): string | null {
@@ -86,8 +102,10 @@ function auditDetail(entry: AuditEntry): string {
 
   const name = metaString(meta, "name");
   const username = metaString(meta, "username");
+  const branchName = metaString(meta, "branchName");
   if (name && username) return `${name} (${username})`;
   if (name) return name;
+  if (branchName) return branchName;
   if (username) return username;
   return "—";
 }

@@ -1,5 +1,9 @@
+import { useCallback, useEffect, useState } from "react";
 import { formatCop } from "../../lib/utils";
 import { useAuth } from "../../lib/auth";
+import { useBranch } from "../../lib/branch";
+import { useSocketEvent } from "../../lib/socket";
+import api from "../../lib/api";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { toast } from "sonner";
@@ -10,6 +14,7 @@ export default function PreCheckModal({
   onClose,
 }: {
   order: {
+    id?: string;
     orderNumber: number;
     table?: { name: string } | null;
     tableId: string | null;
@@ -24,14 +29,44 @@ export default function PreCheckModal({
   onClose: () => void;
 }) {
   const { user } = useAuth();
+  const { activeBranch, isMultiBranch } = useBranch();
+  const [hasThermalPrinter, setHasThermalPrinter] = useState(false);
+  const [sendingThermal, setSendingThermal] = useState(false);
+
+  const checkPrinters = useCallback(() => {
+    api
+      .get("/printers")
+      .then((res) => {
+        const data = res.data as {
+          agentOnline?: boolean;
+          printers?: { role: string; type: string; isActive: boolean }[];
+        };
+        const hasPrinter = Boolean(
+          data.agentOnline &&
+            (data.printers ?? []).some(
+              (p) => p.isActive && p.role === "CASHIER" && p.type !== "BROWSER",
+            ),
+        );
+        setHasThermalPrinter(hasPrinter);
+      })
+      .catch(() => setHasThermalPrinter(false));
+  }, []);
+
+  useEffect(() => {
+    checkPrinters();
+  }, [checkPrinters]);
+
+  useSocketEvent("printer:status", checkPrinters);
+
   const tenantName = user?.tenantName ?? "Bar Tomadero";
+  const branchSubtitle = isMultiBranch && activeBranch ? ` · ${activeBranch.name}` : "";
   const tableName = order.table?.name ?? (order.tableId ? "Mesa" : "Barra Rápida");
   const items = order.items.filter((i) => i.status !== "VOIDED");
   const netTotal = Math.max(0, order.subtotalCop - order.discountCop);
   const suggestedTip = Math.round(netTotal * 0.1);
   const totalWithSuggested = netTotal + suggestedTip;
   const text = [
-    `${tenantName} · Pre-cuenta`,
+    `${tenantName}${branchSubtitle} · Pre-cuenta`,
     `Mesa: ${tableName} · Comanda #${order.orderNumber}`,
     "",
     ...items.map((i) => `${i.quantity}x ${i.productName ?? i.product?.name} - ${formatCop(i.totalPriceCop)}`),
@@ -63,11 +98,27 @@ export default function PreCheckModal({
     }
   }
 
+  async function printThermal() {
+    if (!order.id) return;
+    setSendingThermal(true);
+    try {
+      await api.post(`/printing/precheck/${order.id}`);
+      toast.success("Pre-cuenta enviada a impresora de caja");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo imprimir en caja");
+    } finally {
+      setSendingThermal(false);
+    }
+  }
+
   return (
     <Modal open={true} onClose={onClose} title="Pre-cuenta" className="max-w-sm">
       <div className="printable-receipt bg-white dark:bg-zinc-900 text-slate-900 dark:text-slate-100 rounded-xl p-4 font-mono text-sm space-y-2 border border-slate-200 dark:border-zinc-800">
         <div className="text-center">
           <div className="font-display font-bold text-base">{tenantName}</div>
+          {isMultiBranch && activeBranch && (
+            <div className="text-xs text-zinc-500">{activeBranch.name}</div>
+          )}
           <div className="text-xs text-zinc-500">
             {tableName} · Comanda #{order.orderNumber}
           </div>
@@ -141,6 +192,17 @@ export default function PreCheckModal({
           )}
         </div>
       </div>
+      {hasThermalPrinter && order.id && (
+        <Button
+          variant="primary"
+          onClick={printThermal}
+          disabled={sendingThermal}
+          className="w-full"
+        >
+          <Printer className="w-4 h-4 shrink-0" />
+          {sendingThermal ? "Enviando a impresora..." : "Imprimir en Caja (80mm)"}
+        </Button>
+      )}
       <div className="grid grid-cols-3 gap-2">
         <Button variant="secondary" onClick={copyText} className="px-2">
           <Copy className="w-4 h-4 shrink-0" />

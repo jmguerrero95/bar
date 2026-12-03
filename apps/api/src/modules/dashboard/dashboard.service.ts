@@ -5,13 +5,18 @@ import { PrismaService } from "../../core/prisma/prisma.service";
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async summary(tenantId: string) {
-    const shift = await this.prisma.cashShift.findFirst({
-      where: { tenantId, status: "OPEN" },
+  async summary(tenantId: string, branchId: string) {
+    const openShifts = await this.prisma.cashShift.findMany({
+      where: { tenantId, branchId, status: "OPEN" },
+      include: { cashRegister: { select: { id: true, name: true } } },
+      orderBy: { openedAt: "asc" },
     });
-    if (!shift) {
+
+    if (openShifts.length === 0) {
       return {
         activeShiftId: null,
+        openShiftsCount: 0,
+        byRegister: [],
         paidSalesCop: 0,
         netSalesCop: 0,
         tipsCop: 0,
@@ -26,67 +31,118 @@ export class DashboardService {
       };
     }
 
-    const payments = await this.prisma.payment.findMany({
-      where: { tenantId, cashShiftId: shift.id },
-    });
+    const shiftIds = openShifts.map((s) => s.id);
+    const earliestOpenedAt = openShifts[0].openedAt;
+
+    const [
+      payments,
+      openOrders,
+      movements,
+      paidOrders,
+      discountedOrders,
+      voids,
+      orderItems,
+    ] = await Promise.all([
+      this.prisma.payment.findMany({
+        where: { tenantId, branchId, cashShiftId: { in: shiftIds } },
+      }),
+      this.prisma.order.findMany({
+        where: { tenantId, branchId, status: "OPEN" },
+      }),
+      this.prisma.cashMovement.findMany({
+        where: {
+          tenantId,
+          branchId,
+          cashShiftId: { in: shiftIds },
+          type: "EXPENSE",
+        },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          tenantId,
+          branchId,
+          cashShiftId: { in: shiftIds },
+          status: "PAID",
+        },
+        select: { tipCop: true },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          tenantId,
+          branchId,
+          cashShiftId: { in: shiftIds },
+          status: { in: ["OPEN", "PAID"] },
+        },
+        select: { discountCop: true },
+      }),
+      this.prisma.voidLog.findMany({
+        where: { tenantId, branchId, createdAt: { gte: earliestOpenedAt } },
+      }),
+      this.prisma.orderItem.findMany({
+        where: {
+          tenantId,
+          branchId,
+          order: { cashShiftId: { in: shiftIds } },
+        },
+        include: { product: true },
+      }),
+    ]);
+
     const byMethod = { CASH: 0, NEQUI: 0, CARD: 0, OTHER: 0 };
+    const byShiftMap = new Map<string, number>();
     let paidSalesCop = 0;
     for (const p of payments) {
       byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amountCop;
+      byShiftMap.set(p.cashShiftId, (byShiftMap.get(p.cashShiftId) ?? 0) + p.amountCop);
       paidSalesCop += p.amountCop;
     }
 
-    const openOrders = await this.prisma.order.findMany({
-      where: { tenantId, cashShiftId: shift.id, status: "OPEN" },
-    });
-    const openTabsCop = openOrders.reduce((s, o) => s + (o.totalCop - o.paidCop), 0);
+    const byRegister = openShifts.map((s) => ({
+      registerId: s.cashRegister.id,
+      registerName: s.cashRegister.name,
+      shiftId: s.id,
+      paidSalesCop: byShiftMap.get(s.id) ?? 0,
+    }));
 
-    const movements = await this.prisma.cashMovement.findMany({
-      where: { tenantId, cashShiftId: shift.id, type: "EXPENSE" },
-    });
+    const openTabsCop = openOrders.reduce(
+      (s, o) => s + Math.max(0, o.totalCop - o.paidCop),
+      0,
+    );
     const expensesCop = movements.reduce((s, m) => s + m.amountCop, 0);
-
-    const paidOrders = await this.prisma.order.findMany({
-      where: { tenantId, cashShiftId: shift.id, status: "PAID" },
-      select: { tipCop: true },
-    });
     const tipsCop = paidOrders.reduce((sum, order) => sum + order.tipCop, 0);
     const netSalesCop = Math.max(0, paidSalesCop - tipsCop);
-
-    const discountedOrders = await this.prisma.order.findMany({
-      where: { tenantId, cashShiftId: shift.id, status: { in: ["OPEN", "PAID"] } },
-      select: { discountCop: true },
-    });
     const discountsTotalCop = discountedOrders.reduce(
       (sum, order) => sum + order.discountCop,
       0,
     );
-
-    const voids = await this.prisma.voidLog.findMany({
-      where: { tenantId, createdAt: { gte: shift.openedAt } },
-    });
     const voidsCount = voids.length;
     const voidsTotalCop = voids.reduce((s, v) => s + v.amountCop, 0);
 
-    // hourly sales
     const hourlyMap = new Map<string, number>();
     for (const p of payments) {
-      const hour = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "America/Bogota" }).format(new Date(p.createdAt)) + ":00";
+      const hour =
+        new Intl.DateTimeFormat("en-GB", {
+          hour: "2-digit",
+          hour12: false,
+          timeZone: "America/Bogota",
+        }).format(new Date(p.createdAt)) + ":00";
       hourlyMap.set(hour, (hourlyMap.get(hour) ?? 0) + p.amountCop);
     }
     const hourlySales = Array.from(hourlyMap.entries())
       .map(([hour, totalCop]) => ({ hour, totalCop }))
       .sort((a, b) => a.hour.localeCompare(b.hour));
 
-    // top products
-    const orderItems = await this.prisma.orderItem.findMany({
-      where: { tenantId, order: { cashShiftId: shift.id } },
-      include: { product: true },
-    });
-    const productMap = new Map<string, { productName: string; quantity: number; totalCop: number }>();
+    const productMap = new Map<
+      string,
+      { productName: string; quantity: number; totalCop: number }
+    >();
     for (const it of orderItems) {
       if (it.status === "VOIDED") continue;
-      const cur = productMap.get(it.productId) ?? { productName: it.product.name, quantity: 0, totalCop: 0 };
+      const cur = productMap.get(it.productId) ?? {
+        productName: it.product.name,
+        quantity: 0,
+        totalCop: 0,
+      };
       cur.quantity += it.quantity;
       cur.totalCop += it.totalPriceCop;
       productMap.set(it.productId, cur);
@@ -96,7 +152,9 @@ export class DashboardService {
       .slice(0, 5);
 
     return {
-      activeShiftId: shift.id,
+      activeShiftId: openShifts[0].id,
+      openShiftsCount: openShifts.length,
+      byRegister,
       paidSalesCop,
       netSalesCop,
       tipsCop,
@@ -111,12 +169,17 @@ export class DashboardService {
     };
   }
 
-  async voids(tenantId: string) {
-    const shift = await this.prisma.cashShift.findFirst({
-      where: { tenantId, status: "OPEN" },
+  async voids(tenantId: string, branchId: string) {
+    const earliestShift = await this.prisma.cashShift.findFirst({
+      where: { tenantId, branchId, status: "OPEN" },
+      orderBy: { openedAt: "asc" },
     });
-    const where: { tenantId: string; createdAt?: { gte: Date } } = { tenantId };
-    if (shift) where.createdAt = { gte: shift.openedAt };
+    const where: { tenantId: string; branchId: string; createdAt?: { gte: Date } } = {
+      tenantId,
+      branchId,
+    };
+    if (earliestShift) where.createdAt = { gte: earliestShift.openedAt };
+
     const logs = await this.prisma.voidLog.findMany({
       where,
       include: {
@@ -140,10 +203,26 @@ export class DashboardService {
     }));
   }
 
-  async lowStock(tenantId: string) {
-    const products = await this.prisma.product.findMany({
-      where: { tenantId, trackInventory: true, isActive: true },
+  async lowStock(tenantId: string, branchId: string) {
+    const branchProducts = await this.prisma.branchProduct.findMany({
+      where: {
+        tenantId,
+        branchId,
+        isActive: true,
+        product: { trackInventory: true, isActive: true },
+      },
+      include: { product: true },
+      orderBy: { stock: "asc" },
     });
-    return products.filter((p) => p.stock <= p.minStock);
+
+    return branchProducts
+      .filter((bp) => bp.stock <= bp.minStock)
+      .map((bp) => ({
+        id: bp.product.id,
+        name: bp.product.name,
+        stock: bp.stock,
+        minStock: bp.minStock,
+        trackInventory: bp.product.trackInventory,
+      }));
   }
 }

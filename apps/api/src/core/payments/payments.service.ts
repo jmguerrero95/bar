@@ -1,9 +1,8 @@
 import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
-import { SOCKET_EVENTS } from "@app/shared";
+import { PaymentMethod, SOCKET_EVENTS } from "@app/shared";
 import { CreatePaymentsDto } from "./payments.dto";
-import { PaymentMethod } from "@app/shared";
 
 @Injectable()
 export class PaymentsService {
@@ -12,11 +11,54 @@ export class PaymentsService {
     private readonly realtime: RealtimeGateway,
   ) {}
 
-  async create(tenantId: string, userId: string, orderId: string, dto: CreatePaymentsDto) {
+  async create(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    orderId: string,
+    dto: CreatePaymentsDto,
+  ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findFirst({ where: { id: orderId, tenantId } });
+      const order = await tx.order.findFirst({
+        where: { id: orderId, tenantId, branchId },
+      });
       if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") throw new BadRequestException("La comanda no está abierta");
+      if (order.status !== "OPEN") {
+        throw new BadRequestException("La comanda no está abierta");
+      }
+
+      let targetCashShiftId: string;
+      if (dto.cashRegisterId) {
+        const shift = await tx.cashShift.findFirst({
+          where: {
+            tenantId,
+            branchId,
+            cashRegisterId: dto.cashRegisterId,
+            status: "OPEN",
+          },
+        });
+        if (!shift) {
+          throw new BadRequestException("La caja seleccionada no tiene turno abierto");
+        }
+        targetCashShiftId = shift.id;
+      } else {
+        const openShifts = await tx.cashShift.findMany({
+          where: { tenantId, branchId, status: "OPEN" },
+          select: { id: true },
+        });
+        if (openShifts.length === 0) {
+          throw new BadRequestException("No hay turno abierto");
+        }
+        if (openShifts.length === 1) {
+          targetCashShiftId = openShifts[0].id;
+        } else if (openShifts.some((s) => s.id === order.cashShiftId)) {
+          targetCashShiftId = order.cashShiftId;
+        } else {
+          throw new BadRequestException(
+            "Hay varias cajas abiertas; selecciona la caja donde ingresa el pago",
+          );
+        }
+      }
 
       const remaining = order.totalCop - order.paidCop;
 
@@ -30,7 +72,9 @@ export class PaymentsService {
         .filter((p) => p.method !== "CASH")
         .reduce((s, p) => s + p.amountCop, 0);
       if (nonCashTotal > remaining) {
-        throw new BadRequestException("Los pagos digitales/tarjeta superan el saldo pendiente");
+        throw new BadRequestException(
+          "Los pagos digitales/tarjeta superan el saldo pendiente",
+        );
       }
 
       let runningRemaining = remaining;
@@ -46,7 +90,11 @@ export class PaymentsService {
           changeCop += p.amountCop - appliedAmount;
         }
         if (appliedAmount > 0) {
-          applied.push({ method: p.method, amountCop: appliedAmount, reference: p.reference });
+          applied.push({
+            method: p.method,
+            amountCop: appliedAmount,
+            reference: p.reference,
+          });
         }
         runningRemaining -= appliedAmount;
       }
@@ -57,8 +105,9 @@ export class PaymentsService {
         await tx.payment.create({
           data: {
             tenantId,
+            branchId,
             orderId,
-            cashShiftId: order.cashShiftId,
+            cashShiftId: targetCashShiftId,
             receivedById: userId,
             method: p.method as PaymentMethod,
             amountCop: p.amountCop,
@@ -66,6 +115,7 @@ export class PaymentsService {
           },
         });
       }
+
       const newPaid = order.paidCop + totalPaid;
       const close = newPaid >= order.totalCop;
       await tx.order.update({
@@ -77,15 +127,18 @@ export class PaymentsService {
         },
       });
       if (close && order.tableId) {
-        await tx.table.update({ where: { id: order.tableId }, data: { status: "FREE" } });
+        await tx.table.update({
+          where: { id: order.tableId },
+          data: { status: "FREE" },
+        });
       }
 
-      return { order, newPaid, close, totalPaid, changeCop, applied };
+      return { order, newPaid, close, changeCop };
     });
 
     const { order, newPaid, close } = result;
 
-    this.realtime.emitToTenant(tenantId, "order:updated", {
+    this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.ORDER_UPDATED, {
       orderId,
       tableId: order.tableId,
       totalCop: order.totalCop,
@@ -94,7 +147,7 @@ export class PaymentsService {
     });
 
     if (close && order.tableId) {
-      this.realtime.emitToTenant(tenantId, "table:updated", {
+      this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
         tableId: order.tableId,
         status: "FREE",
         orderId: null,

@@ -5,6 +5,10 @@ export const SOCKET_EVENTS = {
   KDS_ITEM_READY: "kds:item_ready",
   VOID_CREATED: "void:created",
   SHIFT_UPDATED: "shift:updated",
+  PRINTER_STATUS: "printer:status",
+  PRINT_JOB: "print:job",
+  PRINT_ACK: "print:ack",
+  HQ_ALERT: "hq:alert",
 } as const;
 
 export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];

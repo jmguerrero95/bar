@@ -8,6 +8,8 @@ import type { CloseShiftDto } from "./cash-shifts.dto";
 interface ShiftRow {
   id: string;
   tenantId: string;
+  branchId: string;
+  cashRegisterId: string;
   status: string;
   baseCashCop: number;
   openedAt: Date;
@@ -25,20 +27,43 @@ interface MovementRow {
 
 function createHarness(options?: {
   openOrders?: number;
+  otherOpenShifts?: number;
+  existingShift?: ShiftRow | null;
   payments?: PaymentRow[];
   movements?: MovementRow[];
   paidTips?: number[];
+  register?: { id: string; name: string; isActive: boolean } | null;
 }) {
   const shift: ShiftRow = {
     id: "shift-1",
     tenantId: "tenant-1",
+    branchId: "branch-1",
+    cashRegisterId: options?.register?.id ?? "reg-1",
     status: "OPEN",
     baseCashCop: 10000,
     openedAt: new Date("2026-12-02T12:00:00.000Z"),
   };
 
+  const registerRecord =
+    options?.register === undefined
+      ? { id: "reg-1", name: "Caja Principal", isActive: true }
+      : options.register;
+
+  const cashRegister = {
+    findFirst: vi.fn().mockResolvedValue(registerRecord),
+    findMany: vi
+      .fn()
+      .mockResolvedValue(registerRecord ? [registerRecord] : []),
+  };
+
   const cashShift = {
-    findFirst: vi.fn().mockResolvedValue(shift),
+    findFirst: vi
+      .fn()
+      .mockResolvedValue(
+        options?.existingShift === undefined ? shift : options.existingShift,
+      ),
+    findMany: vi.fn().mockResolvedValue([shift]),
+    count: vi.fn().mockResolvedValue(options?.otherOpenShifts ?? 0),
     create: vi.fn().mockImplementation(
       ({ data }: { data: Record<string, unknown> }) =>
         Promise.resolve({ ...shift, ...data }),
@@ -61,7 +86,7 @@ function createHarness(options?: {
     findMany: vi.fn().mockResolvedValue(options?.movements ?? []),
   };
 
-  const tx = { cashShift, order, payment, cashMovement };
+  const tx = { cashRegister, cashShift, order, payment, cashMovement };
 
   const prisma = {
     ...tx,
@@ -70,7 +95,7 @@ function createHarness(options?: {
     ),
   };
 
-  const realtime = { emitToTenant: vi.fn() };
+  const realtime = { emitToBranch: vi.fn(), emitToHq: vi.fn() };
 
   const service = new CashShiftsService(
     prisma as unknown as PrismaService,
@@ -91,31 +116,77 @@ function closeDto(overrides: Partial<CloseShiftDto> = {}): CloseShiftDto {
 }
 
 describe("CashShiftsService.open", () => {
-  it("bloquea un segundo turno abierto dentro de la transacción", async () => {
+  it("bloquea un segundo turno abierto dentro de la transacción en la misma caja", async () => {
     const { service, prisma } = createHarness();
 
     await expect(
-      service.open("tenant-1", "user-1", { baseCashCop: 10000 }),
+      service.open("tenant-1", "branch-1", "user-1", { baseCashCop: 10000 }),
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.cashShift.create).not.toHaveBeenCalled();
   });
+
+  it("permite abrir una segunda caja simultáneamente en la misma sede", async () => {
+    const { service, prisma, realtime } = createHarness({
+      existingShift: null,
+      register: { id: "reg-2", name: "Barra VIP", isActive: true },
+    });
+
+    const result = await service.open("tenant-1", "branch-1", "user-1", {
+      cashRegisterId: "reg-2",
+      baseCashCop: 50000,
+    });
+
+    expect(prisma.cashShift.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tenantId: "tenant-1",
+          branchId: "branch-1",
+          cashRegisterId: "reg-2",
+          baseCashCop: 50000,
+        }),
+      }),
+    );
+    expect(result).toMatchObject({ cashRegisterId: "reg-2", status: "OPEN" });
+    expect(realtime.emitToBranch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("CashShiftsService.close", () => {
-  it("bloquea el cierre cuando hay comandas abiertas", async () => {
-    const { service, prisma } = createHarness({ openOrders: 1 });
+  it("bloquea el cierre del último turno cuando hay comandas abiertas", async () => {
+    const { service, prisma } = createHarness({
+      openOrders: 1,
+      otherOpenShifts: 0,
+    });
 
     await expect(
-      service.close("tenant-1", "user-1", "OWNER", closeDto()),
+      service.close("tenant-1", "branch-1", "user-1", "OWNER", closeDto()),
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(prisma.cashShift.update).not.toHaveBeenCalled();
   });
 
-  it("calcula efectivo esperado y diferencia con la base, pagos y movimientos", async () => {
+  it("permite cerrar una caja aunque haya comandas abiertas si otra caja sigue abierta", async () => {
     const { service, prisma } = createHarness({
+      openOrders: 2,
+      otherOpenShifts: 1,
+    });
+
+    const result = await service.close(
+      "tenant-1",
+      "branch-1",
+      "user-1",
+      "OWNER",
+      closeDto({ cashRegisterId: "reg-1", countedCashCop: 10000, countedNequiCop: 0, countedCardCop: 0 }),
+    );
+
+    expect(prisma.cashShift.update).toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "CLOSED" });
+  });
+
+  it("calcula efectivo esperado, recaudo bruto y alerta HQ en faltante", async () => {
+    const { service, prisma, realtime } = createHarness({
       payments: [
         { method: "CASH", amountCop: 5000 },
         { method: "NEQUI", amountCop: 3000 },
@@ -130,6 +201,7 @@ describe("CashShiftsService.close", () => {
 
     const result = await service.close(
       "tenant-1",
+      "branch-1",
       "user-1",
       "OWNER",
       closeDto({ countedCashCop: 14000 }),
@@ -138,6 +210,7 @@ describe("CashShiftsService.close", () => {
     expect(prisma.cashShift.update).toHaveBeenCalledWith({
       where: { id: "shift-1" },
       data: expect.objectContaining({
+        grossPaymentsCop: 10000,
         expectedCashCop: 14500,
         expectedNequiCop: 3000,
         expectedCardCop: 2000,
@@ -146,13 +219,24 @@ describe("CashShiftsService.close", () => {
         discrepancyCardCop: 0,
         tipsCop: 2000,
       }),
+      include: { cashRegister: { select: { id: true, name: true } } },
     });
     expect(result).toMatchObject({
+      grossPaymentsCop: 10000,
       expectedCashCop: 14500,
       discrepancyCashCop: -500,
       tipsCop: 2000,
       status: "CLOSED",
     });
+    expect(realtime.emitToHq).toHaveBeenCalledWith(
+      "tenant-1",
+      "hq:alert",
+      expect.objectContaining({
+        type: "SHIFT_SHORTAGE",
+        branchId: "branch-1",
+        discrepancyCop: -500,
+      }),
+    );
   });
 
   it("no expone los totales esperados ni diferencias al rol CASHIER", async () => {
@@ -160,6 +244,7 @@ describe("CashShiftsService.close", () => {
 
     const result = await service.close(
       "tenant-1",
+      "branch-1",
       "user-1",
       "CASHIER",
       closeDto(),

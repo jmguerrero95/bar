@@ -50,10 +50,12 @@ export interface PlatformTenant {
   planType: "SMALL" | "MEDIUM" | "LARGE";
   maxDevices: number;
   maxStations: number;
+  maxBranches: number;
   features: Record<string, boolean> | null;
   subscriptionEndsAt: string | null;
   createdAt: string;
   counts: {
+    branches: number;
     users: number;
     tables: number;
     products: number;
@@ -69,6 +71,7 @@ export interface CreateTenantPayload {
   status: "TRIAL" | "ACTIVE";
   maxDevices: number;
   maxStations: number;
+  maxBranches: number;
   ownerName: string;
   ownerUsername: string;
   ownerPassword: string;
@@ -82,6 +85,7 @@ export interface UpdateTenantPayload {
   planType?: "SMALL" | "MEDIUM" | "LARGE";
   maxDevices?: number;
   maxStations?: number;
+  maxBranches?: number;
   subscriptionEndsAt?: string | null;
   features?: Record<string, boolean>;
 }

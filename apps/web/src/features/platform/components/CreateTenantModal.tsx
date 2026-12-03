@@ -28,6 +28,7 @@ export function CreateTenantModal({
   const [status, setStatus] = useState<CreateTenantPayload["status"]>("TRIAL");
   const [maxDevices, setMaxDevices] = useState("3");
   const [maxStations, setMaxStations] = useState("1");
+  const [maxBranches, setMaxBranches] = useState("1");
   const [ownerName, setOwnerName] = useState("");
   const [ownerUsername, setOwnerUsername] = useState("");
   const [ownerPassword, setOwnerPassword] = useState("");
@@ -51,6 +52,7 @@ export function CreateTenantModal({
       status,
       maxDevices: Number(maxDevices) || 0,
       maxStations: Number(maxStations) || 0,
+      maxBranches: Number(maxBranches) || 1,
       ownerName: ownerName.trim(),
       ownerUsername: ownerUsername.trim(),
       ownerPassword,
@@ -81,8 +83,8 @@ export function CreateTenantModal({
       setError("El PIN debe tener entre 4 y 6 dígitos");
       return;
     }
-    if (payload.maxDevices < 1 || payload.maxStations < 1) {
-      setError("Los límites de dispositivos y estaciones deben ser mayores a 0");
+    if (payload.maxDevices < 1 || payload.maxStations < 1 || payload.maxBranches < 1) {
+      setError("Los límites de dispositivos, estaciones y sedes deben ser mayores a 0");
       return;
     }
 
@@ -186,6 +188,17 @@ export function CreateTenantModal({
                 className={INPUT_CLASS}
                 value={maxStations}
                 onChange={(e) => setMaxStations(e.target.value)}
+              />
+            </div>
+            <div className="col-span-2">
+              <label className={LABEL_CLASS}>Máx. sedes</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                className={INPUT_CLASS}
+                value={maxBranches}
+                onChange={(e) => setMaxBranches(e.target.value)}
               />
             </div>
           </div>

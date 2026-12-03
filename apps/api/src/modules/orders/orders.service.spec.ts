@@ -19,6 +19,7 @@ vi.mock("bcrypt", () => ({
 interface OrderRow {
   id: string;
   tenantId: string;
+  branchId: string;
   orderNumber: number;
   status: string;
   tableId: string | null;
@@ -34,8 +35,10 @@ interface OrderRow {
 interface ItemRow {
   id: string;
   tenantId: string;
+  branchId: string;
   orderId: string;
   productId: string;
+  stationId: string | null;
   addedById: string;
   quantity: number;
   unitPriceCop: number;
@@ -74,7 +77,7 @@ function buildService<Tx extends object>(
     },
   };
 
-  const realtime = { emitToTenant: vi.fn() };
+  const realtime = { emitToBranch: vi.fn(), emitToHq: vi.fn() };
   const audit = { log: vi.fn().mockResolvedValue(undefined) };
 
   const service = new OrdersService(
@@ -90,6 +93,7 @@ function baseOrder(overrides: Partial<OrderRow> = {}): OrderRow {
   return {
     id: "order-1",
     tenantId: "tenant-1",
+    branchId: "branch-1",
     orderNumber: 1,
     status: "OPEN",
     tableId: "table-1",
@@ -108,8 +112,10 @@ function baseItem(overrides: Partial<ItemRow> = {}): ItemRow {
   return {
     id: "item-1",
     tenantId: "tenant-1",
+    branchId: "branch-1",
     orderId: "order-1",
     productId: "product-1",
+    stationId: "station-bar",
     addedById: "waiter-1",
     quantity: 1,
     unitPriceCop: 6000,
@@ -145,7 +151,8 @@ function createVoidHarness(options: {
     voidLog: {
       create: vi.fn().mockResolvedValue({ id: "void-1" }),
     },
-    product: {
+    branchProduct: {
+      findUnique: vi.fn().mockResolvedValue({ id: "bp-1", stock: 10 }),
       update: vi.fn().mockResolvedValue({}),
     },
     table: {
@@ -170,7 +177,14 @@ describe("OrdersService.voidItem", () => {
     });
 
     await expect(
-      service.voidItem("tenant-1", "waiter-1", "order-1", "item-1", voidDto),
+      service.voidItem(
+        "tenant-1",
+        "branch-1",
+        "waiter-1",
+        "order-1",
+        "item-1",
+        voidDto,
+      ),
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(tx.orderItem.update).not.toHaveBeenCalled();
@@ -189,6 +203,7 @@ describe("OrdersService.voidItem", () => {
 
     const result = await service.voidItem(
       "tenant-1",
+      "branch-1",
       "waiter-1",
       "order-1",
       "item-1",
@@ -208,10 +223,16 @@ describe("OrdersService.voidItem", () => {
       where: { id: "table-1" },
       data: { status: "FREE" },
     });
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "table:updated",
       expect.objectContaining({ tableId: "table-1", status: "FREE" }),
+    );
+    expect(realtime.emitToHq).toHaveBeenCalledWith(
+      "tenant-1",
+      "hq:alert",
+      expect.objectContaining({ type: "VOID_CREATED", branchId: "branch-1" }),
     );
   });
 
@@ -225,6 +246,7 @@ describe("OrdersService.voidItem", () => {
 
     const result = await service.voidItem(
       "tenant-1",
+      "branch-1",
       "waiter-1",
       "order-1",
       "item-1",
@@ -245,8 +267,9 @@ describe("OrdersService.voidItem", () => {
       where: { id: "table-1" },
       data: { status: "FREE" },
     });
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "table:updated",
       expect.objectContaining({ tableId: "table-1", status: "FREE" }),
     );
@@ -290,7 +313,13 @@ describe("OrdersService.applyDiscount", () => {
       adminPin: "1234",
     };
 
-    await service.applyDiscount("tenant-1", "waiter-1", "order-1", dto);
+    await service.applyDiscount(
+      "tenant-1",
+      "branch-1",
+      "waiter-1",
+      "order-1",
+      dto,
+    );
 
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "order-1" },
@@ -304,6 +333,7 @@ describe("OrdersService.applyDiscount", () => {
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: "tenant-1",
+        branchId: "branch-1",
         action: "ORDER_DISCOUNT_APPLIED",
         entity: "Order",
         entityId: "order-1",
@@ -314,8 +344,9 @@ describe("OrdersService.applyDiscount", () => {
         }),
       }),
     );
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "order:updated",
       expect.objectContaining({ orderId: "order-1" }),
     );
@@ -334,7 +365,13 @@ describe("OrdersService.applyDiscount", () => {
       adminPin: "1234",
     };
 
-    await service.applyDiscount("tenant-1", "waiter-1", "order-1", dto);
+    await service.applyDiscount(
+      "tenant-1",
+      "branch-1",
+      "waiter-1",
+      "order-1",
+      dto,
+    );
 
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "order-1" },
@@ -372,15 +409,16 @@ describe("OrdersService.updateTip", () => {
     const { service, realtime } = buildService(tx);
     const dto: UpdateTipDto = { tipCop: 1800 };
 
-    const result = await service.updateTip("tenant-1", "order-1", dto);
+    const result = await service.updateTip("tenant-1", "branch-1", "order-1", dto);
 
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "order-1" },
       data: { tipCop: 1800, totalCop: 19800 },
     });
     expect(result).toEqual(expect.objectContaining({ tipCop: 1800, totalCop: 19800 }));
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "order:updated",
       expect.objectContaining({ orderId: "order-1", totalCop: 19800 }),
     );
@@ -398,7 +436,7 @@ describe("OrdersService.updateTip", () => {
     const { service } = buildService(tx);
 
     await expect(
-      service.updateTip("tenant-1", "order-1", { tipCop: 5000 }),
+      service.updateTip("tenant-1", "branch-1", "order-1", { tipCop: 5000 }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(tx.order.update).not.toHaveBeenCalled();
@@ -426,7 +464,7 @@ describe("OrdersService.updateTip", () => {
     };
     const { service, realtime } = buildService(tx);
 
-    await service.updateTip("tenant-1", "order-1", { tipCop: 0 });
+    await service.updateTip("tenant-1", "branch-1", "order-1", { tipCop: 0 });
 
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "order-1" },
@@ -441,8 +479,9 @@ describe("OrdersService.updateTip", () => {
       where: { id: "table-1" },
       data: { status: "FREE" },
     });
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "table:updated",
       expect.objectContaining({ tableId: "table-1", status: "FREE" }),
     );
@@ -522,11 +561,12 @@ describe("OrdersService.split", () => {
       ],
     };
 
-    const result = await service.split("tenant-1", "order-1", dto);
+    const result = await service.split("tenant-1", "branch-1", "order-1", dto);
 
     expect(tx.order.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tenantId: "tenant-1",
+        branchId: "branch-1",
         orderNumber: 2,
         type: "QUICK_BAR",
         status: "OPEN",
@@ -543,6 +583,7 @@ describe("OrdersService.split", () => {
     });
     expect(tx.orderItem.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
+        branchId: "branch-1",
         orderId: "split-1",
         quantity: 1,
         totalPriceCop: 5000,
@@ -559,7 +600,7 @@ describe("OrdersService.split", () => {
     });
     expect(result.sourceOrder.id).toBe("order-1");
     expect(result.splitOrder.id).toBe("split-1");
-    expect(realtime.emitToTenant).toHaveBeenCalledTimes(3);
+    expect(realtime.emitToBranch).toHaveBeenCalledTimes(3);
   });
 
   it("rechaza dividir la comanda completa", async () => {
@@ -583,7 +624,7 @@ describe("OrdersService.split", () => {
     const { service } = buildService(tx);
 
     await expect(
-      service.split("tenant-1", "order-1", {
+      service.split("tenant-1", "branch-1", "order-1", {
         items: [{ orderItemId: "item-1", quantity: 2 }],
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -610,7 +651,7 @@ describe("OrdersService.split", () => {
     const { service } = buildService(tx);
 
     await expect(
-      service.split("tenant-1", "order-1", {
+      service.split("tenant-1", "branch-1", "order-1", {
         items: [{ orderItemId: "item-1", quantity: 1 }],
       }),
     ).rejects.toBeInstanceOf(ConflictException);
@@ -685,7 +726,7 @@ describe("OrdersService.split", () => {
 
     const { service, realtime } = buildService(tx);
 
-    const result = await service.split("tenant-1", "order-1", {
+    const result = await service.split("tenant-1", "branch-1", "order-1", {
       items: [
         { orderItemId: "item-a", quantity: 1 },
         { orderItemId: "item-b", quantity: 1 },
@@ -706,8 +747,9 @@ describe("OrdersService.split", () => {
       data: { status: "FREE" },
     });
     expect(result.sourceOrder.status).toBe("PAID");
-    expect(realtime.emitToTenant).toHaveBeenCalledWith(
+    expect(realtime.emitToBranch).toHaveBeenCalledWith(
       "tenant-1",
+      "branch-1",
       "table:updated",
       expect.objectContaining({
         tableId: "table-1",

@@ -3,6 +3,9 @@ import {
   WebSocketServer,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  SubscribeMessage,
+  MessageBody,
+  ConnectedSocket,
 } from "@nestjs/websockets";
 import { Server, Socket } from "socket.io";
 import { Injectable } from "@nestjs/common";
@@ -10,6 +13,13 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { getJwtSecret } from "../auth/jwt-secret.util";
+
+interface SocketUserData {
+  id: string;
+  tenantId: string;
+  role: string;
+  allBranches: boolean;
+}
 
 @Injectable()
 @WebSocketGateway({
@@ -25,10 +35,55 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly prisma: PrismaService,
   ) {}
 
+  private async resolveAccessibleBranchId(
+    user: SocketUserData,
+    requestedBranchId?: string,
+  ): Promise<string | null> {
+    if (user.allBranches) {
+      const branch = requestedBranchId
+        ? await this.prisma.branch.findFirst({
+            where: {
+              id: requestedBranchId,
+              tenantId: user.tenantId,
+              isActive: true,
+            },
+            select: { id: true },
+          })
+        : await this.prisma.branch.findFirst({
+            where: { tenantId: user.tenantId, isActive: true },
+            orderBy: { createdAt: "asc" },
+            select: { id: true },
+          });
+      return branch?.id ?? null;
+    }
+
+    const assignment = requestedBranchId
+      ? await this.prisma.userBranch.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            userId: user.id,
+            branchId: requestedBranchId,
+            branch: { isActive: true },
+          },
+          select: { branchId: true },
+        })
+      : await this.prisma.userBranch.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            userId: user.id,
+            branch: { isActive: true },
+          },
+          orderBy: { createdAt: "asc" },
+          select: { branchId: true },
+        });
+    return assignment?.branchId ?? null;
+  }
+
   async handleConnection(client: Socket) {
     try {
+      const auth = client.handshake.auth as { token?: string; branchId?: string } | undefined;
       const token =
-        (client.handshake.auth && (client.handshake.auth as { token?: string }).token) ||
+        auth?.token ||
         (client.handshake.headers.authorization || "").replace(/^Bearer\s+/i, "");
       if (!token) throw new Error("no token");
       const payload = await this.jwt.verifyAsync<{ sub: string }>(token, {
@@ -41,8 +96,26 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (!user || !user.isActive || user.tenant.status === "SUSPENDED") {
         throw new Error("invalid user");
       }
-      client.data.user = { id: user.id, tenantId: user.tenantId, role: user.role };
-      client.join(`tenant:${user.tenantId}`);
+
+      const socketUser: SocketUserData = {
+        id: user.id,
+        tenantId: user.tenantId,
+        role: user.role,
+        allBranches: user.allBranches,
+      };
+      const branchId = await this.resolveAccessibleBranchId(
+        socketUser,
+        auth?.branchId,
+      );
+      if (!branchId) throw new Error("no branch");
+
+      client.data.user = socketUser;
+      client.data.branchId = branchId;
+      await client.join(`tenant:${user.tenantId}`);
+      await client.join(`tenant:${user.tenantId}:branch:${branchId}`);
+      if (user.role === "OWNER" && user.allBranches) {
+        await client.join(`tenant:${user.tenantId}:hq`);
+      }
     } catch {
       client.disconnect();
     }
@@ -52,8 +125,39 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     // no-op
   }
 
+  @SubscribeMessage("branch:switch")
+  async handleBranchSwitch(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { branchId?: string },
+  ) {
+    const user = client.data.user as SocketUserData | undefined;
+    if (!user || !body?.branchId) {
+      return { ok: false };
+    }
+    const nextBranchId = await this.resolveAccessibleBranchId(user, body.branchId);
+    if (!nextBranchId) {
+      return { ok: false, error: "Sin acceso a la sede" };
+    }
+
+    const previousBranchId = client.data.branchId as string | undefined;
+    if (previousBranchId && previousBranchId !== nextBranchId) {
+      await client.leave(`tenant:${user.tenantId}:branch:${previousBranchId}`);
+    }
+    await client.join(`tenant:${user.tenantId}:branch:${nextBranchId}`);
+    client.data.branchId = nextBranchId;
+    return { ok: true, branchId: nextBranchId };
+  }
+
   emitToTenant(tenantId: string, event: string, payload: unknown) {
-    this.server.to(`tenant:${tenantId}`).emit(event, payload);
+    this.server?.to(`tenant:${tenantId}`).emit(event, payload);
+  }
+
+  emitToBranch(tenantId: string, branchId: string, event: string, payload: unknown) {
+    this.server?.to(`tenant:${tenantId}:branch:${branchId}`).emit(event, payload);
+  }
+
+  emitToHq(tenantId: string, event: string, payload: unknown) {
+    this.server?.to(`tenant:${tenantId}:hq`).emit(event, payload);
   }
 
   disconnectTenant(tenantId: string) {

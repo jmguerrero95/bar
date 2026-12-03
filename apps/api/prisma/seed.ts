@@ -16,22 +16,79 @@ async function main() {
       status: "ACTIVE",
       planType: "MEDIUM",
       maxDevices: 5,
-      maxStations: 1,
+      maxStations: 2,
+      maxBranches: 1,
       features: { inventory: true, dian: false },
     },
   });
 
+  const branch = await prisma.branch.upsert({
+    where: { tenantId_code: { tenantId: tenant.id, code: "principal" } },
+    update: { name: "Sede Principal", city: "Principal", isActive: true },
+    create: {
+      tenantId: tenant.id,
+      name: "Sede Principal",
+      code: "principal",
+      city: "Principal",
+      isActive: true,
+    },
+  });
+
+  await prisma.cashRegister.upsert({
+    where: { branchId_name: { branchId: branch.id, name: "Caja Principal" } },
+    update: { isActive: true },
+    create: {
+      tenantId: tenant.id,
+      branchId: branch.id,
+      name: "Caja Principal",
+      isActive: true,
+    },
+  });
+
+  const barStation = await prisma.station.upsert({
+    where: { branchId_key: { branchId: branch.id, key: "BAR" } },
+    update: { name: "Barra Principal", sortOrder: 0, isActive: true },
+    create: {
+      tenantId: tenant.id,
+      branchId: branch.id,
+      name: "Barra Principal",
+      key: "BAR",
+      sortOrder: 0,
+      isActive: true,
+    },
+  });
+
+  const kitchenStation = await prisma.station.upsert({
+    where: { branchId_key: { branchId: branch.id, key: "KITCHEN" } },
+    update: { name: "Cocina", sortOrder: 1, isActive: true },
+    create: {
+      tenantId: tenant.id,
+      branchId: branch.id,
+      name: "Cocina",
+      key: "KITCHEN",
+      sortOrder: 1,
+      isActive: true,
+    },
+  });
+
   const usersData = [
-    { username: "admin", name: "Administrador", role: "OWNER" as const, pinHash },
-    { username: "caja1", name: "Cajero 1", role: "CASHIER" as const, pinHash: null },
-    { username: "mesero1", name: "Mesero 1", role: "WAITER" as const, pinHash: null },
-    { username: "barra1", name: "Barra 1", role: "BARTENDER" as const, pinHash: null },
+    { username: "admin", name: "Administrador", role: "OWNER" as const, pinHash, allBranches: true },
+    { username: "caja1", name: "Cajero 1", role: "CASHIER" as const, pinHash: null, allBranches: false },
+    { username: "mesero1", name: "Mesero 1", role: "WAITER" as const, pinHash: null, allBranches: false },
+    { username: "barra1", name: "Barra 1", role: "BARTENDER" as const, pinHash: null, allBranches: false },
   ];
 
   for (const u of usersData) {
-    await prisma.user.upsert({
+    const user = await prisma.user.upsert({
       where: { tenantId_username: { tenantId: tenant.id, username: u.username } },
-      update: { passwordHash, pinHash: u.pinHash, role: u.role, name: u.name, isActive: true },
+      update: {
+        passwordHash,
+        pinHash: u.pinHash,
+        role: u.role,
+        name: u.name,
+        allBranches: u.allBranches,
+        isActive: true,
+      },
       create: {
         tenantId: tenant.id,
         username: u.username,
@@ -39,7 +96,18 @@ async function main() {
         role: u.role,
         passwordHash,
         pinHash: u.pinHash,
+        allBranches: u.allBranches,
         isActive: true,
+      },
+    });
+
+    await prisma.userBranch.upsert({
+      where: { userId_branchId: { userId: user.id, branchId: branch.id } },
+      update: {},
+      create: {
+        tenantId: tenant.id,
+        userId: user.id,
+        branchId: branch.id,
       },
     });
   }
@@ -54,10 +122,11 @@ async function main() {
   let num = 1;
   for (const t of tablesData) {
     await prisma.table.upsert({
-      where: { tenantId_number: { tenantId: tenant.id, number: num } },
+      where: { branchId_number: { branchId: branch.id, number: num } },
       update: { name: t.name, zone: t.zone, capacity: t.capacity, isActive: true },
       create: {
         tenantId: tenant.id,
+        branchId: branch.id,
         name: t.name,
         number: num,
         capacity: t.capacity,
@@ -70,7 +139,18 @@ async function main() {
   }
 
   // Categories + products
-  const catalog: { category: string; products: { name: string; priceCop: number; trackInventory?: boolean; stock?: number; minStock?: number; sendToKds?: boolean }[] }[] = [
+  const catalog: {
+    category: string;
+    products: {
+      name: string;
+      priceCop: number;
+      trackInventory?: boolean;
+      stock?: number;
+      minStock?: number;
+      sendToKds?: boolean;
+      stationKey?: string;
+    }[];
+  }[] = [
     {
       category: "Cervezas",
       products: [
@@ -106,7 +186,7 @@ async function main() {
       products: [
         { name: "Papas de Limón", priceCop: 4000, stock: 20 },
         { name: "Maní Salado", priceCop: 3500, stock: 20 },
-        { name: "Picada Pequeña", priceCop: 25000, stock: 10 },
+        { name: "Picada Pequeña", priceCop: 25000, stock: 10, stationKey: "KITCHEN" },
       ],
     },
   ];
@@ -125,40 +205,60 @@ async function main() {
     });
 
     for (const p of c.products) {
+      const stationKey = p.stationKey ?? "BAR";
+      const stationId = stationKey === "KITCHEN" ? kitchenStation.id : barStation.id;
       const existing = await prisma.product.findFirst({
         where: { tenantId: tenant.id, categoryId: category.id, name: p.name },
       });
-      if (existing) {
-        await prisma.product.update({
-          where: { id: existing.id },
-          data: {
-            priceCop: p.priceCop,
-            trackInventory: p.trackInventory ?? true,
-            stock: p.stock ?? existing.stock,
-            minStock: p.minStock ?? 5,
-            sendToKds: p.sendToKds ?? true,
-            isActive: true,
-          },
-        });
-      } else {
-        await prisma.product.create({
-          data: {
-            tenantId: tenant.id,
-            categoryId: category.id,
-            name: p.name,
-            priceCop: p.priceCop,
-            trackInventory: p.trackInventory ?? true,
-            stock: p.stock ?? 0,
-            minStock: p.minStock ?? 5,
-            sendToKds: p.sendToKds ?? true,
-            isActive: true,
-          },
-        });
-      }
+      const product = existing
+        ? await prisma.product.update({
+            where: { id: existing.id },
+            data: {
+              priceCop: p.priceCop,
+              trackInventory: p.trackInventory ?? true,
+              stock: p.stock ?? existing.stock,
+              minStock: p.minStock ?? 5,
+              sendToKds: p.sendToKds ?? true,
+              stationKey,
+              isActive: true,
+            },
+          })
+        : await prisma.product.create({
+            data: {
+              tenantId: tenant.id,
+              categoryId: category.id,
+              name: p.name,
+              priceCop: p.priceCop,
+              trackInventory: p.trackInventory ?? true,
+              stock: p.stock ?? 0,
+              minStock: p.minStock ?? 5,
+              sendToKds: p.sendToKds ?? true,
+              stationKey,
+              isActive: true,
+            },
+          });
+
+      await prisma.branchProduct.upsert({
+        where: { branchId_productId: { branchId: branch.id, productId: product.id } },
+        update: {
+          stationId,
+          minStock: p.minStock ?? 5,
+          isActive: true,
+        },
+        create: {
+          tenantId: tenant.id,
+          branchId: branch.id,
+          productId: product.id,
+          stock: p.stock ?? 0,
+          minStock: p.minStock ?? 5,
+          stationId,
+          isActive: true,
+        },
+      });
     }
   }
 
-  console.log("Seed completed for tenant", tenant.slug);
+  console.log("Seed completed for tenant", tenant.slug, "branch", branch.code);
 }
 
 main()

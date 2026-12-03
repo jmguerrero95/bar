@@ -1,18 +1,29 @@
-import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CreateUserDto, UpdateUserDto } from "./users.dto";
 
+interface UserBranchRef {
+  branch: { id: string; name: string; code: string; city: string };
+}
+
 interface UserRecord {
   id: string;
   name: string;
   username: string;
   role: string;
+  allBranches: boolean;
   isActive: boolean;
   pinHash: string | null;
   createdAt: Date;
+  branches?: UserBranchRef[];
 }
 
 @Injectable()
@@ -28,16 +39,41 @@ export class UsersService {
       name: user.name,
       username: user.username,
       role: user.role,
+      allBranches: user.allBranches,
+      branches: (user.branches ?? []).map((b) => b.branch),
       isActive: user.isActive,
       hasPin: Boolean(user.pinHash),
       createdAt: user.createdAt,
     };
   }
 
+  private async validateBranchIds(
+    tenantId: string,
+    branchIds: string[],
+  ): Promise<string[]> {
+    const unique = Array.from(new Set(branchIds));
+    if (unique.length === 0) return [];
+    const found = await this.prisma.branch.findMany({
+      where: { tenantId, id: { in: unique } },
+      select: { id: true },
+    });
+    if (found.length !== unique.length) {
+      throw new BadRequestException("Una o más sedes no pertenecen a este local");
+    }
+    return unique;
+  }
+
   async findAll(tenantId: string) {
     const users = await this.prisma.user.findMany({
       where: { tenantId },
       orderBy: [{ role: "asc" }, { name: "asc" }],
+      include: {
+        branches: {
+          include: {
+            branch: { select: { id: true, name: true, code: true, city: true } },
+          },
+        },
+      },
     });
     return users.map((u) => this.toPublic(u));
   }
@@ -50,18 +86,52 @@ export class UsersService {
       throw new ConflictException("Ya existe un usuario con ese nombre de usuario");
     }
 
+    const allBranches = dto.allBranches ?? dto.role === "OWNER";
+    let targetBranchIds = dto.branchIds
+      ? await this.validateBranchIds(tenantId, dto.branchIds)
+      : [];
+
+    if (!allBranches && targetBranchIds.length === 0) {
+      const firstBranch = await this.prisma.branch.findFirst({
+        where: { tenantId, isActive: true },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      if (firstBranch) targetBranchIds = [firstBranch.id];
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
 
-    const user = await this.prisma.user.create({
-      data: {
-        tenantId,
-        name: dto.name,
-        username: dto.username,
-        passwordHash,
-        pinHash,
-        role: dto.role,
-      },
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          tenantId,
+          name: dto.name,
+          username: dto.username,
+          passwordHash,
+          pinHash,
+          role: dto.role,
+          allBranches,
+        },
+      });
+
+      for (const branchId of targetBranchIds) {
+        await tx.userBranch.create({
+          data: { tenantId, userId: created.id, branchId },
+        });
+      }
+
+      return tx.user.findUniqueOrThrow({
+        where: { id: created.id },
+        include: {
+          branches: {
+            include: {
+              branch: { select: { id: true, name: true, code: true, city: true } },
+            },
+          },
+        },
+      });
     });
 
     await this.audit.log({
@@ -74,6 +144,7 @@ export class UsersService {
         name: user.name,
         username: user.username,
         role: user.role,
+        allBranches: user.allBranches,
         hasPin: Boolean(pinHash),
       },
     });
@@ -108,22 +179,54 @@ export class UsersService {
       }
     }
 
+    const nextAllBranches = dto.allBranches ?? existing.allBranches;
+    const validatedBranchIds =
+      dto.branchIds !== undefined
+        ? await this.validateBranchIds(tenantId, dto.branchIds)
+        : undefined;
+
+    if (!nextAllBranches && validatedBranchIds !== undefined && validatedBranchIds.length === 0) {
+      throw new BadRequestException("Asigna al menos una sede al integrante");
+    }
+
     const data: Prisma.UserUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    if (dto.allBranches !== undefined) data.allBranches = dto.allBranches;
     if (dto.password !== undefined) {
       data.passwordHash = await bcrypt.hash(dto.password, 10);
     }
     if (dto.pin !== undefined) {
       data.pinHash = dto.pin === null ? null : await bcrypt.hash(dto.pin, 10);
     }
-    // A user who is no longer an OWNER must not keep an admin PIN.
     if (nextRole !== "OWNER") {
       data.pinHash = null;
     }
 
-    const updated = await this.prisma.user.update({ where: { id }, data });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id }, data });
+
+      if (validatedBranchIds !== undefined) {
+        await tx.userBranch.deleteMany({ where: { tenantId, userId: id } });
+        for (const branchId of validatedBranchIds) {
+          await tx.userBranch.create({
+            data: { tenantId, userId: id, branchId },
+          });
+        }
+      }
+
+      return tx.user.findUniqueOrThrow({
+        where: { id },
+        include: {
+          branches: {
+            include: {
+              branch: { select: { id: true, name: true, code: true, city: true } },
+            },
+          },
+        },
+      });
+    });
 
     const nameChanged = dto.name !== undefined && dto.name !== existing.name;
     const roleChanged = dto.role !== undefined && dto.role !== existing.role;
@@ -140,6 +243,9 @@ export class UsersService {
     if (activeChanged) changed.push("isActive");
     if (passwordChanged) changed.push("password");
     if (pinChanged) changed.push("pin");
+    if (dto.allBranches !== undefined || dto.branchIds !== undefined) {
+      changed.push("branches");
+    }
 
     let hasSpecificAction = false;
 
