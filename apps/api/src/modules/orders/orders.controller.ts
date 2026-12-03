@@ -1,7 +1,16 @@
-import { Controller, Get, Post, Param, Body, UseGuards, Query } from "@nestjs/common";
+import { Controller, Get, Post, Patch, Param, Body, UseGuards, Query } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { OrdersService } from "./orders.service";
-import { CreateOrderDto, AddOrderItemsDto, MoveTableDto, MergeOrderDto, VoidItemDto } from "./orders.dto";
+import {
+  CreateOrderDto,
+  AddOrderItemsDto,
+  MoveTableDto,
+  MergeOrderDto,
+  VoidItemDto,
+  ApplyDiscountDto,
+  UpdateTipDto,
+  SplitOrderDto,
+} from "./orders.dto";
 import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
 import { RolesGuard } from "../../core/auth/roles.guard";
 import { Roles } from "../../core/auth/roles.decorator";
@@ -80,5 +89,36 @@ export class OrdersController {
     @Param("id") id: string,
   ) {
     return this.service.cancel(user.tenantId, id);
+  }
+
+  @Patch(":id/tip")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  updateTip(
+    @CurrentUser() user: { tenantId: string },
+    @Param("id") id: string,
+    @Body() dto: UpdateTipDto,
+  ) {
+    return this.service.updateTip(user.tenantId, id, dto);
+  }
+
+  @Post(":id/discount")
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  applyDiscount(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @Param("id") id: string,
+    @Body() dto: ApplyDiscountDto,
+  ) {
+    return this.service.applyDiscount(user.tenantId, user.id, id, dto);
+  }
+
+  @Post(":id/split")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  split(
+    @CurrentUser() user: { tenantId: string },
+    @Param("id") id: string,
+    @Body() dto: SplitOrderDto,
+  ) {
+    return this.service.split(user.tenantId, id, dto);
   }
 }

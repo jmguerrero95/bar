@@ -13,6 +13,10 @@ export default function PreCheckModal({
     orderNumber: number;
     table?: { name: string } | null;
     tableId: string | null;
+    subtotalCop: number;
+    discountCop: number;
+    discountReason: string | null;
+    tipCop: number;
     totalCop: number;
     paidCop: number;
     items: { quantity: number; productName?: string; product?: { name: string }; totalPriceCop: number; status: string }[];
@@ -23,15 +27,28 @@ export default function PreCheckModal({
   const tenantName = user?.tenantName ?? "Bar Tomadero";
   const tableName = order.table?.name ?? (order.tableId ? "Mesa" : "Barra Rápida");
   const items = order.items.filter((i) => i.status !== "VOIDED");
+  const netTotal = Math.max(0, order.subtotalCop - order.discountCop);
+  const suggestedTip = Math.round(netTotal * 0.1);
+  const totalWithSuggested = netTotal + suggestedTip;
   const text = [
     `${tenantName} · Pre-cuenta`,
     `Mesa: ${tableName} · Comanda #${order.orderNumber}`,
     "",
     ...items.map((i) => `${i.quantity}x ${i.productName ?? i.product?.name} - ${formatCop(i.totalPriceCop)}`),
     "",
+    `Subtotal: ${formatCop(order.subtotalCop)}`,
+    order.discountCop > 0 ? `Descuento: -${formatCop(order.discountCop)}` : "",
+    order.tipCop > 0 ? `Propina voluntaria: ${formatCop(order.tipCop)}` : "",
     `Total: ${formatCop(order.totalCop)}`,
     order.paidCop > 0 ? `Abonado: ${formatCop(order.paidCop)}` : "",
     order.totalCop - order.paidCop > 0 ? `Saldo: ${formatCop(order.totalCop - order.paidCop)}` : "",
+    "",
+    order.tipCop === 0
+      ? `Propina voluntaria sugerida 10% (Ley 1935/2018): ${formatCop(suggestedTip)}`
+      : "",
+    order.tipCop === 0
+      ? `Total con servicio sugerido: ${formatCop(totalWithSuggested)}`
+      : "Incluye propina voluntaria · Ley 1935/2018",
   ]
     .filter(Boolean)
     .join("\n");
@@ -69,6 +86,22 @@ export default function PreCheckModal({
           ))}
         </div>
         <div className="border-t border-dashed border-slate-300 dark:border-zinc-700 pt-2 space-y-1">
+          <div className="flex justify-between text-xs">
+            <span>Subtotal</span>
+            <span className="tabular-nums">{formatCop(order.subtotalCop)}</span>
+          </div>
+          {order.discountCop > 0 && (
+            <div className="flex justify-between text-xs text-emerald-600 dark:text-emerald-400">
+              <span>Descuento{order.discountReason ? ` (${order.discountReason})` : ""}</span>
+              <span className="tabular-nums">-{formatCop(order.discountCop)}</span>
+            </div>
+          )}
+          {order.tipCop > 0 && (
+            <div className="flex justify-between text-xs">
+              <span>Propina voluntaria</span>
+              <span className="tabular-nums">{formatCop(order.tipCop)}</span>
+            </div>
+          )}
           <div className="flex justify-between font-bold">
             <span>Total</span>
             <span className="tabular-nums">{formatCop(order.totalCop)}</span>
@@ -83,6 +116,27 @@ export default function PreCheckModal({
             <div className="flex justify-between text-xs">
               <span>Saldo</span>
               <span className="tabular-nums">{formatCop(order.totalCop - order.paidCop)}</span>
+            </div>
+          )}
+        </div>
+        <div className="border-t border-dashed border-slate-300 dark:border-zinc-700 pt-2 space-y-1">
+          {order.tipCop === 0 ? (
+            <>
+              <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                <span>Propina sugerida 10%</span>
+                <span className="tabular-nums">{formatCop(suggestedTip)}</span>
+              </div>
+              <div className="flex justify-between text-xs font-semibold">
+                <span>Total con servicio</span>
+                <span className="tabular-nums">{formatCop(totalWithSuggested)}</span>
+              </div>
+              <div className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center pt-1">
+                Propina voluntaria · Ley 1935/2018
+              </div>
+            </>
+          ) : (
+            <div className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center pt-1">
+              Incluye propina voluntaria · Ley 1935/2018
             </div>
           )}
         </div>

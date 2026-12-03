@@ -41,3 +41,28 @@ export const MarkRoundReadySchema = z.object({
   roundNumber: z.number().int().min(1),
 });
 export type MarkRoundReadyDto = z.infer<typeof MarkRoundReadySchema>;
+
+export const ApplyDiscountSchema = z.object({
+  type: z.enum(["PERCENT", "AMOUNT"]),
+  value: z.number().int().min(0),
+  reason: z.string().min(2),
+  adminPin: z.string().min(4).max(6),
+});
+export type ApplyDiscountDto = z.infer<typeof ApplyDiscountSchema>;
+
+export const UpdateTipSchema = z.object({
+  tipCop: z.number().int().min(0),
+});
+export type UpdateTipDto = z.infer<typeof UpdateTipSchema>;
+
+export const SplitOrderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        orderItemId: z.string().min(1),
+        quantity: z.number().int().min(1),
+      }),
+    )
+    .min(1),
+});
+export type SplitOrderDto = z.infer<typeof SplitOrderSchema>;

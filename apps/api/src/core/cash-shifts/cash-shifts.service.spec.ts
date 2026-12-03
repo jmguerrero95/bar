@@ -27,6 +27,7 @@ function createHarness(options?: {
   openOrders?: number;
   payments?: PaymentRow[];
   movements?: MovementRow[];
+  paidTips?: number[];
 }) {
   const shift: ShiftRow = {
     id: "shift-1",
@@ -49,6 +50,9 @@ function createHarness(options?: {
   };
   const order = {
     count: vi.fn().mockResolvedValue(options?.openOrders ?? 0),
+    findMany: vi.fn().mockResolvedValue(
+      (options?.paidTips ?? []).map((tipCop) => ({ tipCop })),
+    ),
   };
   const payment = {
     findMany: vi.fn().mockResolvedValue(options?.payments ?? []),
@@ -121,6 +125,7 @@ describe("CashShiftsService.close", () => {
         { type: "EXPENSE", amountCop: 1000 },
         { type: "INCOME", amountCop: 500 },
       ],
+      paidTips: [1500, 500],
     });
 
     const result = await service.close(
@@ -139,11 +144,13 @@ describe("CashShiftsService.close", () => {
         discrepancyCashCop: -500,
         discrepancyNequiCop: 0,
         discrepancyCardCop: 0,
+        tipsCop: 2000,
       }),
     });
     expect(result).toMatchObject({
       expectedCashCop: 14500,
       discrepancyCashCop: -500,
+      tipsCop: 2000,
       status: "CLOSED",
     });
   });

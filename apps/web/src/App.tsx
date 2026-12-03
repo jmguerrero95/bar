@@ -15,6 +15,8 @@ import KdsPage from "./features/kds/KdsPage";
 import DashboardPage from "./features/dashboard/DashboardPage";
 import ShiftsPage from "./features/shifts/ShiftsPage";
 import SettingsPage from "./features/settings/SettingsPage";
+import PlatformLoginPage from "./features/platform/PlatformLoginPage";
+import PlatformDashboardPage from "./features/platform/PlatformDashboardPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -60,6 +62,8 @@ export default function App() {
       <ErrorBoundary>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/admin/login" element={<PlatformLoginPage />} />
+        <Route path="/admin" element={<PlatformDashboardPage />} />
         <Route element={<Protected />}>
           <Route
             path="/"

@@ -10,17 +10,59 @@ export default function PaymentModal({
   onClose,
   onDone,
 }: {
-  order: { id: string; totalCop: number; paidCop: number };
+  order: {
+    id: string;
+    totalCop: number;
+    paidCop: number;
+    subtotalCop?: number;
+    discountCop?: number;
+    tipCop?: number;
+  };
   onClose: () => void;
   onDone: () => void;
 }) {
-  const remaining = order.totalCop - order.paidCop;
+  const [totalCop, setTotalCop] = useState(order.totalCop);
+  const [tipCop, setTipCop] = useState(order.tipCop ?? 0);
+  const [tipInput, setTipInput] = useState(String(order.tipCop ?? 0));
+  const [tipLoading, setTipLoading] = useState(false);
+  const remaining = Math.max(0, totalCop - order.paidCop);
+  const tipBase = Math.max(0, (order.subtotalCop ?? 0) - (order.discountCop ?? 0));
+  const suggestedTip = Math.round(tipBase * 0.1);
   const [cash, setCash] = useState(String(remaining));
   const [nequi, setNequi] = useState("0");
   const [card, setCard] = useState("0");
   const [activeMethod, setActiveMethod] = useState<"CASH" | "NEQUI" | "CARD">("CASH");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function applyTip(nextTip: number) {
+    setTipLoading(true);
+    setError(null);
+    try {
+      const res = await api.patch(`/orders/${order.id}/tip`, { tipCop: nextTip });
+      const newTotal = typeof res.data?.totalCop === "number" ? res.data.totalCop : totalCop;
+      setTotalCop(newTotal);
+      setTipCop(nextTip);
+      setTipInput(String(nextTip));
+      const nextRemaining = Math.max(0, newTotal - order.paidCop);
+      const cashAmount = Number(cash) || 0;
+      const nequiAmount = Number(nequi) || 0;
+      const cardAmount = Number(card) || 0;
+      const otherAmounts =
+        activeMethod === "CASH"
+          ? nequiAmount + cardAmount
+          : activeMethod === "NEQUI"
+            ? cashAmount + cardAmount
+            : cashAmount + nequiAmount;
+      if (otherAmounts === 0) {
+        setMethodAmount(activeMethod, String(nextRemaining));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error");
+    } finally {
+      setTipLoading(false);
+    }
+  }
 
   const cashN = Number(cash) || 0;
   const nequiN = Number(nequi) || 0;
@@ -53,16 +95,55 @@ export default function PaymentModal({
   async function submit() {
     setLoading(true);
     setError(null);
-    const payments: { method: string; amountCop: number }[] = [];
-    if (cashN > 0) payments.push({ method: "CASH", amountCop: cashN });
-    if (nequiN > 0) payments.push({ method: "NEQUI", amountCop: nequiN });
-    if (cardN > 0) payments.push({ method: "CARD", amountCop: cardN });
-    if (payments.length === 0) {
-      setError("Ingresa un monto");
-      setLoading(false);
-      return;
-    }
     try {
+      const parsedTip = Math.max(0, Math.trunc(Number(tipInput) || 0));
+      let effectiveTotal = totalCop;
+      let localCash = cashN;
+      let localNequi = nequiN;
+      let localCard = cardN;
+
+      if (parsedTip !== tipCop) {
+        const tipRes = await api.patch(`/orders/${order.id}/tip`, {
+          tipCop: parsedTip,
+        });
+        effectiveTotal =
+          typeof tipRes.data?.totalCop === "number"
+            ? tipRes.data.totalCop
+            : totalCop;
+        setTotalCop(effectiveTotal);
+        setTipCop(parsedTip);
+        setTipInput(String(parsedTip));
+
+        const nextRemaining = Math.max(0, effectiveTotal - order.paidCop);
+        const otherAmounts =
+          activeMethod === "CASH"
+            ? localNequi + localCard
+            : activeMethod === "NEQUI"
+              ? localCash + localCard
+              : localCash + localNequi;
+        if (otherAmounts === 0) {
+          if (activeMethod === "CASH") {
+            localCash = nextRemaining;
+            setCash(String(nextRemaining));
+          } else if (activeMethod === "NEQUI") {
+            localNequi = nextRemaining;
+            setNequi(String(nextRemaining));
+          } else {
+            localCard = nextRemaining;
+            setCard(String(nextRemaining));
+          }
+        }
+      }
+
+      const payments: { method: string; amountCop: number }[] = [];
+      if (localCash > 0) payments.push({ method: "CASH", amountCop: localCash });
+      if (localNequi > 0) payments.push({ method: "NEQUI", amountCop: localNequi });
+      if (localCard > 0) payments.push({ method: "CARD", amountCop: localCard });
+      if (payments.length === 0) {
+        setError("Ingresa un monto");
+        return;
+      }
+
       const res = await api.post(`/orders/${order.id}/payments`, { payments });
       const changeCop = res.data?.changeCop ?? 0;
       if (changeCop > 0) {
@@ -93,6 +174,48 @@ export default function PaymentModal({
         </div>
 
         {error && <div className="text-sm text-rose-500">{error}</div>}
+
+        <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">Propina voluntaria</span>
+            <span className="text-sm font-semibold tabular-nums">{formatCop(tipCop)}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => applyTip(0)}
+              disabled={tipLoading}
+              className={`px-2.5 py-1.5 rounded-lg text-xs border transition ${
+                tipCop === 0
+                  ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+              }`}
+            >
+              Sin propina
+            </button>
+            <button
+              onClick={() => applyTip(suggestedTip)}
+              disabled={tipLoading || suggestedTip === 0}
+              className={`px-2.5 py-1.5 rounded-lg text-xs border transition ${
+                tipCop === suggestedTip && suggestedTip > 0
+                  ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+              }`}
+            >
+              +10% sugerida ({formatCop(suggestedTip)})
+            </button>
+            <input
+              type="number"
+              value={tipInput}
+              onChange={(e) => setTipInput(e.target.value)}
+              onBlur={() => {
+                const next = Math.max(0, Number(tipInput) || 0);
+                if (next !== tipCop) applyTip(next);
+              }}
+              className="w-24 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs tabular-nums"
+              placeholder="Otra"
+            />
+          </div>
+        </div>
 
         <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
           {methodTabs.map((m) => (
@@ -161,7 +284,12 @@ export default function PaymentModal({
                 </button>
               ))}
               <button
-                onClick={() => setMethodAmount(activeMethod, String(remaining))}
+                onClick={() =>
+                  setMethodAmount(
+                    activeMethod,
+                    String(Math.max(0, remaining - nequiN - cardN)),
+                  )
+                }
                 className="flex-1 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
               >
                 Restante
@@ -232,7 +360,7 @@ export default function PaymentModal({
           <Button variant="secondary" onClick={onClose} className="flex-1">
             Cancelar
           </Button>
-          <Button variant="primary" onClick={submit} disabled={loading} className="flex-1">
+          <Button variant="primary" onClick={submit} disabled={loading || tipLoading} className="flex-1">
             {loading ? "..." : "Confirmar pago"}
           </Button>
         </div>

@@ -9,6 +9,7 @@ import { CatalogModule } from "./core/catalog/catalog.module";
 import { RealtimeModule } from "./core/realtime/realtime.module";
 import { AuditModule } from "./core/audit/audit.module";
 import { UsersModule } from "./core/users/users.module";
+import { PlatformModule } from "./core/platform/platform.module";
 import { TablesModule } from "./modules/tables/tables.module";
 import { OrdersModule } from "./modules/orders/orders.module";
 import { PaymentsModule } from "./core/payments/payments.module";
@@ -32,6 +33,7 @@ import { HealthController } from "./health/health.controller";
     PaymentsModule,
     KdsModule,
     DashboardModule,
+    PlatformModule,
   ],
   controllers: [HealthController],
   providers: [
