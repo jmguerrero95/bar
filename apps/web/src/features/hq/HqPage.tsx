@@ -239,49 +239,49 @@ export default function HqPage() {
 
       {/* National KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <DollarSign className="w-4 h-4 text-emerald-500" />
-            Ventas Netas Nacionales
+            <DollarSign className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span>Ventas Netas Nacionales</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums truncate">
             {formatCop(kpis?.totalNetSalesCop ?? 0)}
           </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {kpis?.activeBranchesCount ?? 0} sedes · {kpis?.openShiftsCount ?? 0} turnos abiertos
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <TrendingUp className="w-4 h-4 text-amber-500" />
-            Propinas Consolidadas
+            <TrendingUp className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Propinas Consolidadas</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400 truncate">
             {formatCop(kpis?.totalTipsCop ?? 0)}
           </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Del {range.from} al {range.to}
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <UtensilsCrossed className="w-4 h-4 text-sky-500" />
-            Mesas y Consumo Abierto
+            <UtensilsCrossed className="w-4 h-4 text-sky-500 shrink-0" />
+            <span>Mesas y Consumo Abierto</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums truncate">
             {formatCop(kpis?.totalOpenTabsCop ?? 0)}
           </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {kpis?.totalOccupiedTables ?? 0} / {kpis?.totalTables ?? 0} mesas ocupadas
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <AlertTriangle className="w-4 h-4 text-rose-500" />
-            Alertas del Periodo
+            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+            <span>Alertas del Periodo</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{data?.alerts.length ?? 0}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums">{data?.alerts.length ?? 0}</div>
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Anulaciones y descuadres
           </div>
         </Card>

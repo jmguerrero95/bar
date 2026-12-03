@@ -111,6 +111,17 @@ export default function PreCheckModal({
     }
   }
 
+  function printBrowserReceipt() {
+    document.body.dataset.printMode = "receipt";
+    const cleanup = () => {
+      delete document.body.dataset.printMode;
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    window.setTimeout(cleanup, 2000);
+  }
+
   return (
     <Modal open={true} onClose={onClose} title="Pre-cuenta" className="max-w-sm">
       <div className="printable-receipt bg-white dark:bg-zinc-900 text-slate-900 dark:text-slate-100 rounded-xl p-4 font-mono text-sm space-y-2 border border-slate-200 dark:border-zinc-800">
@@ -208,7 +219,7 @@ export default function PreCheckModal({
           <Copy className="w-4 h-4 shrink-0" />
           <span className="truncate">Copiar</span>
         </Button>
-        <Button variant="primary" onClick={() => window.print()} className="px-2">
+        <Button variant="primary" onClick={printBrowserReceipt} className="px-2">
           <Printer className="w-4 h-4 shrink-0" />
           <span className="truncate">Imprimir</span>
         </Button>

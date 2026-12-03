@@ -8,7 +8,7 @@ export const USER_ROLE_LABELS: Record<string, string> = {
   OWNER: "Dueño",
   CASHIER: "Cajero",
   WAITER: "Mesero",
-  BARTENDER: "Barra",
+  BARTENDER: "Barra / Cocina",
 };
 
 export const ORDER_ITEM_STATUS_LABELS: Record<string, string> = {

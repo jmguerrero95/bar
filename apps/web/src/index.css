@@ -100,9 +100,18 @@ body {
   animation: modalIn 150ms ease-out;
 }
 
-/* Thermal 80mm receipt printing */
+.print-only {
+  display: none;
+}
+
+/* Dual-mode Print CSS: standard Letter reports by default, 80mm thermal when PreCheck sets data-print-mode="receipt" */
 @media print {
   @page {
+    size: letter portrait;
+    margin: 12mm;
+  }
+
+  @page receipt {
     size: 80mm auto;
     margin: 2mm;
   }
@@ -110,26 +119,61 @@ body {
   html,
   body {
     background: #ffffff !important;
-    color: #000000 !important;
+    color: #0f172a !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
-  [role="dialog"],
-  [role="dialog"] > div {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  .printable-report,
+  .printable-report * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .printable-report [class*="dark:bg-"],
+  .printable-report [class*="bg-white"],
+  .printable-report [class*="bg-slate-50"] {
+    background-color: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  .printable-report .print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Thermal 80mm receipt mode (activated only from PreCheckModal) */
+  body[data-print-mode="receipt"] [role="dialog"],
+  body[data-print-mode="receipt"] [role="dialog"] > div {
     position: static !important;
     overflow: visible !important;
     max-height: none !important;
     backdrop-filter: none !important;
   }
 
-  body * {
+  body[data-print-mode="receipt"] * {
     visibility: hidden !important;
   }
 
-  .printable-receipt,
-  .printable-receipt * {
+  body[data-print-mode="receipt"] .printable-receipt,
+  body[data-print-mode="receipt"] .printable-receipt * {
     visibility: visible !important;
     color: #000000 !important;
     background: #ffffff !important;
@@ -137,7 +181,8 @@ body {
     box-shadow: none !important;
   }
 
-  .printable-receipt {
+  body[data-print-mode="receipt"] .printable-receipt {
+    page: receipt;
     position: fixed !important;
     top: 0 !important;
     left: 0 !important;

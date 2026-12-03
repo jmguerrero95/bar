@@ -21,7 +21,7 @@ const ROLE_LABELS_ES: Record<string, string> = {
   OWNER: "Dueño",
   CASHIER: "Cajero",
   WAITER: "Mesero",
-  BARTENDER: "Bartender",
+  BARTENDER: "Barra / Cocina",
 };
 
 @Injectable()
@@ -374,6 +374,136 @@ export class ReportsService {
     return str;
   }
 
+  private addStyledSheet(
+    workbook: ExcelJS.Workbook,
+    sheetName: string,
+    title: string,
+    periodLabel: string,
+    headers: string[],
+    rows: (string | number)[][],
+  ) {
+    const sheet = workbook.addWorksheet(sheetName);
+    const colCount = Math.max(headers.length, 1);
+
+    const titleRow = sheet.addRow([title]);
+    if (colCount > 1) {
+      sheet.mergeCells(1, 1, 1, colCount);
+    }
+    titleRow.height = 26;
+    const titleCell = titleRow.getCell(1);
+    titleCell.font = { bold: true, size: 13, color: { argb: "FFF59E0B" } };
+    titleCell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF0F172A" },
+    };
+    titleCell.alignment = { vertical: "middle", horizontal: "left" };
+
+    const metaRow = sheet.addRow([periodLabel]);
+    if (colCount > 1) {
+      sheet.mergeCells(2, 1, 2, colCount);
+    }
+    metaRow.getCell(1).font = { italic: true, size: 10, color: { argb: "FF475569" } };
+
+    sheet.addRow([]);
+
+    const headerRow = sheet.addRow(headers);
+    headerRow.height = 22;
+    headerRow.eachCell((cell) => {
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFF59E0B" },
+      };
+      cell.font = { bold: true, size: 10, color: { argb: "FF0F172A" } };
+      cell.alignment = { vertical: "middle" };
+      cell.border = {
+        top: { style: "thin", color: { argb: "FFD97706" } },
+        bottom: { style: "thin", color: { argb: "FFD97706" } },
+      };
+    });
+
+    sheet.views = [{ state: "frozen", ySplit: 4 }];
+    sheet.autoFilter = {
+      from: { row: 4, column: 1 },
+      to: { row: 4, column: colCount },
+    };
+
+    rows.forEach((rowVals, idx) => {
+      const row = sheet.addRow(rowVals);
+      const isAlt = idx % 2 === 1;
+      row.eachCell((cell) => {
+        if (isAlt) {
+          cell.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFF8FAFC" },
+          };
+        }
+        cell.border = {
+          bottom: { style: "thin", color: { argb: "FFE2E8F0" } },
+        };
+      });
+    });
+
+    if (rows.length > 0) {
+      const summableCols = headers.map((h) => {
+        const lower = h.toLowerCase();
+        return (
+          h.includes("(COP)") ||
+          lower === "comandas" ||
+          lower === "unidades" ||
+          lower === "cantidad" ||
+          lower === "anulaciones"
+        );
+      });
+      if (summableCols.some(Boolean)) {
+        const totalsRowValues: (string | number)[] = headers.map((_, colIdx) => {
+          if (colIdx === 0) return "TOTAL";
+          if (!summableCols[colIdx]) return "";
+          return rows.reduce((sum, r) => {
+            const v = r[colIdx];
+            return sum + (typeof v === "number" ? v : 0);
+          }, 0);
+        });
+        const totalRow = sheet.addRow(totalsRowValues);
+        totalRow.height = 22;
+        totalRow.eachCell((cell) => {
+          cell.font = { bold: true, color: { argb: "FF0F172A" } };
+          cell.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFFEF3C7" },
+          };
+          cell.border = {
+            top: { style: "medium", color: { argb: "FFF59E0B" } },
+            bottom: { style: "double", color: { argb: "FFF59E0B" } },
+          };
+        });
+      }
+    }
+
+    headers.forEach((header, idx) => {
+      const col = sheet.getColumn(idx + 1);
+      if (header.includes("(COP)")) {
+        col.numFmt = '"$ "#,##0';
+      } else if (
+        ["comandas", "unidades", "cantidad", "anulaciones"].includes(
+          header.toLowerCase(),
+        )
+      ) {
+        col.numFmt = "#,##0";
+      } else if (header.includes("%")) {
+        col.numFmt = '0.0"%"';
+      }
+      const maxLen = Math.max(
+        header.length,
+        ...rows.map((r) => String(r[idx] ?? "").length),
+      );
+      col.width = Math.min(Math.max(maxLen + 5, 13), 42);
+    });
+  }
+
   async exportReport(
     format: "xlsx" | "csv",
     dataset: "sales" | "shifts" | "staff" | "voids",
@@ -386,10 +516,12 @@ export class ReportsService {
     let headers: string[] = [];
     let rows: (string | number)[][] = [];
     let sheetName = "Reporte";
+    let salesOverview: Awaited<ReturnType<ReportsService["overview"]>> | null = null;
 
     if (dataset === "sales") {
       sheetName = "Ventas Diarias";
       const data = await this.overview(filter);
+      salesOverview = data;
       headers = [
         "Fecha",
         "Ventas Netas (COP)",
@@ -548,33 +680,66 @@ export class ReportsService {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Bar Tomadero";
     workbook.created = new Date();
-    const sheet = workbook.addWorksheet(sheetName);
-    sheet.addRow(headers);
-    const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true };
-    headerRow.eachCell((cell) => {
-      cell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FFF59E0B" },
-      };
-      cell.font = { bold: true, color: { argb: "FF0F172A" } };
-    });
+    const generatedAt = new Intl.DateTimeFormat("es-CO", {
+      timeZone: "America/Bogota",
+      dateStyle: "short",
+      timeStyle: "short",
+    }).format(new Date());
+    const periodLabel = `Periodo: ${fromStr} al ${toStr} · Generado: ${generatedAt}`;
 
-    for (const row of rows) {
-      sheet.addRow(row);
-    }
+    this.addStyledSheet(
+      workbook,
+      sheetName,
+      `Bar Tomadero · ${sheetName}`,
+      periodLabel,
+      headers,
+      rows,
+    );
 
-    headers.forEach((header, idx) => {
-      const col = sheet.getColumn(idx + 1);
-      const isMoney = header.includes("(COP)");
-      if (isMoney) col.numFmt = "#,##0";
-      const maxLen = Math.max(
-        header.length,
-        ...rows.map((r) => String(r[idx] ?? "").length),
+    if (salesOverview) {
+      this.addStyledSheet(
+        workbook,
+        "Top Productos",
+        "Bar Tomadero · Productos Más Vendidos",
+        periodLabel,
+        ["Producto", "Categoría", "Unidades", "Total (COP)"],
+        salesOverview.topProducts.map((p) => [
+          p.productName,
+          p.categoryName,
+          p.quantity,
+          p.totalCop,
+        ]),
       );
-      col.width = Math.min(Math.max(maxLen + 4, 12), 40);
-    });
+
+      const methodLabels: Record<string, string> = {
+        CASH: "Efectivo",
+        NEQUI: "Nequi",
+        CARD: "Datáfono",
+        OTHER: "Otro",
+      };
+      const breakdownRows: (string | number)[][] = [
+        ...Object.entries(salesOverview.byMethod).map(([m, val]) => [
+          "Método de pago",
+          methodLabels[m] ?? m,
+          0,
+          val,
+        ]),
+        ...salesOverview.byCategory.map((c) => [
+          "Categoría",
+          c.categoryName,
+          c.quantity,
+          c.totalCop,
+        ]),
+      ];
+      this.addStyledSheet(
+        workbook,
+        "Métodos y Categorías",
+        "Bar Tomadero · Desglose de Ventas",
+        periodLabel,
+        ["Tipo", "Concepto", "Unidades", "Total (COP)"],
+        breakdownRows,
+      );
+    }
 
     const arrayBuffer = await workbook.xlsx.writeBuffer();
     return {

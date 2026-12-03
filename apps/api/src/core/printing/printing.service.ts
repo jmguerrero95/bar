@@ -32,7 +32,14 @@ export class PrintingService {
     private readonly printAgent: PrintAgentGateway,
   ) {}
 
-  async listPrinters(tenantId: string, branchId: string) {
+  private clampLimit(limit: number | undefined, fallback: number): number {
+    const parsed = Math.trunc(Number(limit));
+    const safe = Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+    return Math.min(Math.max(safe, 1), 50);
+  }
+
+  async listPrinters(tenantId: string, branchId: string, limit = 10) {
+    const take = this.clampLimit(limit, 10);
     const [printers, recentJobs] = await Promise.all([
       this.prisma.printer.findMany({
         where: { tenantId, branchId },
@@ -44,7 +51,7 @@ export class PrintingService {
       this.prisma.printJob.findMany({
         where: { tenantId, branchId },
         orderBy: { createdAt: "desc" },
-        take: 10,
+        take,
         include: {
           printer: { select: { id: true, name: true } },
         },
@@ -56,6 +63,18 @@ export class PrintingService {
       printers,
       recentJobs,
     };
+  }
+
+  async listPrintJobs(tenantId: string, branchId: string, limit = 30) {
+    const take = this.clampLimit(limit, 30);
+    return this.prisma.printJob.findMany({
+      where: { tenantId, branchId },
+      orderBy: { createdAt: "desc" },
+      take,
+      include: {
+        printer: { select: { id: true, name: true } },
+      },
+    });
   }
 
   async createPrinter(

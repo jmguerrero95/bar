@@ -134,7 +134,8 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 ### 2.14. Thermal Printers & Jobs (`src/core/printing`)
 | Method | Endpoint | Roles | Request Body | Response / Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/printers` | All | — | `{ agentOnline, printers, recentJobs }`. |
+| `GET` | `/api/printers` | All | Query: `?limit=10` (`1..50`) | `{ agentOnline, printers, recentJobs }`. |
+| `GET` | `/api/printers/jobs` | `OWNER` | Query: `?limit=30` (`1..50`) | Recent print job history for the active branch ordered by `createdAt DESC`. |
 | `POST` / `PATCH` / `DELETE` | `/api/printers` (`/:id`) | `OWNER` | `{ name, type, host?, port?, widthMm?, role, stationId?, openCashDrawer?, isActive? }` | Manages printers (`NETWORK`, `USB`, `BROWSER`). |
 | `POST` | `/api/branches/:id/print-agent-token` | `OWNER` | — | Generates one-time SHA-256 hashed agent token (`{ branchId, branchName, token }`). |
 | `POST` | `/api/printers/:id/test` | `OWNER` | — | Enqueues `TEST` print job to online agent. |

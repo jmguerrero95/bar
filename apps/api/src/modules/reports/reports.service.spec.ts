@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import ExcelJS from "exceljs";
 import { ReportsService } from "./reports.service";
 import type { PrismaService } from "../../core/prisma/prisma.service";
 
@@ -144,5 +145,13 @@ describe("ReportsService", () => {
     // ZIP/XLSX magic bytes PK
     expect(xlsx.buffer[0]).toBe(0x50);
     expect(xlsx.buffer[1]).toBe(0x4b);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsx.buffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual([
+      "Ventas Diarias",
+      "Top Productos",
+      "Métodos y Categorías",
+    ]);
   });
 });

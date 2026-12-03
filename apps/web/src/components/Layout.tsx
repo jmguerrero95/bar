@@ -23,7 +23,13 @@ import {
   MoreHorizontal,
   MapPin,
   X,
+  Download,
 } from "lucide-react";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
 
 interface NavItem {
   label: string;
@@ -153,10 +159,28 @@ export default function Layout() {
     (it) => location.pathname === it.to,
   );
 
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    return () => window.removeEventListener("beforeinstallprompt", handler);
+  }, []);
+
+  async function triggerInstall() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex">
       {/* Sidebar desktop */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-slate-950 text-slate-100 h-screen sticky top-0 border-r border-slate-800">
+      <aside className="no-print hidden lg:flex lg:flex-col w-64 shrink-0 bg-slate-950 text-slate-100 h-screen sticky top-0 border-r border-slate-800">
         <div className="p-5 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
@@ -259,6 +283,16 @@ export default function Layout() {
           })}
         </nav>
         <div className="p-4 border-t border-slate-800 space-y-3">
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={triggerInstall}
+              className="flex items-center gap-2 text-xs text-amber-400 hover:text-amber-300 font-medium w-full"
+            >
+              <Download className="w-4 h-4" />
+              Instalar aplicación
+            </button>
+          )}
           <button
             onClick={toggle}
             className="flex items-center gap-2 text-xs text-slate-400 hover:text-slate-200 w-full"
@@ -286,7 +320,7 @@ export default function Layout() {
       </aside>
 
       {/* Mobile header */}
-      <div className="lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+      <div className="no-print lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="font-display font-bold leading-tight text-sm truncate">Bar Tomadero</div>
           {user?.tenantName && (
@@ -381,13 +415,24 @@ export default function Layout() {
                   <span className="truncate">{it.label}</span>
                 </NavLink>
               ))}
+              {installPrompt && (
+                <button
+                  type="button"
+                  onClick={triggerInstall}
+                  className="col-span-2 flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-sm border border-amber-500/40 bg-amber-500/10 text-amber-400 font-semibold min-h-12"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Instalar aplicación en este dispositivo</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
       {/* Mobile bottom nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex items-stretch justify-around px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+        <div className="max-w-xl mx-auto w-full flex items-stretch justify-around">
         {mobilePrimaryItems.map((it) => {
           const badge =
             it.label === "Mesas" && occupiedCount > 0
@@ -440,6 +485,7 @@ export default function Layout() {
             <span className="text-[10px] font-medium">Más</span>
           </button>
         )}
+        </div>
       </nav>
     </div>
   );

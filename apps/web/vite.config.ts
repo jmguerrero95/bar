@@ -7,6 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      includeAssets: ["favicon.svg", "icons.svg", "pwa-192x192.png", "pwa-512x512.png"],
       workbox: {
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -15,6 +16,10 @@ export default defineConfig({
       manifest: {
         name: "Bar Tomadero",
         short_name: "Bar",
+        description: "Control operativo, comandas KDS y caja ciega multi-sede para bares y tomaderos.",
+        lang: "es-CO",
+        orientation: "any",
+        categories: ["business", "food"],
         theme_color: "#020617",
         background_color: "#020617",
         display: "standalone",

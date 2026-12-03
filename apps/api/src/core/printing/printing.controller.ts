@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@app/shared";
@@ -28,8 +29,28 @@ export class PrintingController {
   listPrinters(
     @CurrentUser() user: { tenantId: string },
     @CurrentBranch() branch: BranchContext,
+    @Query("limit") limit?: string,
   ) {
-    return this.service.listPrinters(user.tenantId, branch.id);
+    return this.service.listPrinters(
+      user.tenantId,
+      branch.id,
+      limit ? Number(limit) : 10,
+    );
+  }
+
+  @Get("printers/jobs")
+  @UseGuards(BranchGuard)
+  @Roles(UserRole.OWNER)
+  listPrintJobs(
+    @CurrentUser() user: { tenantId: string },
+    @CurrentBranch() branch: BranchContext,
+    @Query("limit") limit?: string,
+  ) {
+    return this.service.listPrintJobs(
+      user.tenantId,
+      branch.id,
+      limit ? Number(limit) : 30,
+    );
   }
 
   @Post("printers")

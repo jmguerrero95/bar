@@ -87,6 +87,19 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
     token: string;
   } | null>(null);
   const [generatingToken, setGeneratingToken] = useState(false);
+  const [loadingJobs, setLoadingJobs] = useState(false);
+
+  async function loadExtendedJobs() {
+    setLoadingJobs(true);
+    try {
+      const res = await api.get("/printers/jobs?limit=30");
+      setRecentJobs(res.data ?? []);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo cargar el historial");
+    } finally {
+      setLoadingJobs(false);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -341,7 +354,17 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
 
       {recentJobs.length > 0 && (
         <Card className="p-4 space-y-3">
-          <h3 className="font-semibold text-sm">Trabajos de impresión recientes</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-sm">Trabajos de impresión recientes</h3>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={loadExtendedJobs}
+              disabled={loadingJobs}
+            >
+              {loadingJobs ? "Cargando..." : "Ver últimos 30"}
+            </Button>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>

@@ -102,7 +102,9 @@ function computePresetRange(preset: Preset): { from: string; to: string } {
   if (preset === "lastMonth") {
     const firstCur = new Date(Date.UTC(y, m - 1, 1, 12, 0, 0));
     const lastPrev = new Date(firstCur.getTime() - 86400000);
-    const firstPrev = new Date(Date.UTC(lastPrev.getUTCFullYear(), lastPrev.getUTCMonth(), 1, 12, 0, 0));
+    const firstPrev = new Date(
+      Date.UTC(lastPrev.getUTCFullYear(), lastPrev.getUTCMonth(), 1, 12, 0, 0),
+    );
     return {
       from: firstPrev.toISOString().slice(0, 10),
       to: lastPrev.toISOString().slice(0, 10),
@@ -127,7 +129,7 @@ const DATASET_OPTIONS: { value: ExportDataset; label: string }[] = [
 
 export default function ReportsPage() {
   const { user } = useAuth();
-  const { branches, activeBranchId, isMultiBranch } = useBranch();
+  const { branches, activeBranchId, activeBranch, isMultiBranch } = useBranch();
   const initialRange = useMemo(() => computePresetRange("7d"), []);
   const [preset, setPreset] = useState<Preset>("7d");
   const [from, setFrom] = useState(initialRange.from);
@@ -235,6 +237,11 @@ export default function ReportsPage() {
     }
   }
 
+  function printExecutiveReport() {
+    delete document.body.dataset.printMode;
+    window.print();
+  }
+
   if (loading && !overview) {
     return <PageLoader variant="list" />;
   }
@@ -242,17 +249,51 @@ export default function ReportsPage() {
   const kpis = overview?.kpis;
   const methodEntries = Object.entries(overview?.byMethod ?? {});
   const methodSum = methodEntries.reduce((s, [, v]) => s + v, 0);
+  const scopeBranchLabel =
+    branchFilter === "ALL"
+      ? "Todas las sedes"
+      : branches.find((b) => b.id === branchFilter)?.name ??
+        activeBranch?.name ??
+        "Sede Principal";
+  const scopeRegisterLabel = registerFilter
+    ? registers.find((r) => r.id === registerFilter)?.name
+    : null;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+    <div className="space-y-5 printable-report">
+      {/* Executive print-only header */}
+      <div className="print-only border-b-2 border-slate-900 pb-3 mb-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="text-xl font-bold font-display">
+              {user?.tenantName ?? "Bar Tomadero"} · Reporte Ejecutivo
+            </div>
+            <div className="text-xs text-slate-600 mt-0.5">
+              {scopeBranchLabel}
+              {scopeRegisterLabel ? ` · ${scopeRegisterLabel}` : ""} · Periodo: {from} al {to}
+            </div>
+          </div>
+          <div className="text-right text-xs text-slate-600">
+            <div>Generado por: {user?.name ?? "Dueño"}</div>
+            <div>
+              {new Intl.DateTimeFormat("es-CO", {
+                timeZone: "America/Bogota",
+                dateStyle: "short",
+                timeStyle: "short",
+              }).format(new Date())}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
         <div>
           <h1 className="text-2xl font-bold tracking-tight font-display flex items-center gap-2">
             <BarChart3 className="w-6 h-6 text-amber-500" />
             Reportes e Historial
           </h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Consulta ventas históricas, desempeño del equipo y exporta en Excel o CSV.
+            Consulta ventas históricas, desempeño del equipo y exporta en Excel, CSV o PDF.
           </p>
         </div>
 
@@ -261,7 +302,7 @@ export default function ReportsPage() {
             aria-label="Conjunto de datos a exportar"
             value={exportDataset}
             onChange={(e) => setExportDataset(e.target.value as ExportDataset)}
-            className="px-3 py-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs outline-none min-h-10"
+            className="w-full sm:w-auto px-3 py-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs outline-none min-h-10"
           >
             {DATASET_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -287,15 +328,15 @@ export default function ReportsPage() {
             <FileSpreadsheet className="w-4 h-4" />
             {downloading === "xlsx" ? "Generando..." : "Excel (.xlsx)"}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Button variant="outline" size="sm" onClick={printExecutiveReport}>
             <Printer className="w-4 h-4" />
-            Imprimir
+            Imprimir / PDF
           </Button>
         </div>
       </div>
 
       {/* Filtros */}
-      <Card className="p-3 space-y-3">
+      <Card className="p-3 space-y-3 no-print">
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
@@ -393,54 +434,60 @@ export default function ReportsPage() {
       </Card>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Card className="p-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 print-card">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <DollarSign className="w-4 h-4 text-emerald-500" />
-            Ventas Netas
+            <DollarSign className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span>Ventas Netas</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(kpis?.netSalesCop ?? 0)}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {formatCop(kpis?.netSalesCop ?? 0)}
+          </div>
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Recaudo bruto: {formatCop(kpis?.grossCollectedCop ?? 0)}
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <TrendingUp className="w-4 h-4 text-amber-500" />
-            Propinas
+            <TrendingUp className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Propinas</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400 truncate">
             {formatCop(kpis?.tipsCop ?? 0)}
           </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Descuentos: {formatCop(kpis?.discountsCop ?? 0)}
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <Receipt className="w-4 h-4 text-sky-500" />
-            Ticket Promedio
+            <Receipt className="w-4 h-4 text-sky-500 shrink-0" />
+            <span>Ticket Promedio</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(kpis?.avgTicketCop ?? 0)}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {formatCop(kpis?.avgTicketCop ?? 0)}
+          </div>
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {kpis?.ordersCount ?? 0} comandas pagadas
           </div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-3 sm:p-4">
           <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-            <ShieldAlert className="w-4 h-4 text-rose-500" />
-            Anulaciones / Gastos
+            <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0" />
+            <span>Anulaciones / Gastos</span>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(kpis?.voidsTotalCop ?? 0)}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <div className="text-lg sm:text-2xl font-bold tabular-nums truncate">
+            {formatCop(kpis?.voidsTotalCop ?? 0)}
+          </div>
+          <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {kpis?.voidsCount ?? 0} anul. · Gastos: {formatCop(kpis?.expensesCop ?? 0)}
           </div>
         </Card>
       </div>
 
       {/* Serie diaria + Métodos + Categorías */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-7 p-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 print-card">
+        <Card className="lg:col-span-7 p-4 no-print">
           <h3 className="font-semibold mb-3">Ventas y Propinas por Día</h3>
           {overview && overview.dailySeries.length > 0 ? (
             <ResponsiveContainer width="100%" height={260}>
@@ -502,7 +549,10 @@ export default function ReportsPage() {
             <h3 className="font-semibold mb-3">Por Categoría</h3>
             <div className="space-y-2 max-h-44 overflow-auto">
               {(overview?.byCategory ?? []).map((cat) => (
-                <div key={cat.categoryName} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                <div
+                  key={cat.categoryName}
+                  className="flex items-center justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-0"
+                >
                   <span className="font-medium truncate pr-2">
                     {cat.categoryName} ({cat.quantity})
                   </span>
@@ -519,8 +569,8 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {/* Tabs detalle */}
-      <Card className="p-4 space-y-4">
+      {/* Tabs detalle interactivos (pantalla) */}
+      <Card className="p-4 space-y-4 no-print">
         <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl w-fit">
           {(
             [
@@ -581,50 +631,76 @@ export default function ReportsPage() {
         )}
 
         {subTab === "staff" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400 border-b border-slate-200 dark:border-slate-800">
-                  <th className="text-left py-2 pr-2">Integrante</th>
-                  <th className="text-left py-2 px-2">Rol</th>
-                  <th className="text-right py-2 px-2">Comandas</th>
-                  <th className="text-right py-2 px-2">Ventas Netas</th>
-                  <th className="text-right py-2 px-2">Ticket Prom.</th>
-                  <th className="text-right py-2 px-2">Anulaciones</th>
-                  <th className="text-right py-2 pl-2">% Anul.</th>
-                </tr>
-              </thead>
-              <tbody>
-                {staff.map((s) => (
-                  <tr key={s.userId} className="border-t border-slate-100 dark:border-slate-800">
-                    <td className="py-2 pr-2 font-medium flex items-center gap-2">
-                      <Users className="w-3.5 h-3.5 text-zinc-400" />
-                      {s.name}
-                    </td>
-                    <td className="py-2 px-2">
-                      <Badge tone="neutral">{USER_ROLE_LABELS[s.role] ?? s.role}</Badge>
-                    </td>
-                    <td className="py-2 px-2 text-right tabular-nums">{s.ordersCount}</td>
-                    <td className="py-2 px-2 text-right font-semibold tabular-nums">{formatCop(s.netSalesCop)}</td>
-                    <td className="py-2 px-2 text-right tabular-nums">{formatCop(s.avgTicketCop)}</td>
-                    <td className="py-2 px-2 text-right tabular-nums">
-                      {s.voidsRequestedCount} ({formatCop(s.voidsAmountCop)})
-                    </td>
-                    <td className="py-2 pl-2 text-right">
-                      <Badge tone={s.voidRatePct > 5 ? "danger" : "neutral"}>{s.voidRatePct}%</Badge>
-                    </td>
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400 border-b border-slate-200 dark:border-slate-800">
+                    <th className="text-left py-2 pr-2">Integrante</th>
+                    <th className="text-left py-2 px-2">Rol</th>
+                    <th className="text-right py-2 px-2">Comandas</th>
+                    <th className="text-right py-2 px-2">Ventas Netas</th>
+                    <th className="text-right py-2 px-2">Ticket Prom.</th>
+                    <th className="text-right py-2 px-2">Anulaciones</th>
+                    <th className="text-right py-2 pl-2">% Anul.</th>
                   </tr>
-                ))}
-                {staff.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-xs">
-                      Sin actividad de equipo en el periodo seleccionado
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {staff.map((s) => (
+                    <tr key={s.userId} className="border-t border-slate-100 dark:border-slate-800">
+                      <td className="py-2 pr-2 font-medium flex items-center gap-2">
+                        <Users className="w-3.5 h-3.5 text-zinc-400" />
+                        {s.name}
+                      </td>
+                      <td className="py-2 px-2">
+                        <Badge tone="neutral">{USER_ROLE_LABELS[s.role] ?? s.role}</Badge>
+                      </td>
+                      <td className="py-2 px-2 text-right tabular-nums">{s.ordersCount}</td>
+                      <td className="py-2 px-2 text-right font-semibold tabular-nums">{formatCop(s.netSalesCop)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums">{formatCop(s.avgTicketCop)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums">
+                        {s.voidsRequestedCount} ({formatCop(s.voidsAmountCop)})
+                      </td>
+                      <td className="py-2 pl-2 text-right">
+                        <Badge tone={s.voidRatePct > 5 ? "danger" : "neutral"}>{s.voidRatePct}%</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                  {staff.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-zinc-500 dark:text-zinc-400 text-xs">
+                        Sin actividad de equipo en el periodo seleccionado
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="md:hidden space-y-2">
+              {staff.map((s) => (
+                <div
+                  key={s.userId}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm">{s.name}</span>
+                    <Badge tone="neutral">{USER_ROLE_LABELS[s.role] ?? s.role}</Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 text-xs text-zinc-600 dark:text-zinc-300">
+                    <div>Comandas: <strong className="tabular-nums">{s.ordersCount}</strong></div>
+                    <div>Ventas: <strong className="tabular-nums">{formatCop(s.netSalesCop)}</strong></div>
+                    <div>Ticket prom.: <strong className="tabular-nums">{formatCop(s.avgTicketCop)}</strong></div>
+                    <div>Anulaciones: <strong className="tabular-nums">{s.voidsRequestedCount} ({s.voidRatePct}%)</strong></div>
+                  </div>
+                </div>
+              ))}
+              {staff.length === 0 && (
+                <div className="py-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  Sin actividad de equipo en el periodo seleccionado
+                </div>
+              )}
+            </div>
+          </>
         )}
 
         {subTab === "tips" && (
@@ -662,6 +738,87 @@ export default function ReportsPage() {
           </div>
         )}
       </Card>
+
+      {/* Consolidado completo para impresión / PDF */}
+      <div className="print-only space-y-5 mt-4">
+        <div className="print-card border border-slate-300 rounded-lg p-3">
+          <h3 className="font-semibold text-sm mb-2">Ventas Diarias</h3>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-300 uppercase">
+                <th className="text-left py-1.5">Fecha</th>
+                <th className="text-right py-1.5">Ventas Netas</th>
+                <th className="text-right py-1.5">Propinas</th>
+                <th className="text-right py-1.5">Total Recaudado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(overview?.dailySeries ?? []).map((d) => (
+                <tr key={d.date} className="border-t border-slate-200">
+                  <td className="py-1.5 tabular-nums">{d.date}</td>
+                  <td className="py-1.5 text-right tabular-nums">{formatCop(d.netSalesCop)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{formatCop(d.tipsCop)}</td>
+                  <td className="py-1.5 text-right font-semibold tabular-nums">{formatCop(d.grossCollectedCop)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="print-card border border-slate-300 rounded-lg p-3">
+          <h3 className="font-semibold text-sm mb-2">Top Productos</h3>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-300 uppercase">
+                <th className="text-left py-1.5">#</th>
+                <th className="text-left py-1.5">Producto</th>
+                <th className="text-left py-1.5">Categoría</th>
+                <th className="text-right py-1.5">Unidades</th>
+                <th className="text-right py-1.5">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(overview?.topProducts ?? []).map((p, idx) => (
+                <tr key={`print-${p.productName}-${idx}`} className="border-t border-slate-200">
+                  <td className="py-1.5">{idx + 1}</td>
+                  <td className="py-1.5 font-medium">{p.productName}</td>
+                  <td className="py-1.5">{p.categoryName}</td>
+                  <td className="py-1.5 text-right tabular-nums">{p.quantity}</td>
+                  <td className="py-1.5 text-right font-semibold tabular-nums">{formatCop(p.totalCop)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="print-card border border-slate-300 rounded-lg p-3">
+          <h3 className="font-semibold text-sm mb-2">Desempeño del Equipo y Propinas</h3>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-300 uppercase">
+                <th className="text-left py-1.5">Integrante</th>
+                <th className="text-left py-1.5">Rol</th>
+                <th className="text-right py-1.5">Comandas</th>
+                <th className="text-right py-1.5">Ventas Netas</th>
+                <th className="text-right py-1.5">Propinas</th>
+                <th className="text-right py-1.5">% Anul.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {staff.map((s) => (
+                <tr key={`print-${s.userId}`} className="border-t border-slate-200">
+                  <td className="py-1.5 font-medium">{s.name}</td>
+                  <td className="py-1.5">{USER_ROLE_LABELS[s.role] ?? s.role}</td>
+                  <td className="py-1.5 text-right tabular-nums">{s.ordersCount}</td>
+                  <td className="py-1.5 text-right tabular-nums">{formatCop(s.netSalesCop)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{formatCop(s.tipsCop)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{s.voidRatePct}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

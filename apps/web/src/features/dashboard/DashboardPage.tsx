@@ -172,44 +172,44 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center shrink-0">
               <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             </div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Ventas Netas</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.netSalesCop ?? 0)}</div>
+          <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{formatCop(summary?.netSalesCop ?? 0)}</div>
           <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Recaudado total: {formatCop(summary?.paidSalesCop ?? 0)} · Propinas: {formatCop(summary?.tipsCop ?? 0)}
           </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center shrink-0">
               <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
             </div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">En Mesas Abiertas</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.openTabsCop ?? 0)}</div>
+          <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{formatCop(summary?.openTabsCop ?? 0)}</div>
           <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Por cobrar en salón</div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-orange-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-orange-500/10 flex items-center justify-center shrink-0">
               <TrendingDown className="w-5 h-5 text-orange-600 dark:text-orange-400" />
             </div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Gastos de Caja Menor</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.expensesCop ?? 0)}</div>
+          <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{formatCop(summary?.expensesCop ?? 0)}</div>
           <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Salidas registradas</div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-rose-500/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/10 flex items-center justify-center shrink-0">
               <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400" />
             </div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Anulaciones Auditadas</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums">{formatCop(summary?.voidsTotalCop ?? 0)}</div>
+          <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{formatCop(summary?.voidsTotalCop ?? 0)}</div>
           <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             {summary?.voidsCount ?? 0} {summary?.voidsCount === 1 ? "anulación" : "anulaciones"} en el turno
           </div>

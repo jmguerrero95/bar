@@ -23,7 +23,7 @@ const DEMO_USERS = [
   { label: "Dueño", username: "admin" },
   { label: "Cajero", username: "caja1" },
   { label: "Mesero", username: "mesero1" },
-  { label: "Barra", username: "barra1" },
+  { label: "Barra / Cocina", username: "barra1" },
 ];
 
 const RESERVED_SUBDOMAINS = new Set(["www", "app", "admin", "api"]);
