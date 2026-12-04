@@ -23,6 +23,8 @@ import PlatformLoginPage from "./features/platform/PlatformLoginPage";
 import PlatformDashboardPage from "./features/platform/PlatformDashboardPage";
 import BoxOfficePage from "./features/covers/BoxOfficePage";
 import PublicMenuPage from "./features/public/PublicMenuPage";
+import EventsPage from "./features/events/EventsPage";
+import ReservationsPage from "./features/reservations/ReservationsPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -160,6 +162,22 @@ export default function App() {
                       <BoxOfficePage />
                     </ShiftGate>
                   </RequireFeature>
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/events"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER"]}>
+                  <EventsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/reservations"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
+                  <ReservationsPage />
                 </RequireRoles>
               }
             />

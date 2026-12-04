@@ -8,7 +8,15 @@ import { idbGet, idbPut, type CachedShiftRecord } from "../lib/offline/offlineDb
 import { isNetworkError } from "../lib/offline/offlineSync";
 import { Button } from "./ui/Button";
 import { PageLoader } from "./ui/Skeleton";
-import { BarChart3, LayoutDashboard, Package, Settings, Wallet } from "lucide-react";
+import {
+  BarChart3,
+  BookmarkCheck,
+  CalendarDays,
+  LayoutDashboard,
+  Package,
+  Settings,
+  Wallet,
+} from "lucide-react";
 
 interface Shift {
   id: string;
@@ -226,6 +234,26 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
                   <div>
                     <div className="text-sm font-semibold">Reportes y Turnos</div>
                     <div className="text-xs text-zinc-500">Exportar Excel y auditorías</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/events"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <CalendarDays className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Eventos y Artistas</div>
+                    <div className="text-xs text-zinc-500">Agenda DJs, boletas y P&amp;L</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/reservations"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <BookmarkCheck className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Reservas y Palcos</div>
+                    <div className="text-xs text-zinc-500">Agenda previa y abonos</div>
                   </div>
                 </Link>
               </div>

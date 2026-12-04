@@ -242,15 +242,31 @@ export class OrdersService {
         });
         const orderNumber = count + 1;
 
+        const activeEvent =
+          typeof (tx as unknown as { venueEvent?: { findFirst: unknown } }).venueEvent
+            ?.findFirst === "function"
+            ? await tx.venueEvent.findFirst({
+                where: { tenantId, branchId, status: "ACTIVE" },
+                select: {
+                  id: true,
+                  vipMinConsumptionOverrideCop: true,
+                  vipDepositOverrideCop: true,
+                },
+              })
+            : null;
+
         // EN: Personal sub-tabs inherit the physical table/group without re-charging VIP minimums or deposits.
         // ES: Las sub-cuentas personales comparten la mesa/grupo sin duplicar el consumo mínimo ni el abono VIP.
         const minConsumptionCop =
           !effectiveSubTab && table && table.isVip
-            ? Math.max(0, table.minConsumptionCop ?? 0)
+            ? Math.max(
+                0,
+                activeEvent?.vipMinConsumptionOverrideCop ?? table.minConsumptionCop ?? 0,
+              )
             : 0;
         const depositCop =
           !effectiveSubTab && table && table.isVip
-            ? Math.max(0, table.depositCop ?? 0)
+            ? Math.max(0, activeEvent?.vipDepositOverrideCop ?? table.depositCop ?? 0)
             : 0;
 
         const offlineCreatedAt =
@@ -267,6 +283,7 @@ export class OrdersService {
             cashShiftId: shift.id,
             waiterId: userId,
             promoterId: dto.promoterId ?? null,
+            ...(activeEvent ? { eventId: activeEvent.id } : {}),
             orderNumber,
             type: dto.type,
             status: "OPEN",

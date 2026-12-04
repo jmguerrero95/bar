@@ -17,3 +17,5 @@ export * from "./covers";
 export * from "./promoters";
 export * from "./telegram";
 export * from "./sync";
+export * from "./events";
+export * from "./reservations";

@@ -94,3 +94,27 @@ export async function lockCoverTicketRow(
   if (!branchId || !code || !canExecuteRaw(tx)) return;
   await tx.$executeRaw`SELECT id FROM "cover_tickets" WHERE "branchId" = ${branchId} AND "code" = ${code} FOR UPDATE`;
 }
+
+export async function lockBranchRow(
+  tx: Prisma.TransactionClient,
+  branchId: string,
+): Promise<void> {
+  if (!branchId || !canExecuteRaw(tx)) return;
+  await tx.$executeRaw`SELECT id FROM "branches" WHERE id = ${branchId} FOR UPDATE`;
+}
+
+export async function lockTicketTierRow(
+  tx: Prisma.TransactionClient,
+  tierId: string,
+): Promise<void> {
+  if (!tierId || !canExecuteRaw(tx)) return;
+  await tx.$executeRaw`SELECT id FROM "event_ticket_tiers" WHERE id = ${tierId} FOR UPDATE`;
+}
+
+export async function lockReservationRow(
+  tx: Prisma.TransactionClient,
+  reservationId: string,
+): Promise<void> {
+  if (!reservationId || !canExecuteRaw(tx)) return;
+  await tx.$executeRaw`SELECT id FROM "table_reservations" WHERE id = ${reservationId} FOR UPDATE`;
+}

@@ -27,6 +27,8 @@ import { PromotersModule } from "./core/promoters/promoters.module";
 import { PublicMenuModule } from "./modules/public-menu/public-menu.module";
 import { TelegramModule } from "./core/telegram/telegram.module";
 import { SyncModule } from "./core/sync/sync.module";
+import { EventsModule } from "./modules/events/events.module";
+import { ReservationsModule } from "./modules/reservations/reservations.module";
 import { HealthController } from "./health/health.controller";
 
 @Module({
@@ -57,6 +59,8 @@ import { HealthController } from "./health/health.controller";
     DashboardModule,
     ReportsModule,
     HqModule,
+    EventsModule,
+    ReservationsModule,
     PlatformModule,
   ],
   controllers: [HealthController],

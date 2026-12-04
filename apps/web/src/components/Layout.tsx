@@ -34,6 +34,8 @@ import {
   KeyRound,
   Contrast,
   CheckCircle2,
+  CalendarDays,
+  BookmarkCheck,
 } from "lucide-react";
 import {
   discardFailedMutation,
@@ -62,6 +64,8 @@ interface NavItem {
 const NAV: Record<string, NavItem[]> = {
   OWNER: [
     { label: "Mesas", to: "/", icon: Wine },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
+    { label: "Eventos", to: "/events", icon: CalendarDays },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
@@ -72,10 +76,15 @@ const NAV: Record<string, NavItem[]> = {
   ],
   CASHIER: [
     { label: "Mesas", to: "/", icon: Wine },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
+    { label: "Eventos", to: "/events", icon: CalendarDays },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
-  WAITER: [{ label: "Mesas", to: "/", icon: Wine }],
+  WAITER: [
+    { label: "Mesas", to: "/", icon: Wine },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
+  ],
   BARTENDER: [{ label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" }],
 };
 

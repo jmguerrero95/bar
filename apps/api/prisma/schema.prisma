@@ -112,6 +112,44 @@ enum PrintJobStatus {
   FAILED
 }
 
+enum TalentCategory {
+  DJ
+  SINGER
+  BAND
+  LIVE_SHOW
+  HOST
+  OTHER
+}
+
+enum BookingStatus {
+  DRAFT
+  CONFIRMED
+  PERFORMED
+  CANCELLED
+}
+
+enum EventStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum EventExpenseSource {
+  BANK_TRANSFER
+  MAIN_SAFE
+  SHIFT_CASH
+  SUPPLIER_CREDIT
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  NO_SHOW
+  CANCELLED
+}
+
 // ==========================================
 // CORE: TENANTS, BRANCHES & USERS
 // ==========================================
@@ -188,6 +226,11 @@ model Tenant {
   zones             Zone[]
   userZones         UserZone[]
   tableGroups       TableGroup[]
+  venueEvents       VenueEvent[]
+  talentBookings    TalentBooking[]
+  eventExpenses     EventExpense[]
+  eventTicketTiers  EventTicketTier[]
+  tableReservations TableReservation[]
 
   @@map("tenants")
 }
@@ -231,6 +274,10 @@ model Branch {
   telegramDiscountThresholdPct Int     @default(15)
   telegramVoidThresholdCop     Int     @default(30000)
 
+  // V4.0: Live Door Occupancy Counter
+  maxCapacity      Int @default(0)
+  currentOccupancy Int @default(0)
+
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -257,6 +304,11 @@ model Branch {
   zones             Zone[]
   userZones         UserZone[]
   tableGroups       TableGroup[]
+  venueEvents       VenueEvent[]
+  talentBookings    TalentBooking[]
+  eventExpenses     EventExpense[]
+  eventTicketTiers  EventTicketTier[]
+  tableReservations TableReservation[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -290,9 +342,13 @@ model User {
   requestedVoids   VoidLog[]      @relation("VoidRequestedBy")
   authorizedVoids  VoidLog[]      @relation("VoidAuthorizedBy")
   auditLogs        AuditLog[]
-  purchaseInvoices PurchaseInvoice[]
-  soldCovers       CoverTicket[]     @relation("CoverSoldBy")
-  redeemedCovers   CoverRedemption[] @relation("CoverRedeemedBy")
+  purchaseInvoices      PurchaseInvoice[]
+  soldCovers            CoverTicket[]      @relation("CoverSoldBy")
+  redeemedCovers        CoverRedemption[]  @relation("CoverRedeemedBy")
+  createdEvents         VenueEvent[]       @relation("EventCreatedBy")
+  managedTalent         TalentBooking[]    @relation("TalentManager")
+  recordedEventExpenses EventExpense[]     @relation("EventExpenseRecordedBy")
+  createdReservations   TableReservation[] @relation("ReservationCreatedBy")
 
   @@unique([tenantId, username])
   @@index([tenantId])
@@ -592,11 +648,12 @@ model Table {
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
-  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch     Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  zoneRef    Zone?       @relation(fields: [zoneId], references: [id], onDelete: SetNull)
-  tableGroup TableGroup? @relation(fields: [tableGroupId], references: [id], onDelete: SetNull)
-  orders     Order[]
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  zoneRef      Zone?              @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  tableGroup   TableGroup?        @relation(fields: [tableGroupId], references: [id], onDelete: SetNull)
+  orders       Order[]
+  reservations TableReservation[]
 
   @@unique([branchId, number])
   @@index([tenantId])
@@ -616,6 +673,7 @@ model Order {
   waiterId             String
   customerId           String?
   promoterId           String?
+  eventId              String?
   orderNumber          Int // Sequential per shift/day or branch
   type                 OrderType   @default(TABLE)
   status               OrderStatus @default(OPEN)
@@ -652,6 +710,8 @@ model Order {
   waiter           User              @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
   customer         Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
   promoter         Promoter?         @relation(fields: [promoterId], references: [id], onDelete: SetNull)
+  event            VenueEvent?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  reservation      TableReservation?
   items            OrderItem[]
   payments         Payment[]
   voidLogs         VoidLog[]
@@ -666,6 +726,7 @@ model Order {
   @@index([tableGroupId])
   @@index([tenantId, dianStatus])
   @@index([tenantId, branchId, promoterId])
+  @@index([tenantId, branchId, eventId])
   @@map("orders")
 }
 
@@ -966,10 +1027,11 @@ model Promoter {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
   coverTickets CoverTicket[]
   orders       Order[]
+  reservations TableReservation[]
 
   @@unique([tenantId, docNumber])
   @@index([tenantId, isActive])
@@ -980,7 +1042,9 @@ model CoverTicket {
   id                  String        @id @default(uuid())
   tenantId            String
   branchId            String
-  cashShiftId         String
+  cashShiftId         String?
+  eventId             String?
+  ticketTierId        String?
   code                String
   faceValueCop        Int
   remainingBalanceCop Int
@@ -991,12 +1055,15 @@ model CoverTicket {
   customerDoc         String?
   customerName        String?
   expiresAt           DateTime
+  checkedInAt         DateTime?
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
   tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch      Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  cashShift   CashShift         @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  cashShift   CashShift?        @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  event       VenueEvent?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  ticketTier  EventTicketTier?  @relation(fields: [ticketTierId], references: [id], onDelete: SetNull)
   soldBy      User              @relation("CoverSoldBy", fields: [soldById], references: [id], onDelete: Restrict)
   promoter    Promoter?         @relation(fields: [promoterId], references: [id], onDelete: SetNull)
   redemptions CoverRedemption[]
@@ -1004,6 +1071,8 @@ model CoverTicket {
   @@unique([branchId, code])
   @@index([tenantId, branchId, status])
   @@index([tenantId, branchId, promoterId])
+  @@index([tenantId, branchId, eventId])
+  @@index([ticketTierId])
   @@map("cover_tickets")
 }
 
@@ -1028,4 +1097,163 @@ model CoverRedemption {
   @@index([tenantId, branchId, coverTicketId])
   @@index([orderId])
   @@map("cover_redemptions")
+}
+
+// ==========================================
+// V4.0: EVENTS, TALENT AGENDA, TICKETING & RESERVATIONS
+// ==========================================
+
+model VenueEvent {
+  id                           String      @id @default(uuid())
+  tenantId                     String
+  branchId                     String
+  name                         String
+  description                  String?
+  eventDate                    DateTime
+  startsAt                     DateTime
+  endsAt                       DateTime
+  status                       EventStatus @default(PLANNED)
+  maxCapacity                  Int         @default(0)
+  currentOccupancy             Int         @default(0)
+  vipMinConsumptionOverrideCop Int?
+  vipDepositOverrideCop        Int?
+  coverCommissionOverridePct   Int?
+  vipCommissionOverridePct     Int?
+  notes                        String?
+  createdById                  String
+  createdAt                    DateTime    @default(now())
+  updatedAt                    DateTime    @updatedAt
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  artists      TalentBooking[]
+  ticketTiers  EventTicketTier[]
+  expenses     EventExpense[]
+  reservations TableReservation[]
+  coverTickets CoverTicket[]
+  orders       Order[]
+
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, branchId, eventDate])
+  @@map("venue_events")
+}
+
+model TalentBooking {
+  id            String         @id @default(uuid())
+  tenantId      String
+  branchId      String
+  eventId       String?
+  artistName    String
+  category      TalentCategory @default(DJ)
+  startsAt      DateTime
+  endsAt        DateTime?
+  soundcheckAt  DateTime?
+  contactName   String?
+  contactPhone  String?
+  contactDoc    String?
+  managerUserId String?
+  agreedFeeCop  Int            @default(0)
+  paidCop       Int            @default(0)
+  status        BookingStatus  @default(CONFIRMED)
+  riderNotes    String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  event       VenueEvent?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  managerUser User?          @relation("TalentManager", fields: [managerUserId], references: [id], onDelete: SetNull)
+  expenses    EventExpense[]
+
+  @@index([tenantId, branchId, startsAt])
+  @@index([tenantId, branchId, eventId])
+  @@map("talent_bookings")
+}
+
+model EventExpense {
+  id              String             @id @default(uuid())
+  tenantId        String
+  branchId        String
+  eventId         String?
+  talentBookingId String?
+  concept         String
+  amountCop       Int
+  paymentSource   EventExpenseSource @default(BANK_TRANSFER)
+  reference       String?
+  paidAt          DateTime           @default(now())
+  recordedById    String
+  createdAt       DateTime           @default(now())
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  event         VenueEvent?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  talentBooking TalentBooking? @relation(fields: [talentBookingId], references: [id], onDelete: SetNull)
+  recordedBy    User           @relation("EventExpenseRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, branchId, eventId])
+  @@index([tenantId, branchId, talentBookingId])
+  @@map("event_expenses")
+}
+
+model EventTicketTier {
+  id            String    @id @default(uuid())
+  tenantId      String
+  branchId      String
+  eventId       String
+  name          String
+  priceCop      Int       @default(0)
+  consumableCop Int       @default(0)
+  quota         Int       @default(0)
+  soldCount     Int       @default(0)
+  validUntil    DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  event   VenueEvent    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tickets CoverTicket[]
+
+  @@unique([eventId, name])
+  @@index([tenantId, branchId, eventId])
+  @@map("event_ticket_tiers")
+}
+
+model TableReservation {
+  id            String            @id @default(uuid())
+  tenantId      String
+  branchId      String
+  eventId       String?
+  tableId       String?
+  promoterId    String?
+  customerName  String
+  customerPhone String
+  customerDoc   String?
+  partySize     Int               @default(4)
+  reservedFor   DateTime
+  expiresAt     DateTime?
+  depositCop    Int               @default(0)
+  depositMethod String?
+  depositPaid   Boolean           @default(false)
+  status        ReservationStatus @default(PENDING)
+  orderId       String?           @unique
+  notes         String?
+  createdById   String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  event     VenueEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  table     Table?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  promoter  Promoter?   @relation(fields: [promoterId], references: [id], onDelete: SetNull)
+  order     Order?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  createdBy User        @relation("ReservationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, branchId, reservedFor])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, branchId, eventId])
+  @@map("table_reservations")
 }

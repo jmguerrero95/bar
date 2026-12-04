@@ -3,13 +3,18 @@ import {
   Banknote,
   CheckCircle2,
   CreditCard,
+  Flame,
+  Minus,
+  Plus,
   Printer,
   QrCode,
   Search,
   Smartphone,
   Ticket,
   UserCheck,
+  Users,
 } from "lucide-react";
+import type { EventTicketTierRow, OccupancyState } from "../events/types";
 import QRCode from "qrcode";
 import { toast } from "sonner";
 import api from "../../lib/api";
@@ -126,13 +131,23 @@ export default function BoxOfficePage() {
     tickets: (CoverTicketRow & { qrDataUrl: string })[];
     totalCop: number;
   } | null>(null);
+  const [activeEvent, setActiveEvent] = useState<{
+    id: string;
+    name: string;
+    ticketTiers: EventTicketTierRow[];
+  } | null>(null);
+  const [occupancy, setOccupancy] = useState<OccupancyState>({
+    currentOccupancy: 0,
+    maxCapacity: 0,
+  });
 
   const loadData = useCallback(async () => {
     try {
-      const [recentRes, promoRes, shiftRes] = await Promise.all([
+      const [recentRes, promoRes, shiftRes, activeRes] = await Promise.all([
         api.get("/covers/recent?limit=10"),
         api.get("/promoters?activeOnly=true"),
         api.get("/shifts/active"),
+        api.get("/events/active").catch(() => ({ data: null })),
       ]);
       setRecentCovers((recentRes.data ?? []) as CoverTicketRow[]);
       setPromoters((promoRes.data ?? []) as PromoterOption[]);
@@ -143,6 +158,12 @@ export default function BoxOfficePage() {
           ? prev
           : (shifts[0]?.cashRegisterId ?? ""),
       );
+      if (activeRes?.data) {
+        setActiveEvent(activeRes.data.event ?? null);
+        if (activeRes.data.occupancy) {
+          setOccupancy(activeRes.data.occupancy as OccupancyState);
+        }
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error cargando taquilla");
     } finally {
@@ -156,6 +177,62 @@ export default function BoxOfficePage() {
   }, [loadData, activeBranchId]);
 
   useSocketEvent("cover:updated", () => void loadData());
+  useSocketEvent("event:updated", () => void loadData());
+  useSocketEvent("occupancy:updated", () => void loadData());
+
+  async function adjustOccupancy(delta: number) {
+    try {
+      const res = await api.post("/occupancy", { delta });
+      setOccupancy((prev) => ({
+        ...prev,
+        currentOccupancy: res.data.currentOccupancy,
+        maxCapacity: res.data.maxCapacity,
+      }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Error actualizando aforo");
+    }
+  }
+
+  async function emitEventTier(tier: EventTicketTierRow) {
+    if (!activeEvent) return;
+    setSubmitting(true);
+    try {
+      const res = await api.post(`/events/${activeEvent.id}/tickets`, {
+        ticketTierId: tier.id,
+        quantity,
+        paymentMethod,
+        chargeToShift: true,
+        ...(openShifts.length >= 2 && cashRegisterId ? { cashRegisterId } : {}),
+        ...(promoterId ? { promoterId } : {}),
+        ...(customerName.trim() ? { customerName: customerName.trim() } : {}),
+      });
+      const data = res.data as {
+        totalCollectedCop: number;
+        tickets: CoverTicketRow[];
+      };
+      playBeepSuccess(audioCtxRef);
+      toast.success(
+        `${data.tickets.length} boleta(s) "${tier.name}" · ${formatCop(data.totalCollectedCop)}`,
+      );
+      const ticketsWithQr = await Promise.all(
+        data.tickets.map(async (t) => ({
+          ...t,
+          qrDataUrl: await QRCode.toDataURL(t.code, { width: 180, margin: 1 }),
+        })),
+      );
+      setIssuedModal({
+        tickets: ticketsWithQr,
+        totalCop: data.totalCollectedCop,
+      });
+      setCustomerName("");
+      setQuantity(1);
+      await loadData();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudieron emitir boletas");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function submitCovers() {
     const faceNum = Math.trunc(Number(faceValue) || 0);
@@ -236,7 +313,73 @@ export default function BoxOfficePage() {
             Emite entradas consumibles con QR único válido para consumo en barra y palcos.
           </p>
         </div>
+
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111827] px-3 py-2">
+          <Users className="w-4 h-4 text-amber-500" />
+          <span className="text-xs font-semibold tabular-nums">
+            Aforo: {occupancy.currentOccupancy}
+            {occupancy.maxCapacity > 0 ? ` / ${occupancy.maxCapacity}` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => adjustOccupancy(-1)}
+            disabled={occupancy.currentOccupancy <= 0}
+            className="min-h-8 min-w-8 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center disabled:opacity-40"
+            aria-label="Restar aforo"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => adjustOccupancy(1)}
+            className="min-h-8 min-w-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold"
+            aria-label="Sumar aforo"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
+
+      {activeEvent && activeEvent.ticketTiers.length > 0 && (
+        <Card className="p-4 border-amber-500/40 bg-amber-500/5 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 font-bold text-sm">
+              <Flame className="w-4 h-4 text-amber-500" />
+              <span>Modo Evento Activo: {activeEvent.name}</span>
+            </div>
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              Selecciona localidad (usa la cantidad y medio de pago elegidos abajo)
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {activeEvent.ticketTiers.map((tier) => {
+              const soldOut = tier.quota > 0 && tier.soldCount >= tier.quota;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  disabled={submitting || soldOut}
+                  onClick={() => emitEventTier(tier)}
+                  className="text-left p-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111827] hover:border-amber-500 transition disabled:opacity-50"
+                >
+                  <div className="font-bold text-sm truncate">{tier.name}</div>
+                  <div className="text-amber-600 dark:text-amber-400 font-bold text-base tabular-nums mt-0.5">
+                    {tier.priceCop === 0 ? "Lista Gratis" : formatCop(tier.priceCop)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 tabular-nums mt-0.5">
+                    {tier.consumableCop > 0
+                      ? `${formatCop(tier.consumableCop)} consumible`
+                      : "Solo entrada"}
+                    {tier.quota > 0
+                      ? ` · Disp: ${Math.max(0, tier.quota - tier.soldCount)}`
+                      : ""}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Touch Express Terminal */}

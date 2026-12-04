@@ -13,6 +13,9 @@ export const SOCKET_EVENTS = {
   DIAN_UPDATED: "dian:updated",
   COVER_UPDATED: "cover:updated",
   TELEGRAM_STATUS: "telegram:status",
+  EVENT_UPDATED: "event:updated",
+  OCCUPANCY_UPDATED: "occupancy:updated",
+  RESERVATION_UPDATED: "reservation:updated",
 } as const;
 
 export type SocketEventName = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];

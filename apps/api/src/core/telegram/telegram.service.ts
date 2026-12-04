@@ -436,4 +436,70 @@ export class TelegramService {
       ].join("\n");
     });
   }
+
+  async sendTalentReminder(
+    tenantId: string,
+    branchId: string,
+    payload: {
+      artistName: string;
+      category: string;
+      eventName?: string | null;
+      startsAt: Date;
+      soundcheckAt?: Date | null;
+      agreedFeeCop: number;
+      paidCop: number;
+      contactName?: string | null;
+      contactPhone?: string | null;
+      managerName?: string | null;
+    },
+  ): Promise<{ ok: boolean; message: string }> {
+    const cfg = await this.resolveEffectiveConfig(tenantId, branchId);
+    if (!cfg) {
+      return {
+        ok: false,
+        message: "Telegram no está configurado o habilitado para esta sede",
+      };
+    }
+
+    const fmtDt = (d: Date) =>
+      new Intl.DateTimeFormat("es-CO", {
+        timeZone: "America/Bogota",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(d);
+
+    const pendingCop = Math.max(0, payload.agreedFeeCop - payload.paidCop);
+    const lines = [
+      `<b>🎧 RECORDATORIO DE ARTISTA / SHOW</b>`,
+      `🏢 <b>Sede:</b> ${escapeHtml(cfg.tenantName)} · ${escapeHtml(cfg.branchName)}`,
+      ...(payload.eventName
+        ? [`🎉 <b>Evento:</b> ${escapeHtml(payload.eventName)}`]
+        : []),
+      `🎤 <b>Artista:</b> ${escapeHtml(payload.artistName)} (${escapeHtml(payload.category)})`,
+      `🗓️ <b>Presentación:</b> ${escapeHtml(fmtDt(payload.startsAt))}`,
+      ...(payload.soundcheckAt
+        ? [`🔊 <b>Soundcheck:</b> ${escapeHtml(fmtDt(payload.soundcheckAt))}`]
+        : []),
+      `💵 <b>Acordado:</b> ${escapeHtml(this.formatCop(payload.agreedFeeCop))} · <b>Abonado:</b> ${escapeHtml(this.formatCop(payload.paidCop))}`,
+      `📌 <b>Saldo pendiente:</b> <b>${escapeHtml(this.formatCop(pendingCop))}</b>`,
+      ...(payload.contactName || payload.contactPhone
+        ? [
+            `📞 <b>Contacto:</b> ${escapeHtml(payload.contactName ?? "")} ${escapeHtml(payload.contactPhone ?? "")}`.trim(),
+          ]
+        : []),
+      ...(payload.managerName
+        ? [`👤 <b>Encargado interno:</b> ${escapeHtml(payload.managerName)}`]
+        : []),
+    ];
+
+    try {
+      await this.client.sendMessage(cfg.botToken, cfg.chatId, lines.join("\n"), "HTML");
+      return { ok: true, message: "Recordatorio enviado al grupo de Telegram" };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : "Error enviando por Telegram",
+      };
+    }
+  }
 }

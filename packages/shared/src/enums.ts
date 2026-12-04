@@ -72,6 +72,54 @@ export const CoverStatusValues = [
 export const CoverStatusSchema = z.enum(CoverStatusValues);
 export type CoverStatus = z.infer<typeof CoverStatusSchema>;
 
+export const TalentCategoryValues = [
+  "DJ",
+  "SINGER",
+  "BAND",
+  "LIVE_SHOW",
+  "HOST",
+  "OTHER",
+] as const;
+export const TalentCategorySchema = z.enum(TalentCategoryValues);
+export type TalentCategory = z.infer<typeof TalentCategorySchema>;
+
+export const BookingStatusValues = [
+  "DRAFT",
+  "CONFIRMED",
+  "PERFORMED",
+  "CANCELLED",
+] as const;
+export const BookingStatusSchema = z.enum(BookingStatusValues);
+export type BookingStatus = z.infer<typeof BookingStatusSchema>;
+
+export const EventStatusValues = [
+  "PLANNED",
+  "ACTIVE",
+  "COMPLETED",
+  "CANCELLED",
+] as const;
+export const EventStatusSchema = z.enum(EventStatusValues);
+export type EventStatus = z.infer<typeof EventStatusSchema>;
+
+export const EventExpenseSourceValues = [
+  "BANK_TRANSFER",
+  "MAIN_SAFE",
+  "SHIFT_CASH",
+  "SUPPLIER_CREDIT",
+] as const;
+export const EventExpenseSourceSchema = z.enum(EventExpenseSourceValues);
+export type EventExpenseSource = z.infer<typeof EventExpenseSourceSchema>;
+
+export const ReservationStatusValues = [
+  "PENDING",
+  "CONFIRMED",
+  "SEATED",
+  "NO_SHOW",
+  "CANCELLED",
+] as const;
+export const ReservationStatusSchema = z.enum(ReservationStatusValues);
+export type ReservationStatus = z.infer<typeof ReservationStatusSchema>;
+
 export const AuditActionValues = [
   "USER_CREATED",
   "USER_UPDATED",
@@ -101,6 +149,17 @@ export const AuditActionValues = [
   "TABLE_GROUP_JOINED",
   "TABLE_GROUP_DETACHED",
   "AUTH_QUICK_SWITCH",
+  "EVENT_CREATED",
+  "EVENT_UPDATED",
+  "EVENT_STATUS_CHANGED",
+  "EVENT_TICKET_ISSUED",
+  "EVENT_TICKET_CHECKIN",
+  "TALENT_BOOKED",
+  "TALENT_UPDATED",
+  "EVENT_EXPENSE_RECORDED",
+  "RESERVATION_CREATED",
+  "RESERVATION_UPDATED",
+  "RESERVATION_CHECKED_IN",
 ] as const;
 export const AuditActionSchema = z.enum(AuditActionValues);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
@@ -212,4 +271,42 @@ export const PrintJobStatus = {
   SENT: "SENT",
   PRINTED: "PRINTED",
   FAILED: "FAILED",
+} as const;
+
+export const TalentCategory = {
+  DJ: "DJ",
+  SINGER: "SINGER",
+  BAND: "BAND",
+  LIVE_SHOW: "LIVE_SHOW",
+  HOST: "HOST",
+  OTHER: "OTHER",
+} as const;
+
+export const BookingStatus = {
+  DRAFT: "DRAFT",
+  CONFIRMED: "CONFIRMED",
+  PERFORMED: "PERFORMED",
+  CANCELLED: "CANCELLED",
+} as const;
+
+export const EventStatus = {
+  PLANNED: "PLANNED",
+  ACTIVE: "ACTIVE",
+  COMPLETED: "COMPLETED",
+  CANCELLED: "CANCELLED",
+} as const;
+
+export const EventExpenseSource = {
+  BANK_TRANSFER: "BANK_TRANSFER",
+  MAIN_SAFE: "MAIN_SAFE",
+  SHIFT_CASH: "SHIFT_CASH",
+  SUPPLIER_CREDIT: "SUPPLIER_CREDIT",
+} as const;
+
+export const ReservationStatus = {
+  PENDING: "PENDING",
+  CONFIRMED: "CONFIRMED",
+  SEATED: "SEATED",
+  NO_SHOW: "NO_SHOW",
+  CANCELLED: "CANCELLED",
 } as const;
