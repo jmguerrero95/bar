@@ -49,6 +49,10 @@ export class ReportsService {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
       throw new BadRequestException("Rango de fechas inválido");
     }
+    const diffDays = (end.getTime() - start.getTime()) / 86400000;
+    if (diffDays > 366) {
+      throw new BadRequestException("El rango máximo de reporte es de 366 días");
+    }
     return { fromStr, toStr, start, end };
   }
 
@@ -404,7 +408,12 @@ export class ReportsService {
 
     const [promotersList, covers, orders] = await Promise.all([
       this.prisma.promoter.findMany({
-        where: { tenantId: filter.tenantId },
+        where: {
+          tenantId: filter.tenantId,
+          ...(branchIds
+            ? { OR: [{ branchId: null }, { branchId: { in: branchIds } }] }
+            : {}),
+        },
         orderBy: { name: "asc" },
       }),
       this.prisma.coverTicket.findMany({
@@ -501,8 +510,14 @@ export class ReportsService {
       .sort((a, b) => b.totalCommissionCop - a.totalCommissionCop);
   }
 
+  private sanitizeSpreadsheetCell(value: string | number): string | number {
+    if (typeof value !== "string") return value;
+    return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  }
+
   private csvCell(value: string | number): string {
-    const str = String(value);
+    const safe = this.sanitizeSpreadsheetCell(value);
+    const str = String(safe);
     if (/[",\r\n]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }
@@ -565,7 +580,8 @@ export class ReportsService {
     };
 
     rows.forEach((rowVals, idx) => {
-      const row = sheet.addRow(rowVals);
+      const safeVals = rowVals.map((val) => this.sanitizeSpreadsheetCell(val));
+      const row = sheet.addRow(safeVals);
       const isAlt = idx % 2 === 1;
       row.eachCell((cell) => {
         if (isAlt) {

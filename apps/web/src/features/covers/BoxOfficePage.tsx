@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Banknote,
   CheckCircle2,
@@ -70,11 +70,19 @@ const METHOD_OPTIONS: {
   { key: "CARD", label: "Datáfono", icon: CreditCard },
 ];
 
-function playBeepSuccess() {
+function playBeepSuccess(ctxRef: { current: AudioContext | null }) {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!ctxRef.current) {
+      ctxRef.current = new AudioCtx();
+    }
+    const ctx = ctxRef.current;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -93,6 +101,13 @@ function playBeepSuccess() {
 
 export default function BoxOfficePage() {
   const { activeBranchId } = useBranch();
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  useEffect(() => {
+    return () => {
+      void audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+    };
+  }, []);
   const [faceValue, setFaceValue] = useState("50000");
   const [quantity, setQuantity] = useState(1);
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "NEQUI" | "CARD">("CASH");
@@ -161,7 +176,7 @@ export default function BoxOfficePage() {
         totalCollectedCop: number;
         tickets: CoverTicketRow[];
       };
-      playBeepSuccess();
+      playBeepSuccess(audioCtxRef);
       toast.success(
         `${data.tickets.length} cover(s) emitidos por ${formatCop(data.totalCollectedCop)}`,
       );
@@ -271,6 +286,7 @@ export default function BoxOfficePage() {
               </span>
               <input
                 type="number"
+                inputMode="numeric"
                 min={1000}
                 step={1000}
                 value={faceValue}

@@ -158,6 +158,7 @@ export class OrdersController {
   }
 
   @Post(":id/waive-vip-penalty")
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   waiveVipPenalty(
     @CurrentUser() user: { tenantId: string; id: string },
@@ -171,11 +172,18 @@ export class OrdersController {
   @Patch(":id/promoter")
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   assignPromoter(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { tenantId: string; id: string; role: string },
     @CurrentBranch() branch: BranchContext,
     @Param("id") id: string,
     @Body() dto: AssignPromoterDto,
   ) {
-    return this.service.assignPromoter(user.tenantId, branch.id, id, dto);
+    return this.service.assignPromoter(
+      user.tenantId,
+      branch.id,
+      id,
+      dto,
+      user.id,
+      user.role,
+    );
   }
 }

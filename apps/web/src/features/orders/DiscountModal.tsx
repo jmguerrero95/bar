@@ -117,7 +117,7 @@ export default function DiscountModal({
   }
 
   return (
-    <Modal open={true} onClose={onClose} title="Descuento en comanda">
+    <Modal open={true} onClose={onClose} title="Descuento en comanda" closeOnBackdrop={false} closeOnEscape={false}>
       <div className="space-y-4">
         {error && <div className="text-sm text-rose-500">{error}</div>}
 
@@ -204,6 +204,7 @@ export default function DiscountModal({
           </label>
           <input
             type="number"
+            inputMode="numeric"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"

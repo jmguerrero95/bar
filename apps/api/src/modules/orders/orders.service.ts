@@ -1,6 +1,13 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../core/prisma/prisma.service";
+import {
+  lockBranchProductRow,
+  lockOrderRow,
+  lockOrdersOrdered,
+  lockTableRow,
+  lockTablesOrdered,
+} from "../../core/prisma/tx-lock.util";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
 import { AuditService } from "../../core/audit/audit.service";
 import { PrintingService } from "../../core/printing/printing.service";
@@ -75,6 +82,7 @@ export class OrdersService {
     defaults?: { stock: number; minStock: number; isActive: boolean },
   ): Promise<void> {
     if (deltaUnits === 0) return;
+    await lockBranchProductRow(tx, branchId, productId);
     const bp = await tx.branchProduct.findUnique({
       where: { branchId_productId: { branchId, productId } },
     });
@@ -84,17 +92,31 @@ export class OrdersService {
         data: { stock: bp.stock + deltaUnits },
       });
     } else if (defaults) {
-      await tx.branchProduct.create({
-        data: {
-          tenantId,
-          branchId,
-          productId,
-          stock: defaults.stock + deltaUnits,
-          minStock: defaults.minStock,
-          isActive: defaults.isActive,
-          stationId: fallbackStationId,
-        },
-      });
+      try {
+        await tx.branchProduct.create({
+          data: {
+            tenantId,
+            branchId,
+            productId,
+            stock: defaults.stock + deltaUnits,
+            minStock: defaults.minStock,
+            isActive: defaults.isActive,
+            stationId: fallbackStationId,
+          },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code !== "P2002") throw err;
+        await lockBranchProductRow(tx, branchId, productId);
+        const existing = await tx.branchProduct.findUnique({
+          where: { branchId_productId: { branchId, productId } },
+        });
+        if (existing) {
+          await tx.branchProduct.update({
+            where: { id: existing.id },
+            data: { stock: existing.stock + deltaUnits },
+          });
+        }
+      }
     }
   }
 
@@ -165,6 +187,7 @@ export class OrdersService {
       product.portionsPerBottle > 0
     ) {
       const perBottle = product.portionsPerBottle;
+      await lockBranchProductRow(tx, branchId, product.parentProductId);
       const parentBp = await tx.branchProduct.findUnique({
         where: { branchId_productId: { branchId, productId: product.parentProductId } },
       });
@@ -236,10 +259,17 @@ export class OrdersService {
 
   private async verifyOwnerPin(
     tenantId: string,
+    branchId: string,
     adminPin: string,
   ): Promise<{ id: string; name: string }> {
     const owners = await this.prisma.user.findMany({
-      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
+      where: {
+        tenantId,
+        role: "OWNER",
+        isActive: true,
+        pinHash: { not: null },
+        OR: [{ allBranches: true }, { branches: { some: { branchId } } }],
+      },
     });
     for (const owner of owners) {
       if (owner.pinHash && (await bcrypt.compare(adminPin, owner.pinHash))) {
@@ -344,17 +374,20 @@ export class OrdersService {
 
     const shift = await this.getActiveShift(tenantId, branchId);
 
-    const order = await this.prisma.$transaction(async (tx) => {
-      let table = null;
-      if (dto.type === "TABLE") {
-        if (!dto.tableId) throw new BadRequestException("tableId requerido");
-        table = await tx.table.findFirst({
-          where: { id: dto.tableId, tenantId, branchId },
-        });
-        if (!table) throw new NotFoundException("Mesa no encontrada");
-        if (!table.isActive) throw new BadRequestException("La mesa está desactivada");
-        if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
-      }
+    let order;
+    try {
+      order = await this.prisma.$transaction(async (tx) => {
+        let table = null;
+        if (dto.type === "TABLE") {
+          if (!dto.tableId) throw new BadRequestException("tableId requerido");
+          await lockTableRow(tx, dto.tableId);
+          table = await tx.table.findFirst({
+            where: { id: dto.tableId, tenantId, branchId },
+          });
+          if (!table) throw new NotFoundException("Mesa no encontrada");
+          if (!table.isActive) throw new BadRequestException("La mesa está desactivada");
+          if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
+        }
 
       if (dto.promoterId) {
         const promo = await tx.promoter.findFirst({
@@ -413,14 +446,26 @@ export class OrdersService {
         });
       }
 
-      if (table) {
-        await tx.table.update({
-          where: { id: table.id },
-          data: { status: "OCCUPIED" },
-        });
+        if (table) {
+          await tx.table.update({
+            where: { id: table.id },
+            data: { status: "OCCUPIED" },
+          });
+        }
+        return { order: o, table };
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === "P2002") {
+        if (dto.clientUuid) {
+          const existing = await this.prisma.order.findFirst({
+            where: { tenantId, branchId, clientUuid: dto.clientUuid },
+          });
+          if (existing) return existing;
+        }
+        throw new ConflictException("La mesa ya tiene una comanda abierta");
       }
-      return { order: o, table };
-    });
+      throw err;
+    }
 
     this.emitOrderAndTable(tenantId, branchId, {
       orderId: order.order.id,
@@ -475,6 +520,7 @@ export class OrdersService {
     }[] = [];
 
     const order = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const current = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -695,12 +741,19 @@ export class OrdersService {
     dto: MoveTableDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
       if (!order || order.status !== "OPEN") {
         throw new BadRequestException("Comanda no disponible");
       }
+      const sourceTableId = order.tableId;
+      if (sourceTableId && sourceTableId === dto.targetTableId) {
+        throw new ConflictException("La comanda ya se encuentra en esta mesa");
+      }
+
+      await lockTablesOrdered(tx, [sourceTableId ?? "", dto.targetTableId]);
       const target = await tx.table.findFirst({
         where: { id: dto.targetTableId, tenantId, branchId },
       });
@@ -710,7 +763,6 @@ export class OrdersService {
         throw new ConflictException("Mesa destino no disponible");
       }
 
-      const sourceTableId = order.tableId;
       await tx.order.update({ where: { id: orderId }, data: { tableId: target.id } });
       await tx.table.update({ where: { id: target.id }, data: { status: "OCCUPIED" } });
       if (sourceTableId) {
@@ -750,6 +802,7 @@ export class OrdersService {
     dto: MergeOrderDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrdersOrdered(tx, [sourceOrderId, dto.targetOrderId]);
       const source = await tx.order.findFirst({
         where: { id: sourceOrderId, tenantId, branchId },
       });
@@ -774,6 +827,18 @@ export class OrdersService {
         where: { tenantId, orderId: source.id },
         data: { orderId: target.id },
       });
+      if (typeof tx.coverRedemption?.updateMany === "function") {
+        await tx.coverRedemption.updateMany({
+          where: { tenantId, orderId: source.id },
+          data: { orderId: target.id },
+        });
+      }
+      if (typeof tx.voidLog?.updateMany === "function") {
+        await tx.voidLog.updateMany({
+          where: { tenantId, orderId: source.id },
+          data: { orderId: target.id },
+        });
+      }
 
       const allItems = await tx.orderItem.findMany({
         where: { tenantId, orderId: target.id },
@@ -853,10 +918,11 @@ export class OrdersService {
     itemId: string,
     dto: VoidItemDto,
   ) {
-    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
+    const authorized = await this.verifyOwnerPin(tenantId, branchId, dto.adminPin);
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -921,10 +987,20 @@ export class OrdersService {
       const autoClose =
         (subtotal > 0 && newTotal === 0) || (paidCop > 0 && newTotal <= paidCop);
 
-      await tx.orderItem.update({
-        where: { id: itemId },
-        data: { status: "VOIDED" },
-      });
+      if (typeof tx.orderItem.updateMany === "function") {
+        const voided = await tx.orderItem.updateMany({
+          where: { id: itemId, tenantId, orderId, status: { not: "VOIDED" } },
+          data: { status: "VOIDED" },
+        });
+        if (voided.count === 0) {
+          throw new BadRequestException("El item ya fue anulado");
+        }
+      } else {
+        await tx.orderItem.update({
+          where: { id: itemId },
+          data: { status: "VOIDED" },
+        });
+      }
       const voidLog = await tx.voidLog.create({
         data: {
           tenantId,
@@ -952,6 +1028,7 @@ export class OrdersService {
             item.stationId,
           );
         } else if (item.product.trackInventory) {
+          await lockBranchProductRow(tx, branchId, item.productId);
           const bp = await tx.branchProduct.findUnique({
             where: { branchId_productId: { branchId, productId: item.productId } },
           });
@@ -1037,6 +1114,7 @@ export class OrdersService {
     dto: UpdateTipDto,
   ) {
     const updated = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -1103,10 +1181,11 @@ export class OrdersService {
     orderId: string,
     dto: ApplyDiscountDto,
   ) {
-    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
+    const authorized = await this.verifyOwnerPin(tenantId, branchId, dto.adminPin);
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -1227,6 +1306,7 @@ export class OrdersService {
     dto: SplitOrderDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const source = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
         include: { table: true },
@@ -1415,6 +1495,7 @@ export class OrdersService {
 
   async cancel(tenantId: string, branchId: string, orderId: string) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -1463,6 +1544,7 @@ export class OrdersService {
     dto: ApplyVipPenaltyDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
@@ -1575,22 +1657,28 @@ export class OrdersService {
     orderId: string,
     dto: WaiveVipPenaltyDto,
   ) {
-    const authorized = await this.verifyOwnerPin(tenantId, dto.adminPin);
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, tenantId, branchId },
-    });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-    if (order.status !== "OPEN") {
-      throw new BadRequestException("La comanda no está abierta");
-    }
+    const authorized = await this.verifyOwnerPin(tenantId, branchId, dto.adminPin);
+    const { order, previousMin, adjustedMin, updated } = await this.prisma.$transaction(
+      async (tx) => {
+        await lockOrderRow(tx, orderId);
+        const cur = await tx.order.findFirst({
+          where: { id: orderId, tenantId, branchId },
+        });
+        if (!cur) throw new NotFoundException("Comanda no encontrada");
+        if (cur.status !== "OPEN") {
+          throw new BadRequestException("La comanda no está abierta");
+        }
 
-    const previousMin = order.minConsumptionCop;
-    const adjustedMin = Math.max(0, order.subtotalCop - order.discountCop);
+        const prev = cur.minConsumptionCop;
+        const adj = Math.max(0, cur.subtotalCop - cur.discountCop);
 
-    const updated = await this.prisma.order.update({
-      where: { id: order.id },
-      data: { minConsumptionCop: adjustedMin },
-    });
+        const saved = await tx.order.update({
+          where: { id: cur.id },
+          data: { minConsumptionCop: adj },
+        });
+        return { order: cur, previousMin: prev, adjustedMin: adj, updated: saved };
+      },
+    );
 
     await this.audit.log({
       tenantId,
@@ -1636,25 +1724,56 @@ export class OrdersService {
     branchId: string,
     orderId: string,
     dto: AssignPromoterDto,
+    userId?: string,
+    role?: string,
   ) {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, tenantId, branchId },
-    });
-    if (!order) throw new NotFoundException("Comanda no encontrada");
-
-    if (dto.promoterId) {
-      const promoter = await this.prisma.promoter.findFirst({
-        where: { id: dto.promoterId, tenantId, isActive: true },
-        select: { id: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
+      const order = await tx.order.findFirst({
+        where: { id: orderId, tenantId, branchId },
       });
-      if (!promoter) throw new BadRequestException("Promotor RRPP inválido");
-    }
+      if (!order) throw new NotFoundException("Comanda no encontrada");
+      if (order.status !== "OPEN" && role !== "OWNER") {
+        throw new ForbiddenException(
+          "Solo el Dueño puede reasignar el promotor de una comanda cerrada",
+        );
+      }
 
-    const updated = await this.prisma.order.update({
-      where: { id: order.id },
-      data: { promoterId: dto.promoterId },
-      include: { promoter: { select: { id: true, name: true } } },
+      if (dto.promoterId) {
+        const promoter = await tx.promoter.findFirst({
+          where: {
+            id: dto.promoterId,
+            tenantId,
+            isActive: true,
+            OR: [{ branchId: null }, { branchId }],
+          },
+          select: { id: true },
+        });
+        if (!promoter) throw new BadRequestException("Promotor RRPP inválido");
+      }
+
+      return tx.order.update({
+        where: { id: order.id },
+        data: { promoterId: dto.promoterId },
+        include: { promoter: { select: { id: true, name: true } } },
+      });
     });
+
+    if (userId) {
+      await this.audit.log({
+        tenantId,
+        branchId,
+        userId,
+        action: "ORDER_PROMOTER_ASSIGNED",
+        entity: "Order",
+        entityId: updated.id,
+        metadata: {
+          orderNumber: updated.orderNumber,
+          promoterId: updated.promoterId,
+          promoterName: updated.promoter?.name ?? null,
+        },
+      });
+    }
 
     this.emitOrderAndTable(tenantId, branchId, {
       orderId: updated.id,

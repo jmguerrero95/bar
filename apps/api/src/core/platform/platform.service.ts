@@ -18,6 +18,7 @@ import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
 import { MatiasClient } from "../dian/matias.client";
 import { decryptSecret, encryptSecret, maskSecret } from "../dian/crypto.util";
+import { getDataEncryptionKey } from "../config/env-security.util";
 import {
   PlatformLoginDto,
   CreateTenantDto,
@@ -100,11 +101,7 @@ export class PlatformService {
   ) {}
 
   private getDianEncryptionKey(): string {
-    return (
-      this.config.get<string>("DIAN_ENCRYPTION_KEY") ||
-      this.config.get<string>("JWT_SECRET") ||
-      "barpos-default-dian-secret"
-    );
+    return getDataEncryptionKey(this.config, "DIAN_ENCRYPTION_KEY");
   }
 
   private safeEqual(a: string, b: string): boolean {

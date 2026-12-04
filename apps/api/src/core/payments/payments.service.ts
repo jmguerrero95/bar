@@ -2,9 +2,11 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   Optional,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockCashShiftRow, lockOrderRow } from "../prisma/tx-lock.util";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { DianService } from "../dian/dian.service";
 import { PaymentMethod, SOCKET_EVENTS } from "@app/shared";
@@ -26,10 +28,29 @@ export class PaymentsService {
     dto: CreatePaymentsDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
+
       const order = await tx.order.findFirst({
         where: { id: orderId, tenantId, branchId },
       });
       if (!order) throw new NotFoundException("Comanda no encontrada");
+
+      if (dto.clientUuid && typeof tx.payment.findFirst === "function") {
+        const existingPayment = await tx.payment.findFirst({
+          where: { tenantId, branchId, clientUuid: dto.clientUuid },
+          select: { id: true },
+        });
+        if (existingPayment) {
+          return {
+            order,
+            newPaid: order.paidCop,
+            close: order.status === "PAID",
+            changeCop: 0,
+            idempotent: true,
+          };
+        }
+      }
+
       if (order.status !== "OPEN") {
         throw new BadRequestException("La comanda no está abierta");
       }
@@ -63,6 +84,19 @@ export class PaymentsService {
         } else {
           throw new BadRequestException(
             "Hay varias cajas abiertas; selecciona la caja donde ingresa el pago",
+          );
+        }
+      }
+
+      await lockCashShiftRow(tx, targetCashShiftId);
+      if (typeof tx.cashShift.findUnique === "function") {
+        const freshShift = await tx.cashShift.findUnique({
+          where: { id: targetCashShiftId },
+          select: { status: true },
+        });
+        if (!freshShift || freshShift.status !== "OPEN") {
+          throw new ConflictException(
+            "El turno de caja seleccionado ya fue cerrado; abre un nuevo turno",
           );
         }
       }
@@ -108,7 +142,7 @@ export class PaymentsService {
 
       const totalPaid = applied.reduce((s, p) => s + p.amountCop, 0);
 
-      for (const p of applied) {
+      for (const [idx, p] of applied.entries()) {
         await tx.payment.create({
           data: {
             tenantId,
@@ -119,6 +153,7 @@ export class PaymentsService {
             method: p.method as PaymentMethod,
             amountCop: p.amountCop,
             reference: p.reference,
+            ...(dto.clientUuid && idx === 0 ? { clientUuid: dto.clientUuid } : {}),
           },
         });
       }
@@ -181,8 +216,12 @@ export class PaymentsService {
         });
       }
 
-      return { order, newPaid, close, changeCop };
+      return { order, newPaid, close, changeCop, idempotent: false };
     });
+
+    if (result.idempotent) {
+      return { ...result.order, changeCop: 0 };
+    }
 
     const { order, newPaid, close } = result;
 

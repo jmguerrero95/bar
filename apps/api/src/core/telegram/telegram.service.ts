@@ -1,9 +1,11 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { SOCKET_EVENTS } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { decryptSecret, encryptSecret, maskSecret } from "../dian/crypto.util";
+import { getDataEncryptionKey } from "../config/env-security.util";
 import { escapeHtml, TelegramClient } from "./telegram.client";
 import type {
   TestTelegramMessageDto,
@@ -32,15 +34,11 @@ export class TelegramService {
     private readonly client: TelegramClient,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeGateway,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   private getEncryptionKey(): string {
-    return (
-      process.env.TELEGRAM_ENCRYPTION_KEY ||
-      process.env.DIAN_ENCRYPTION_KEY ||
-      process.env.JWT_SECRET ||
-      "bar-tomadero-dev-telegram-key"
-    );
+    return getDataEncryptionKey(this.config, "TELEGRAM_ENCRYPTION_KEY");
   }
 
   private formatCop(amount: number): string {
@@ -157,8 +155,14 @@ export class TelegramService {
     branchId: string,
     userId: string,
     dto: UpdateTelegramConfigDto,
+    actorAllBranches = true,
   ) {
     const targetScope = dto.scope === "BRANCH" ? "BRANCH" : "TENANT";
+    if (targetScope === "TENANT" && !actorAllBranches) {
+      throw new ForbiddenException(
+        "Solo el administrador con acceso global puede modificar las alertas de todo el local",
+      );
+    }
     const key = this.getEncryptionKey();
 
     const currentRecord =

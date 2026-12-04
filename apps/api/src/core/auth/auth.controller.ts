@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Headers,
   Post,
   Body,
   UseGuards,
@@ -34,7 +35,15 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseGuards(JwtAuthGuard)
-  verifyPin(@CurrentUser() user: { tenantId: string }, @Body() dto: VerifyPinDto) {
-    return this.auth.verifyPin(user.tenantId, dto);
+  verifyPin(
+    @CurrentUser() user: { tenantId: string },
+    @Body() dto: VerifyPinDto,
+    @Headers("x-branch-id") branchId?: string,
+  ) {
+    return this.auth.verifyPin(
+      user.tenantId,
+      dto,
+      branchId?.trim() || undefined,
+    );
   }
 }

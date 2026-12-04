@@ -56,6 +56,8 @@ export function ResetOwnerModal({
       open={true}
       onClose={onClose}
       title={`Credenciales de ${tenant.name}`}
+      closeOnBackdrop={false}
+      closeOnEscape={false}
     >
       <form onSubmit={submit} className="space-y-4">
         <div className="text-sm text-zinc-600 dark:text-zinc-300">

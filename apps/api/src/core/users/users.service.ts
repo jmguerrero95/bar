@@ -1,13 +1,16 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { CreateUserDto, UpdateUserDto } from "./users.dto";
 
 interface UserBranchRef {
@@ -31,6 +34,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly realtime?: RealtimeGateway,
   ) {}
 
   private toPublic(user: UserRecord) {
@@ -63,9 +67,29 @@ export class UsersService {
     return unique;
   }
 
-  async findAll(tenantId: string) {
+  async findAll(
+    tenantId: string,
+    actorScope?: { actorId: string; actorAllBranches: boolean },
+  ) {
+    let allowedBranchIds: string[] | null = null;
+    if (actorScope && !actorScope.actorAllBranches) {
+      const assigned = await this.prisma.userBranch.findMany({
+        where: { tenantId, userId: actorScope.actorId },
+        select: { branchId: true },
+      });
+      allowedBranchIds = assigned.map((a) => a.branchId);
+    }
+
     const users = await this.prisma.user.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(allowedBranchIds !== null
+          ? {
+              allBranches: false,
+              branches: { some: { branchId: { in: allowedBranchIds } } },
+            }
+          : {}),
+      },
       orderBy: [{ role: "asc" }, { name: "asc" }],
       include: {
         branches: {
@@ -78,7 +102,12 @@ export class UsersService {
     return users.map((u) => this.toPublic(u));
   }
 
-  async create(tenantId: string, actorId: string, dto: CreateUserDto) {
+  async create(
+    tenantId: string,
+    actorId: string,
+    dto: CreateUserDto,
+    actorAllBranches = true,
+  ) {
     const existing = await this.prisma.user.findUnique({
       where: { tenantId_username: { tenantId, username: dto.username } },
     });
@@ -86,10 +115,34 @@ export class UsersService {
       throw new ConflictException("Ya existe un usuario con ese nombre de usuario");
     }
 
-    const allBranches = dto.allBranches ?? dto.role === "OWNER";
+    if (!actorAllBranches && dto.allBranches === true) {
+      throw new ForbiddenException(
+        "Solo un administrador con acceso global puede crear usuarios para todas las sedes",
+      );
+    }
+
+    const allBranches = actorAllBranches
+      ? (dto.allBranches ?? dto.role === "OWNER")
+      : false;
     let targetBranchIds = dto.branchIds
       ? await this.validateBranchIds(tenantId, dto.branchIds)
       : [];
+
+    if (!actorAllBranches) {
+      const actorBranches = await this.prisma.userBranch.findMany({
+        where: { tenantId, userId: actorId },
+        select: { branchId: true },
+      });
+      const allowedSet = new Set(actorBranches.map((b) => b.branchId));
+      if (targetBranchIds.length === 0) {
+        targetBranchIds = Array.from(allowedSet).slice(0, 1);
+      }
+      if (targetBranchIds.some((bid) => !allowedSet.has(bid))) {
+        throw new ForbiddenException(
+          "No puedes asignar integrantes a sedes fuera de tu alcance",
+        );
+      }
+    }
 
     if (!allBranches && targetBranchIds.length === 0) {
       const firstBranch = await this.prisma.branch.findFirst({
@@ -152,11 +205,47 @@ export class UsersService {
     return this.toPublic(user);
   }
 
-  async update(tenantId: string, actorId: string, id: string, dto: UpdateUserDto) {
+  async update(
+    tenantId: string,
+    actorId: string,
+    id: string,
+    dto: UpdateUserDto,
+    actorAllBranches = true,
+  ) {
     const existing = await this.prisma.user.findFirst({
       where: { id, tenantId },
+      include: { branches: { select: { branchId: true } } },
     });
     if (!existing) throw new NotFoundException("Usuario no encontrado");
+
+    if (!actorAllBranches) {
+      if (existing.allBranches) {
+        throw new ForbiddenException(
+          "No tienes permiso para modificar un administrador global",
+        );
+      }
+      if (dto.allBranches === true) {
+        throw new ForbiddenException(
+          "No tienes permiso para otorgar acceso a todas las sedes",
+        );
+      }
+      const actorBranches = await this.prisma.userBranch.findMany({
+        where: { tenantId, userId: actorId },
+        select: { branchId: true },
+      });
+      const allowedSet = new Set(actorBranches.map((b) => b.branchId));
+      const targetBranches = (existing.branches ?? []).map((b) => b.branchId);
+      if (!targetBranches.some((bid) => allowedSet.has(bid))) {
+        throw new ForbiddenException(
+          "No tienes permiso para modificar integrantes de otra sede",
+        );
+      }
+      if (dto.branchIds?.some((bid) => !allowedSet.has(bid))) {
+        throw new ForbiddenException(
+          "No puedes asignar sedes fuera de tu alcance",
+        );
+      }
+    }
 
     const nextRole = dto.role ?? existing.role;
     const nextActive = dto.isActive ?? existing.isActive;
@@ -314,6 +403,15 @@ export class UsersService {
           changed,
         },
       });
+    }
+
+    if (
+      (dto.isActive === false) ||
+      passwordChanged ||
+      dto.allBranches === false ||
+      dto.branchIds !== undefined
+    ) {
+      this.realtime?.disconnectUser(updated.id);
     }
 
     return this.toPublic(updated);

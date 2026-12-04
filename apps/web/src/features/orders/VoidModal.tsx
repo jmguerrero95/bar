@@ -73,7 +73,7 @@ export default function VoidModal({
   }
 
   return (
-    <Modal open={true} onClose={onClose} title="Anular item">
+    <Modal open={true} onClose={onClose} title="Anular item" closeOnBackdrop={false} closeOnEscape={false}>
       <div className="space-y-4">
         {error && <div className="text-sm text-rose-500">{error}</div>}
         <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800">

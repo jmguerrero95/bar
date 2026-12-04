@@ -611,6 +611,8 @@ export default function PlatformDashboardPage() {
           open={true}
           onClose={() => setCreatedInfo(null)}
           title="Local creado y activo"
+          closeOnBackdrop={false}
+          closeOnEscape={false}
         >
           <div className="space-y-3">
             <div className="text-sm text-zinc-600 dark:text-zinc-300">

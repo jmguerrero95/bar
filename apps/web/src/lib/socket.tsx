@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import type { ReactNode } from "react";
 import { io, Socket } from "socket.io-client";
 import { SOCKET_EVENTS } from "@app/shared";
+import { syncOfflineQueue } from "./offline/offlineSync";
 
 interface SocketContextValue {
   connected: boolean;
@@ -44,17 +45,26 @@ export function SocketProvider({
       }
     });
     socket.on("disconnect", () => setConnected(false));
-    socket.on("reconnect", () => setConnected(true));
 
-    const allEvents = [...Object.values(SOCKET_EVENTS), "reconnect"];
+    const handleManagerReconnect = () => {
+      setConnected(true);
+      if (initialBranchRef.current) {
+        socket.emit("branch:switch", { branchId: initialBranchRef.current });
+      }
+      handlersRef.current.get("reconnect")?.forEach((h) => h(null));
+      void syncOfflineQueue();
+    };
+    socket.io.on("reconnect", handleManagerReconnect);
+
+    const allEvents = [...Object.values(SOCKET_EVENTS)];
     allEvents.forEach((ev) => {
       socket.on(ev, (payload: unknown) => {
         handlersRef.current.get(ev)?.forEach((h) => h(payload));
-        if (ev === "reconnect") handlersRef.current.get("reconnect")?.forEach((h) => h(null));
       });
     });
 
     return () => {
+      socket.io.off("reconnect", handleManagerReconnect);
       socket.disconnect();
       socketRef.current = null;
       setConnected(false);

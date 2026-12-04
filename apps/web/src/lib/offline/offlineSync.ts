@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import api from "../api";
 import {
+  getCurrentOfflineIdentity,
   idbDelete,
   idbGetAll,
   idbPut,
+  nextOfflineSeq,
   type OfflineMutationAction,
   type OfflineQueueItem,
 } from "./offlineDb";
+
+const MAX_SYNC_BATCH = 50;
 
 export interface SyncBatchResponse {
   processed: number;
@@ -46,19 +50,77 @@ function notifyQueueChanged() {
   }
 }
 
+function belongsToCurrentIdentity(item: OfflineQueueItem): boolean {
+  const identity = getCurrentOfflineIdentity();
+  if (item.tenantId && identity.tenantId && item.tenantId !== identity.tenantId) {
+    return false;
+  }
+  if (item.userId && identity.userId && item.userId !== identity.userId) {
+    return false;
+  }
+  return true;
+}
+
+function sortMutations(items: OfflineQueueItem[]): OfflineQueueItem[] {
+  return [...items].sort((a, b) => {
+    const seqA = a.seq ?? 0;
+    const seqB = b.seq ?? 0;
+    if (seqA !== seqB) return seqA - seqB;
+    return a.timestamp.localeCompare(b.timestamp);
+  });
+}
+
 export async function getPendingQueue(
   branchId?: string,
 ): Promise<OfflineQueueItem[]> {
   const all = await idbGetAll<OfflineQueueItem>("offline_queue");
-  const filtered = branchId
-    ? all.filter((item) => item.branchId === branchId)
-    : all;
-  return filtered.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  const filtered = all.filter(
+    (item) =>
+      item.status === "PENDING" &&
+      belongsToCurrentIdentity(item) &&
+      (!branchId || item.branchId === branchId),
+  );
+  return sortMutations(filtered);
+}
+
+export async function listFailedMutations(
+  branchId?: string,
+): Promise<OfflineQueueItem[]> {
+  const all = await idbGetAll<OfflineQueueItem>("offline_queue");
+  const filtered = all.filter(
+    (item) =>
+      item.status === "FAILED" &&
+      belongsToCurrentIdentity(item) &&
+      (!branchId || item.branchId === branchId),
+  );
+  return sortMutations(filtered);
 }
 
 export async function getPendingQueueCount(branchId?: string): Promise<number> {
   const items = await getPendingQueue(branchId);
   return items.length;
+}
+
+export async function getFailedQueueCount(branchId?: string): Promise<number> {
+  const items = await listFailedMutations(branchId);
+  return items.length;
+}
+
+export async function retryFailedMutation(id: string): Promise<void> {
+  const all = await idbGetAll<OfflineQueueItem>("offline_queue");
+  const item = all.find((x) => x.id === id);
+  if (!item) return;
+  await idbPut("offline_queue", {
+    ...item,
+    status: "PENDING",
+    lastError: undefined,
+  });
+  notifyQueueChanged();
+}
+
+export async function discardFailedMutation(id: string): Promise<void> {
+  await idbDelete("offline_queue", id);
+  notifyQueueChanged();
 }
 
 export async function enqueueOfflineMutation(input: {
@@ -67,10 +129,14 @@ export async function enqueueOfflineMutation(input: {
   clientUuid?: string;
   payloadJson: Record<string, unknown>;
 }): Promise<OfflineQueueItem> {
+  const identity = getCurrentOfflineIdentity();
   const idempotencyKey = input.clientUuid ?? generateClientUuid();
   const item: OfflineQueueItem = {
     id: `${Date.now()}-${idempotencyKey}`,
+    tenantId: identity.tenantId ?? undefined,
+    userId: identity.userId ?? undefined,
     branchId: input.branchId,
+    seq: nextOfflineSeq(),
     idempotencyKey,
     action: input.action,
     clientUuid: idempotencyKey,
@@ -112,58 +178,71 @@ export async function syncOfflineQueue(
     const allErrors: { idempotencyKey: string; action: string; message: string }[] = [];
 
     for (const [branchId, branchItems] of byBranch.entries()) {
-      try {
-        const res = await api.post<SyncBatchResponse>(
-          "/sync/batch",
-          {
-            mutations: branchItems.map((m) => ({
-              idempotencyKey: m.idempotencyKey,
-              action: m.action,
-              timestamp: m.timestamp,
-              payloadJson: m.payloadJson,
-            })),
-          },
-          branchId && branchId !== "default"
-            ? { headers: { "X-Branch-Id": branchId } }
-            : undefined,
-        );
+      for (let offset = 0; offset < branchItems.length; offset += MAX_SYNC_BATCH) {
+        const chunk = branchItems.slice(offset, offset + MAX_SYNC_BATCH);
+        try {
+          const res = await api.post<SyncBatchResponse>(
+            "/sync/batch",
+            {
+              mutations: chunk.map((m) => ({
+                idempotencyKey: m.idempotencyKey,
+                action: m.action,
+                timestamp: m.timestamp,
+                payloadJson: m.payloadJson,
+              })),
+            },
+            branchId && branchId !== "default"
+              ? { headers: { "X-Branch-Id": branchId } }
+              : undefined,
+          );
 
-        const data = res.data;
-        const failedMap = new Map(
-          (data.errors ?? []).map((e) => [e.idempotencyKey, e.message]),
-        );
+          const data = res.data;
+          const failedMap = new Map(
+            (data.errors ?? []).map((e) => [e.idempotencyKey, e.message]),
+          );
 
-        for (const item of branchItems) {
-          const errMsg = failedMap.get(item.idempotencyKey);
-          if (errMsg) {
-            await idbPut("offline_queue", {
-              ...item,
-              status: "FAILED",
-              lastError: errMsg,
-            });
-          } else {
-            await idbDelete("offline_queue", item.id);
+          for (const item of chunk) {
+            const errMsg = failedMap.get(item.idempotencyKey);
+            if (errMsg) {
+              await idbPut("offline_queue", {
+                ...item,
+                status: "FAILED",
+                lastError: errMsg,
+              });
+            } else {
+              await idbDelete("offline_queue", item.id);
+            }
           }
-        }
 
-        for (const map of data.mappings ?? []) {
-          await idbDelete("offline_orders", `offline:${map.clientUuid}`);
-        }
+          for (const map of data.mappings ?? []) {
+            await idbDelete("offline_orders", `offline:${map.clientUuid}`);
+          }
 
-        totalProcessed += data.processed ?? 0;
-        allMappings.push(...(data.mappings ?? []));
-        allErrors.push(...(data.errors ?? []));
-      } catch (err) {
-        if (isNetworkError(err)) {
-          break;
+          totalProcessed += data.processed ?? 0;
+          allMappings.push(...(data.mappings ?? []));
+          allErrors.push(...(data.errors ?? []));
+        } catch (err) {
+          if (isNetworkError(err)) {
+            break;
+          }
+          const message =
+            err instanceof Error ? err.message : "Error de sincronización";
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          if (status && status >= 400 && status < 500) {
+            for (const item of chunk) {
+              await idbPut("offline_queue", {
+                ...item,
+                status: "FAILED",
+                lastError: message,
+              });
+            }
+          }
+          allErrors.push({
+            idempotencyKey: chunk[0]?.idempotencyKey ?? "batch",
+            action: "BATCH",
+            message,
+          });
         }
-        const message =
-          err instanceof Error ? err.message : "Error de sincronización";
-        allErrors.push({
-          idempotencyKey: branchItems[0]?.idempotencyKey ?? "batch",
-          action: "BATCH",
-          message,
-        });
       }
     }
 
@@ -213,6 +292,7 @@ export function bindOfflineListeners() {
 export function useOfflineStatus() {
   const [isOnline, setIsOnline] = useState<boolean>(isBrowserOnline());
   const [pendingCount, setPendingCount] = useState<number>(0);
+  const [failedCount, setFailedCount] = useState<number>(0);
   const [syncing, setSyncing] = useState<boolean>(false);
 
   useEffect(() => {
@@ -220,6 +300,7 @@ export function useOfflineStatus() {
 
     const refreshCount = () => {
       void getPendingQueueCount().then(setPendingCount);
+      void getFailedQueueCount().then(setFailedCount);
     };
     const handleOnline = () => {
       setIsOnline(true);
@@ -256,8 +337,9 @@ export function useOfflineStatus() {
     } finally {
       setSyncing(false);
       setPendingCount(await getPendingQueueCount());
+      setFailedCount(await getFailedQueueCount());
     }
   }
 
-  return { isOnline, pendingCount, syncing, triggerSync };
+  return { isOnline, pendingCount, failedCount, syncing, triggerSync };
 }

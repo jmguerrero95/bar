@@ -77,10 +77,8 @@ export class CashShiftsController {
     @CurrentBranch() branch: BranchContext,
     @Query("limit") limit?: string,
   ) {
-    return this.service.history(
-      user.tenantId,
-      branch.id,
-      limit ? parseInt(limit, 10) : 20,
-    );
+    const parsed = limit ? parseInt(limit, 10) : 20;
+    const safeLimit = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 100) : 20;
+    return this.service.history(user.tenantId, branch.id, safeLimit);
   }
 }

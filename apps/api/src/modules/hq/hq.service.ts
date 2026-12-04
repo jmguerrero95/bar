@@ -24,6 +24,10 @@ export class HqService {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
       throw new BadRequestException("Rango de fechas inválido");
     }
+    const diffDays = (end.getTime() - start.getTime()) / 86400000;
+    if (diffDays > 366) {
+      throw new BadRequestException("El rango máximo permitido es de 366 días");
+    }
     return { fromStr, toStr, start, end };
   }
 

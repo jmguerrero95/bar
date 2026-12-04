@@ -160,4 +160,51 @@ describe("ReportsService", () => {
       "Métodos y Categorías",
     ]);
   });
+
+  it("sanitizes leading formula prefixes (=,+,-,@) against CSV/Excel formula injection", async () => {
+    const { service, prisma } = createHarness();
+    const evilCreatedAt = new Date("2026-12-03T18:00:00.000Z");
+    prisma.order.findMany = vi.fn().mockResolvedValue([
+      {
+        id: "order-evil",
+        tipCop: 0,
+        discountCop: 0,
+        totalCop: 10000,
+        closedAt: evilCreatedAt,
+        waiterId: "w-evil",
+        waiter: { id: "w-evil", name: "=CMD('calc')", role: "WAITER" },
+      },
+    ]);
+    prisma.orderItem.findMany = vi.fn().mockResolvedValue([
+      {
+        productId: "p-evil",
+        quantity: 2,
+        unitCostCop: 1000,
+        totalPriceCop: 10000,
+        product: {
+          name: "=CMD('calc')",
+          costCop: 1000,
+          category: { id: "c-evil", name: "+SUM(A1:A2)" },
+        },
+      },
+    ]);
+
+    const csv = await service.exportReport("csv", "staff", baseFilter);
+    const csvText = csv.buffer.toString("utf8");
+    expect(csvText).toContain("'=CMD('calc')");
+    expect(csvText).not.toContain("\n=CMD");
+
+    const xlsx = await service.exportReport("xlsx", "sales", baseFilter);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsx.buffer);
+    const topProductsSheet = wb.getWorksheet("Top Productos");
+    const cellValues: string[] = [];
+    topProductsSheet?.eachRow((row) => {
+      row.eachCell((cell) => {
+        if (typeof cell.value === "string") cellValues.push(cell.value);
+      });
+    });
+    expect(cellValues).toContain("'=CMD('calc')");
+    expect(cellValues).toContain("'+SUM(A1:A2)");
+  });
 });

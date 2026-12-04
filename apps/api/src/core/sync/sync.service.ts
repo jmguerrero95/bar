@@ -102,14 +102,31 @@ export class SyncService {
           const promoterId = this.asString(payload.promoterId) ?? null;
           const notes = this.asString(payload.notes);
 
-          const created = await this.ordersService.create(tenantId, branchId, userId, {
-            type,
-            ...(tableId ? { tableId } : {}),
-            ...(promoterId ? { promoterId } : {}),
-            ...(notes ? { notes } : {}),
-            clientUuid,
-            offlineCreatedAt: mut.timestamp,
-          });
+          let created;
+          try {
+            created = await this.ordersService.create(tenantId, branchId, userId, {
+              type,
+              ...(tableId ? { tableId } : {}),
+              ...(promoterId ? { promoterId } : {}),
+              ...(notes ? { notes } : {}),
+              clientUuid,
+              offlineCreatedAt: mut.timestamp,
+            });
+          } catch (createErr) {
+            if ((createErr as { code?: string })?.code === "P2002") {
+              const concurrent = await this.prisma.order.findFirst({
+                where: { tenantId, branchId, clientUuid },
+                select: { id: true },
+              });
+              if (concurrent) {
+                clientMap.set(clientUuid, concurrent.id);
+                mappings.push({ clientUuid, serverId: concurrent.id });
+                processed += 1;
+                continue;
+              }
+            }
+            throw createErr;
+          }
           clientMap.set(clientUuid, created.id);
           mappings.push({ clientUuid, serverId: created.id });
           processed += 1;
@@ -256,6 +273,7 @@ export class SyncService {
           const cashRegisterId = this.asString(payload.cashRegisterId);
           await this.paymentsService.create(tenantId, branchId, userId, orderId, {
             payments,
+            clientUuid: mut.idempotencyKey,
             ...(cashRegisterId ? { cashRegisterId } : {}),
           });
           processed += 1;

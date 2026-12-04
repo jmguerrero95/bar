@@ -415,22 +415,39 @@ export class BranchesService {
     dto: CreateStationDto,
   ) {
     const key = dto.key.trim().toUpperCase();
-    const existing = await this.prisma.station.findUnique({
-      where: { branchId_key: { branchId, key } },
-    });
-    if (existing) {
-      throw new ConflictException("Ya existe una estación con esa clave en esta sede");
-    }
+    const station = await this.prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { maxStations: true },
+      });
+      if (!tenant) throw new NotFoundException("Local no encontrado");
 
-    const station = await this.prisma.station.create({
-      data: {
-        tenantId,
-        branchId,
-        name: dto.name.trim(),
-        key,
-        sortOrder: dto.sortOrder ?? 0,
-        isActive: true,
-      },
+      const currentCount = await tx.station.count({
+        where: { tenantId, branchId, isActive: true },
+      });
+      if (currentCount >= (tenant.maxStations ?? 1)) {
+        throw new ConflictException(
+          `Has alcanzado el límite de ${tenant.maxStations ?? 1} estación(es) activa(s) de tu plan`,
+        );
+      }
+
+      const existing = await tx.station.findUnique({
+        where: { branchId_key: { branchId, key } },
+      });
+      if (existing) {
+        throw new ConflictException("Ya existe una estación con esa clave en esta sede");
+      }
+
+      return tx.station.create({
+        data: {
+          tenantId,
+          branchId,
+          name: dto.name.trim(),
+          key,
+          sortOrder: dto.sortOrder ?? 0,
+          isActive: true,
+        },
+      });
     });
 
     await this.audit.log({

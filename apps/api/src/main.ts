@@ -5,26 +5,24 @@ import { ConfigService } from "@nestjs/config";
 import helmet from "@fastify/helmet";
 import { AppModule } from "./app.module";
 import { ZodValidationPipe } from "nestjs-zod";
+import {
+  getAllowedCorsOrigins,
+  validateProductionBootstrap,
+} from "./core/config/env-security.util";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ trustProxy: true }),
+    new FastifyAdapter({ trustProxy: 1 }),
   );
 
   const config = app.get(ConfigService);
+  validateProductionBootstrap(config);
 
   await app.register(helmet, { contentSecurityPolicy: false });
 
-  const corsOrigin = config.get<string>("CORS_ORIGIN");
-
   app.enableCors({
-    origin: corsOrigin
-      ? corsOrigin
-          .split(",")
-          .map((origin) => origin.trim())
-          .filter(Boolean)
-      : true,
+    origin: getAllowedCorsOrigins(config),
     credentials: true,
   });
 

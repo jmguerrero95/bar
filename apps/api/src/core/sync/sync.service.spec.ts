@@ -90,7 +90,7 @@ describe("SyncService", () => {
       "branch-1",
       "cashier-1",
       "ord-server-1",
-      { payments: [{ method: "CASH", amountCop: 20000 }] },
+      { payments: [{ method: "CASH", amountCop: 20000 }], clientUuid: "uuid-pay-1" },
     );
   });
 

@@ -645,14 +645,16 @@ model Payment {
   method       PaymentMethod
   amountCop    Int
   reference    String? // Optional Nequi/Card voucher reference
+  clientUuid   String?
   createdAt    DateTime      @default(now())
 
   tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch     Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
   cashShift  CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   receivedBy User      @relation("PaymentReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
 
+  @@unique([tenantId, branchId, clientUuid])
   @@index([tenantId])
   @@index([tenantId, cashShiftId])
   @@index([tenantId, branchId])
@@ -724,7 +726,7 @@ model CashMovement {
 
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  cashShift CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Cascade)
+  cashShift CashShift @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([tenantId])
@@ -749,8 +751,8 @@ model VoidLog {
 
   tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch       Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
   requestedBy  User      @relation("VoidRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   authorizedBy User      @relation("VoidAuthorizedBy", fields: [authorizedById], references: [id], onDelete: Restrict)
 
@@ -923,7 +925,7 @@ model CoverRedemption {
   tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch      Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
   coverTicket CoverTicket @relation(fields: [coverTicketId], references: [id], onDelete: Restrict)
-  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Restrict)
   cashShift   CashShift   @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   redeemedBy  User        @relation("CoverRedeemedBy", fields: [redeemedById], references: [id], onDelete: Restrict)
 

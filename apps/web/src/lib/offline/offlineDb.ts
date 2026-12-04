@@ -140,7 +140,10 @@ export type OfflineMutationAction =
 
 export interface OfflineQueueItem {
   id: string;
+  tenantId?: string;
+  userId?: string;
   branchId: string;
+  seq?: number;
   idempotencyKey: string;
   action: OfflineMutationAction;
   clientUuid: string;
@@ -148,6 +151,45 @@ export interface OfflineQueueItem {
   timestamp: string;
   status: "PENDING" | "FAILED";
   lastError?: string;
+}
+
+let inMemorySeq = 0;
+
+export function getCurrentOfflineIdentity(): {
+  tenantId: string | null;
+  userId: string | null;
+} {
+  if (typeof localStorage === "undefined") {
+    return { tenantId: null, userId: null };
+  }
+  try {
+    const raw = localStorage.getItem("user");
+    if (!raw) return { tenantId: null, userId: null };
+    const parsed = JSON.parse(raw) as { id?: unknown; tenantId?: unknown };
+    return {
+      tenantId: typeof parsed.tenantId === "string" ? parsed.tenantId : null,
+      userId: typeof parsed.id === "string" ? parsed.id : null,
+    };
+  } catch {
+    return { tenantId: null, userId: null };
+  }
+}
+
+export function nextOfflineSeq(): number {
+  const nowBase = Date.now() * 100;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const prev = Number(localStorage.getItem("offline_seq_counter") ?? "0") || 0;
+      const next = Math.max(nowBase, prev + 1);
+      localStorage.setItem("offline_seq_counter", String(next));
+      inMemorySeq = next;
+      return next;
+    }
+  } catch {
+    /* ignore storage quota */
+  }
+  inMemorySeq = Math.max(nowBase, inMemorySeq + 1);
+  return inMemorySeq;
 }
 
 const DB_NAME = "bar_tomadero_offline";
@@ -275,6 +317,30 @@ export async function idbGetAll<T>(storeName: OfflineStoreName): Promise<T[]> {
       req.onerror = () => resolve([]);
     } catch {
       resolve([]);
+    }
+  });
+}
+
+export async function clearAllOfflineData(): Promise<void> {
+  for (const map of memoryFallback.values()) {
+    map.clear();
+  }
+  const db = await openOfflineDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(
+        STORES.map((s) => s.name),
+        "readwrite",
+      );
+      for (const s of STORES) {
+        tx.objectStore(s.name).clear();
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
     }
   });
 }

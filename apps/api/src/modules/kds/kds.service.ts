@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
 import { SOCKET_EVENTS } from "@app/shared";
@@ -85,10 +85,29 @@ export class KdsService {
       include: { order: { include: { table: true } } },
     });
     if (!item) throw new NotFoundException("Item no encontrado");
-    await this.prisma.orderItem.update({
-      where: { id: itemId },
+    if (item.status === "VOIDED" || item.order.status !== "OPEN") {
+      throw new ConflictException(
+        "El ítem fue anulado o la comanda ya se encuentra cerrada",
+      );
+    }
+    if (item.status !== "PENDING") {
+      return { success: true };
+    }
+
+    const updated = await this.prisma.orderItem.updateMany({
+      where: {
+        id: itemId,
+        tenantId,
+        branchId,
+        status: "PENDING",
+        order: { status: "OPEN" },
+      },
       data: { status: "READY", readyAt: new Date() },
     });
+    if (updated.count === 0) {
+      return { success: true };
+    }
+
     const waiterId = item.order.waiterId;
     this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.KDS_ITEM_READY, {
       orderId: item.orderId,
@@ -114,6 +133,7 @@ export class KdsService {
         roundNumber: dto.roundNumber,
         ...(stationId ? { stationId } : {}),
         status: "PENDING",
+        order: { status: "OPEN" },
       },
       include: { order: { include: { table: true } } },
     });
@@ -121,10 +141,19 @@ export class KdsService {
     if (ids.length === 0) {
       return { success: true, itemIds: [] };
     }
-    await this.prisma.orderItem.updateMany({
-      where: { id: { in: ids } },
+    const updated = await this.prisma.orderItem.updateMany({
+      where: {
+        id: { in: ids },
+        tenantId,
+        branchId,
+        status: "PENDING",
+        order: { status: "OPEN" },
+      },
       data: { status: "READY", readyAt: new Date() },
     });
+    if (updated.count === 0) {
+      return { success: true, itemIds: [] };
+    }
     const order = await this.prisma.order.findFirst({
       where: { id: dto.orderId, tenantId, branchId },
       include: { table: true },

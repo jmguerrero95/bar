@@ -3,6 +3,8 @@ import { UserRole } from "@app/shared";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
+import { FeatureGuard } from "../auth/feature.guard";
+import { RequireFeature } from "../auth/require-feature.decorator";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { BranchGuard } from "../branches/branch.guard";
 import { CurrentBranch, type BranchContext } from "../branches/current-branch.decorator";
@@ -13,7 +15,8 @@ import {
 } from "./telegram.dto";
 
 @Controller("telegram")
-@UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard, BranchGuard)
+@RequireFeature("telegram")
 @Roles(UserRole.OWNER)
 export class TelegramController {
   constructor(private readonly service: TelegramService) {}
@@ -28,11 +31,17 @@ export class TelegramController {
 
   @Patch("config")
   updateConfig(
-    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentUser() user: { tenantId: string; id: string; allBranches?: boolean },
     @CurrentBranch() branch: BranchContext,
     @Body() dto: UpdateTelegramConfigDto,
   ) {
-    return this.service.updateConfig(user.tenantId, branch.id, user.id, dto);
+    return this.service.updateConfig(
+      user.tenantId,
+      branch.id,
+      user.id,
+      dto,
+      Boolean(user.allBranches),
+    );
   }
 
   @Post("test")

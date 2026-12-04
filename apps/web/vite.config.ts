@@ -14,6 +14,10 @@ export default defineConfig({
         skipWaiting: true,
         runtimeCaching: [
           {
+            urlPattern: /^\/api\/(?:auth|platform|cash-shifts|reports|sync)(?:\/|$)/i,
+            handler: "NetworkOnly",
+          },
+          {
             urlPattern: /^\/api\/.*/i,
             handler: "NetworkFirst",
             options: {

@@ -8,9 +8,11 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { SOCKET_EVENTS } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockOrderRow } from "../prisma/tx-lock.util";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
 import { decryptSecret } from "./crypto.util";
+import { getDataEncryptionKey } from "../config/env-security.util";
 import { MatiasClient, MatiasLineInput, MatiasRuntimeConfig } from "./matias.client";
 
 interface ResolvedDianContext {
@@ -49,11 +51,7 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
   }
 
   getEncryptionKey(): string {
-    return (
-      this.configService.get<string>("DIAN_ENCRYPTION_KEY") ||
-      this.configService.get<string>("JWT_SECRET") ||
-      "barpos-default-dian-secret"
-    );
+    return getDataEncryptionKey(this.configService, "DIAN_ENCRYPTION_KEY");
   }
 
   private async resolveEffectiveConfig(
@@ -217,6 +215,16 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const lines = this.buildAllocatedLines(order);
+    if (lines.length === 0) {
+      const skipped = await this.prisma.order.update({
+        where: { id: order.id },
+        data: { dianStatus: "NOT_APPLICABLE", dianError: "Pedido sin líneas gravables" },
+      });
+      this.emitDianUpdate(skipped);
+      return;
+    }
+
     // Step 1: Reserve consecutive atomically ONLY if this order doesn't already have one
     let dianNumber = order.dianNumber;
     let docSeq = dianNumber ? this.extractDocSequence(dianNumber) : 0;
@@ -224,6 +232,26 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
     if (!dianNumber) {
       try {
         const reserved = await this.prisma.$transaction(async (tx) => {
+          await lockOrderRow(tx, order.id);
+          const lockedOrder = await tx.order.findUnique({
+            where: { id: order.id },
+            select: { dianNumber: true, dianStatus: true },
+          });
+          if (lockedOrder?.dianStatus === "ISSUED") {
+            return {
+              alreadyIssued: true,
+              formatted: lockedOrder.dianNumber ?? "",
+              assigned: 0,
+            };
+          }
+          if (lockedOrder?.dianNumber) {
+            return {
+              alreadyIssued: false,
+              formatted: lockedOrder.dianNumber,
+              assigned: this.extractDocSequence(lockedOrder.dianNumber),
+            };
+          }
+
           if (ctx.sequenceScope === "BRANCH") {
             const b = await tx.branch.update({
               where: { id: order.branchId },
@@ -239,7 +267,7 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
               where: { id: order.id },
               data: { dianNumber: formatted, dianStatus: "PENDING", dianError: null },
             });
-            return { formatted, assigned };
+            return { alreadyIssued: false, formatted, assigned };
           } else {
             const t = await tx.tenant.update({
               where: { id: order.tenantId },
@@ -255,9 +283,10 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
               where: { id: order.id },
               data: { dianNumber: formatted, dianStatus: "PENDING", dianError: null },
             });
-            return { formatted, assigned };
+            return { alreadyIssued: false, formatted, assigned };
           }
         });
+        if (reserved.alreadyIssued) return;
         dianNumber = reserved.formatted;
         docSeq = reserved.assigned;
       } catch (err) {
@@ -290,16 +319,6 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
         this.emitDianUpdate(issued);
         return;
       }
-    }
-
-    const lines = this.buildAllocatedLines(order);
-    if (lines.length === 0) {
-      const skipped = await this.prisma.order.update({
-        where: { id: order.id },
-        data: { dianStatus: "NOT_APPLICABLE", dianError: "Pedido sin líneas gravables" },
-      });
-      this.emitDianUpdate(skipped);
-      return;
     }
 
     const result = await this.matias.issuePosInvoice(ctx.config, {
@@ -390,11 +409,15 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
     if (this.isSweeping) return;
     this.isSweeping = true;
     try {
+      const stalePendingCutoff = new Date(Date.now() - 2 * 60 * 1000);
       const pending = await this.prisma.order.findMany({
         where: {
           status: "PAID",
-          dianStatus: { in: ["RETRY", "PENDING"] },
           dianRetryCount: { lt: 5 },
+          OR: [
+            { dianStatus: "RETRY" },
+            { dianStatus: "PENDING", updatedAt: { lt: stalePendingCutoff } },
+          ],
         },
         orderBy: { closedAt: "asc" },
         take: 10,
@@ -517,30 +540,53 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException("Configuración DIAN incompleta en esta sede");
     }
 
+    const lockGuard = await this.prisma.order.updateMany({
+      where: {
+        id: order.id,
+        tenantId,
+        branchId,
+        dianStatus: "ISSUED",
+        dianCreditNoteCude: null,
+      },
+      data: { dianCreditNoteCude: "PENDING" },
+    });
+    if (lockGuard.count === 0) {
+      throw new BadRequestException("Esta factura ya tiene una Nota Crédito emitida o en proceso");
+    }
+
     const lines = this.buildAllocatedLines(order);
     const ncSeq = this.extractDocSequence(order.dianNumber);
 
-    const result = await this.matias.issueCreditNote(ctx.config, {
-      creditNoteNumber: ncSeq,
-      originalNumber: order.dianNumber,
-      originalCude: order.dianCude,
-      originalIssuedAt: order.dianIssuedAt ?? order.closedAt ?? new Date(),
-      reason,
-      lines,
-      customer: order.customer
-        ? {
-            docType: (order.customer.docType as "CC" | "NIT" | "CE" | "PASAPORTE") || "CC",
-            docNumber: order.customer.docNumber,
-            name: order.customer.name,
-            email: order.customer.email,
-            phone: order.customer.phone,
-            address: order.customer.address,
-          }
-        : null,
-    });
+    let result;
+    try {
+      result = await this.matias.issueCreditNote(ctx.config, {
+        creditNoteNumber: ncSeq,
+        originalNumber: order.dianNumber,
+        originalCude: order.dianCude,
+        originalIssuedAt: order.dianIssuedAt ?? order.closedAt ?? new Date(),
+        reason,
+        lines,
+        customer: order.customer
+          ? {
+              docType: (order.customer.docType as "CC" | "NIT" | "CE" | "PASAPORTE") || "CC",
+              docNumber: order.customer.docNumber,
+              name: order.customer.name,
+              email: order.customer.email,
+              phone: order.customer.phone,
+              address: order.customer.address,
+            }
+          : null,
+      });
 
-    if (result.state !== "ISSUED") {
-      throw new BadRequestException(`No se pudo emitir la Nota Crédito ante DIAN: ${result.message}`);
+      if (result.state !== "ISSUED") {
+        throw new BadRequestException(`No se pudo emitir la Nota Crédito ante DIAN: ${result.message}`);
+      }
+    } catch (err) {
+      await this.prisma.order.updateMany({
+        where: { id: order.id, dianCreditNoteCude: "PENDING" },
+        data: { dianCreditNoteCude: null },
+      });
+      throw err;
     }
 
     const ncNumber = `NC-${ncSeq}`;

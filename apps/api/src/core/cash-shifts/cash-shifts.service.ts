@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockCashRegisterRow, lockCashShiftRow } from "../prisma/tx-lock.util";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { TelegramService } from "../telegram/telegram.service";
 import { SOCKET_EVENTS } from "@app/shared";
@@ -142,6 +143,8 @@ export class CashShiftsService {
         dto.cashRegisterId,
       );
 
+      await lockCashRegisterRow(tx, register.id);
+
       const existing = await tx.cashShift.findFirst({
         where: {
           tenantId,
@@ -154,19 +157,26 @@ export class CashShiftsService {
         throw new ConflictException("Ya existe un turno abierto en esta caja");
       }
 
-      return tx.cashShift.create({
-        data: {
-          tenantId,
-          branchId,
-          cashRegisterId: register.id,
-          openedById: userId,
-          baseCashCop: dto.baseCashCop,
-          status: "OPEN",
-        },
-        include: {
-          cashRegister: { select: { id: true, name: true } },
-        },
-      });
+      try {
+        return await tx.cashShift.create({
+          data: {
+            tenantId,
+            branchId,
+            cashRegisterId: register.id,
+            openedById: userId,
+            baseCashCop: dto.baseCashCop,
+            status: "OPEN",
+          },
+          include: {
+            cashRegister: { select: { id: true, name: true } },
+          },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code === "P2002") {
+          throw new ConflictException("Ya existe un turno abierto en esta caja");
+        }
+        throw err;
+      }
     });
 
     this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.SHIFT_UPDATED, {
@@ -210,23 +220,36 @@ export class CashShiftsService {
     userId: string,
     dto: CreateMovementDto,
   ) {
-    const shift = await this.findTargetOpenShift(
-      this.prisma,
-      tenantId,
-      branchId,
-      dto.cashRegisterId,
-    );
-
-    const movement = await this.prisma.cashMovement.create({
-      data: {
+    const { shift, movement } = await this.prisma.$transaction(async (tx) => {
+      const target = await this.findTargetOpenShift(
+        tx,
         tenantId,
         branchId,
-        cashShiftId: shift.id,
-        userId,
-        type: dto.type,
-        amountCop: dto.amountCop,
-        reason: dto.reason,
-      },
+        dto.cashRegisterId,
+      );
+      await lockCashShiftRow(tx, target.id);
+      if (typeof tx.cashShift.findUnique === "function") {
+        const fresh = await tx.cashShift.findUnique({
+          where: { id: target.id },
+          select: { status: true },
+        });
+        if (!fresh || fresh.status !== "OPEN") {
+          throw new ConflictException("El turno seleccionado ya fue cerrado");
+        }
+      }
+
+      const created = await tx.cashMovement.create({
+        data: {
+          tenantId,
+          branchId,
+          cashShiftId: target.id,
+          userId,
+          type: dto.type,
+          amountCop: dto.amountCop,
+          reason: dto.reason,
+        },
+      });
+      return { shift: target, movement: created };
     });
 
     this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.SHIFT_UPDATED, {
@@ -291,6 +314,16 @@ export class CashShiftsService {
         branchId,
         dto.cashRegisterId,
       );
+      await lockCashShiftRow(tx, shift.id);
+      if (typeof tx.cashShift.findUnique === "function") {
+        const fresh = await tx.cashShift.findUnique({
+          where: { id: shift.id },
+          select: { status: true },
+        });
+        if (!fresh || fresh.status !== "OPEN") {
+          throw new ConflictException("Este turno ya fue cerrado");
+        }
+      }
 
       const otherOpenShifts = await tx.cashShift.count({
         where: {

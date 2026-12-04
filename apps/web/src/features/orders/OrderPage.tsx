@@ -940,30 +940,36 @@ export default function OrderPage() {
                       </div>
                       <div className="flex items-center gap-1">
                         <button
+                          type="button"
                           onClick={() => setPendingQty(p.product.id, p.qty - 1)}
-                          className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 flex items-center justify-center"
+                          className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center justify-center"
+                          aria-label={`Quitar 1 a ${p.product.name}`}
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-4 h-4" />
                         </button>
                         <span className="w-6 text-center text-sm tabular-nums">{p.qty}</span>
                         <button
+                          type="button"
                           onClick={() => setPendingQty(p.product.id, p.qty + 1)}
-                          className="w-7 h-7 rounded bg-slate-100 dark:bg-zinc-800 flex items-center justify-center"
+                          className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center justify-center"
+                          aria-label={`Sumar 1 a ${p.product.name}`}
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
                       <div className="text-sm font-semibold tabular-nums w-20 text-right">
                         {formatCop(p.product.priceCop * p.qty)}
                       </div>
                       <button
+                        type="button"
                         onClick={() =>
                           setPending((prev) => ({
                             ...prev,
                             [p.product.id]: { ...prev[p.product.id], showNote: !prev[p.product.id].showNote },
                           }))
                         }
-                        className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                        className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                        aria-label={`Agregar nota a ${p.product.name}`}
                       >
                         <MessageSquarePlus className="w-4 h-4" />
                       </button>
@@ -1031,8 +1037,10 @@ export default function OrderPage() {
                           <div className="text-sm font-semibold tabular-nums">{formatCop(it.totalPriceCop)}</div>
                           {it.status !== "VOIDED" && order.status === "OPEN" && (
                             <button
+                              type="button"
                               onClick={() => setShowVoid(it.id)}
-                              className="text-zinc-400 hover:text-rose-500"
+                              className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-500"
+                              aria-label={`Anular ${it.productName ?? it.product?.name ?? "ítem"}`}
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1078,16 +1086,18 @@ export default function OrderPage() {
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
+                      type="button"
                       onClick={() => applyTip(0)}
-                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                      className={`min-h-10 px-3 py-1.5 rounded-lg text-xs border transition ${
                         order.tipCop === 0
                           ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                          : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+                          : "border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-300"
                       }`}
                     >
                       0%
                     </button>
                     <button
+                      type="button"
                       onClick={() =>
                         applyTip(
                           Math.round(
@@ -1095,14 +1105,14 @@ export default function OrderPage() {
                           ),
                         )
                       }
-                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                      className={`min-h-10 px-3 py-1.5 rounded-lg text-xs border transition ${
                         order.tipCop > 0 &&
                         order.tipCop ===
                           Math.round(
                             Math.max(0, order.subtotalCop - order.discountCop) * 0.1,
                           )
                           ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                          : "border-slate-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400"
+                          : "border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-300"
                       }`}
                     >
                       10%
@@ -1173,7 +1183,7 @@ export default function OrderPage() {
       </div>
 
       {/* Mobile floating bar */}
-      <div className="lg:hidden fixed bottom-16 inset-x-0 z-20 px-4">
+      <div className="lg:hidden fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] inset-x-0 z-20 px-4">
         <div className="bg-white/95 dark:bg-[#111827]/95 backdrop-blur border border-slate-200 dark:border-slate-800 rounded-2xl shadow-lg p-3 flex items-center justify-between gap-3">
           <div>
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Total</div>
@@ -1285,6 +1295,8 @@ export default function OrderPage() {
             setVipWaiveReason("");
           }}
           title="Meta de Consumo VIP pendiente"
+          closeOnBackdrop={false}
+          closeOnEscape={false}
         >
           <div className="space-y-4">
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3">

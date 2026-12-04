@@ -517,39 +517,45 @@ export default function CatalogPage() {
                   <>
                     <button
                       onClick={() => adjustStockQuick(p, -1)}
-                      className="w-8 h-8 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                      className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-zinc-800 text-sm font-bold flex items-center justify-center"
                       aria-label={`Restar 1 a ${p.name}`}
                     >
                       −
                     </button>
                     <button
                       onClick={() => adjustStockQuick(p, 1)}
-                      className="w-8 h-8 rounded bg-slate-100 dark:bg-zinc-800 text-xs"
+                      className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-zinc-800 text-sm font-bold flex items-center justify-center"
                       aria-label={`Sumar 1 a ${p.name}`}
                     >
                       +
                     </button>
                     <button
                       onClick={() => setStockModalProduct(p)}
-                      className="text-xs text-amber-600 dark:text-amber-400 hover:underline"
+                      className="min-h-11 px-2 text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline"
                     >
                       Ajustar
                     </button>
                   </>
                 )}
-                <button
-                  onClick={() => toggleProductActive(p)}
-                  className={`relative w-10 h-5 rounded-full transition ${
-                    p.isActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
-                  }`}
-                  aria-label={p.isActive ? `Desactivar ${p.name}` : `Activar ${p.name}`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
-                      p.isActive ? "left-5" : "left-0.5"
-                    }`}
-                  />
-                </button>
+                {(() => {
+                  const rowActive = isMultiBranch ? (p.branchIsActive ?? p.isActive) : p.isActive;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => toggleProductActive(p)}
+                      className={`relative w-12 h-7 rounded-full transition shrink-0 ${
+                        rowActive ? "bg-emerald-500" : "bg-slate-300 dark:bg-zinc-700"
+                      }`}
+                      aria-label={rowActive ? `Desactivar ${p.name}` : `Activar ${p.name}`}
+                    >
+                      <span
+                        className={`absolute top-1 w-5 h-5 rounded-full bg-white transition ${
+                          rowActive ? "left-6" : "left-1"
+                        }`}
+                      />
+                    </button>
+                  );
+                })()}
                 <Button
                   variant="secondary"
                   size="sm"

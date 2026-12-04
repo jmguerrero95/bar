@@ -397,7 +397,7 @@ export default function TableMapPage() {
                 Reserva: {formatCop(t.depositCop ?? 0)}
               </div>
             )}
-            <div className="text-sm text-zinc-400 dark:text-zinc-500 flex items-center gap-1">
+            <div className="text-sm text-slate-500 dark:text-slate-400 flex items-center gap-1">
               <Plus className="w-4 h-4" />
               {t.zone.toLowerCase().includes("barra") ? "Abrir barra" : "Abrir mesa"}
             </div>
@@ -437,10 +437,10 @@ export default function TableMapPage() {
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                  className={`min-h-10 px-3.5 py-2 rounded-full text-xs font-medium border transition whitespace-nowrap ${
                     filter === f
                       ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
-                      : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
+                      : "bg-white text-slate-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-slate-300 dark:border-slate-800"
                   }`}
                 >
                   {f === "ALL" ? "Todas" : f === "FREE" ? "Libres" : "Ocupadas"} ({count})
@@ -453,10 +453,10 @@ export default function TableMapPage() {
               <button
                 key={z}
                 onClick={() => setZoneFilter(z)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                className={`min-h-10 px-3.5 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                   zoneFilter === z
                     ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-sm"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
                 {z === "ALL" ? "Todas las zonas" : z}

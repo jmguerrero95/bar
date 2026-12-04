@@ -78,6 +78,7 @@ export default function KdsPage() {
   const [tab, setTab] = useState<"pending" | "dispatched">("pending");
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const [, setTick] = useState(0);
@@ -150,17 +151,42 @@ export default function KdsPage() {
   }, []);
 
   useEffect(() => {
-    async function request() {
+    let active = true;
+    async function requestWakeLock() {
       try {
-        if ("wakeLock" in navigator) {
-          wakeLockRef.current = await navigator.wakeLock.request("screen");
+        if (!("wakeLock" in navigator) || document.visibilityState !== "visible") {
+          setWakeLockActive(false);
+          return;
         }
+        const sentinel = await navigator.wakeLock.request("screen");
+        if (!active) {
+          await sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener("release", () => {
+          if (wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+          }
+          setWakeLockActive(false);
+        });
       } catch {
-        // wake lock inactive
+        setWakeLockActive(false);
       }
     }
-    request();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !wakeLockRef.current) {
+        void requestWakeLock();
+      }
+    };
+
+    void requestWakeLock();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       wakeLockRef.current?.release().catch(() => {});
       wakeLockRef.current = null;
     };
@@ -168,12 +194,15 @@ export default function KdsPage() {
 
   function unlockAudio() {
     if (!audioCtxRef.current) audioCtxRef.current = new AudioContext();
-    audioCtxRef.current.resume().then(() => setAudioUnlocked(true));
+    void audioCtxRef.current.resume().then(() => setAudioUnlocked(true));
   }
 
   function beep(freq: number, delay = 0) {
-    if (!audioCtxRef.current) return;
     const ctx = audioCtxRef.current;
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -194,9 +223,11 @@ export default function KdsPage() {
   async function testBeep() {
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioContext();
-      await audioCtxRef.current.resume();
-      setAudioUnlocked(true);
     }
+    if (audioCtxRef.current.state === "suspended") {
+      await audioCtxRef.current.resume();
+    }
+    setAudioUnlocked(true);
     beep(880, 0);
     beep(1175, 0.2);
   }
@@ -243,11 +274,17 @@ export default function KdsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight font-display">KDS · Barra en Vivo</h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400 flex items-center gap-2 flex-wrap">
+          <p className="text-sm text-slate-600 dark:text-slate-300 flex items-center gap-2 flex-wrap">
             <span>{pendingGroups.length} rondas pendientes · {pendingItemsCount} productos por preparar</span>
-            <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+            <span
+              className={`inline-flex items-center gap-1 text-xs ${
+                wakeLockActive
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-slate-500 dark:text-slate-400"
+              }`}
+            >
               <Monitor className="w-3.5 h-3.5" />
-              Pantalla activa
+              {wakeLockActive ? "Pantalla activa" : "Bloqueo pantalla no activo"}
             </span>
           </p>
         </div>
@@ -390,10 +427,11 @@ export default function KdsPage() {
                       </div>
                       {it.status === "PENDING" && (
                         <button
+                          type="button"
                           onClick={() => markItemReady(it.id)}
-                          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center gap-1"
+                          className="shrink-0 min-h-12 min-w-[84px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center justify-center gap-1.5"
                         >
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-4 h-4" />
                           Listo
                         </button>
                       )}

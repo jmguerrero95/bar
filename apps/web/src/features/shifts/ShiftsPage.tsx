@@ -628,6 +628,7 @@ export default function ShiftsPage() {
               </div>
               <input
                 type="number"
+                inputMode="numeric"
                 value={countedCash}
                 onChange={(e) => setCountedCash(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
@@ -640,6 +641,7 @@ export default function ShiftsPage() {
                         <span className="font-medium tabular-nums">{formatCop(denom)}</span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={0}
                           placeholder="0"
                           value={billCounts[denom] ?? ""}
@@ -662,6 +664,7 @@ export default function ShiftsPage() {
                     <span className="text-zinc-500">Monedas / sencillo (COP)</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       placeholder="0"
                       value={coinsTotal}
@@ -686,6 +689,7 @@ export default function ShiftsPage() {
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 value={countedNequi}
                 onChange={(e) => setCountedNequi(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
@@ -697,6 +701,7 @@ export default function ShiftsPage() {
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 value={countedCard}
                 onChange={(e) => setCountedCard(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
@@ -883,6 +888,8 @@ export default function ShiftsPage() {
         open={showConfirm}
         onClose={() => setShowConfirm(false)}
         title="Confirmar cierre de turno"
+        closeOnBackdrop={false}
+        closeOnEscape={false}
       >
         <div className="space-y-3">
           <p className="text-sm text-zinc-600 dark:text-zinc-300">

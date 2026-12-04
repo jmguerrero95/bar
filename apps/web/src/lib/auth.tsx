@@ -8,6 +8,7 @@ import {
   type TenantStatus,
 } from "@app/shared";
 import api, { setApiBranchId } from "./api";
+import { clearAllOfflineData } from "./offline/offlineDb";
 
 export interface UserBranchSummary {
   id: string;
@@ -116,6 +117,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback((t: string, u: AuthUser) => {
     const normalized = normalizeUser(u);
+    try {
+      const prevRaw = localStorage.getItem("user");
+      if (prevRaw) {
+        const prev = JSON.parse(prevRaw) as { id?: string; tenantId?: string };
+        if (prev.tenantId !== normalized.tenantId || prev.id !== normalized.id) {
+          void clearAllOfflineData();
+        }
+      }
+    } catch {
+      void clearAllOfflineData();
+    }
     const saved = localStorage.getItem(`activeBranchId:${normalized.tenantId}`);
     const validSaved = normalized.branches.some((b) => b.id === saved) ? saved : null;
     const initialBranchId =
@@ -126,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    void clearAllOfflineData();
     setApiBranchId(null);
     setToken(null);
     setUser(null);

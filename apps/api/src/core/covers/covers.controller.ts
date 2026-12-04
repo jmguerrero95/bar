@@ -7,10 +7,13 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { UserRole } from "@app/shared";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
+import { FeatureGuard } from "../auth/feature.guard";
+import { RequireFeature } from "../auth/require-feature.decorator";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { BranchGuard } from "../branches/branch.guard";
 import { CurrentBranch, type BranchContext } from "../branches/current-branch.decorator";
@@ -18,7 +21,8 @@ import { CoversService } from "./covers.service";
 import { CreateCoverDto, RedeemCoverDto } from "./covers.dto";
 
 @Controller()
-@UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard, BranchGuard)
+@RequireFeature("nightclub")
 export class CoversController {
   constructor(private readonly service: CoversService) {}
 
@@ -57,6 +61,7 @@ export class CoversController {
   }
 
   @Get("covers/validate/:code")
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   validate(
     @CurrentUser() user: { tenantId: string },
@@ -67,6 +72,7 @@ export class CoversController {
   }
 
   @Post("orders/:id/redeem-cover")
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   redeemOnOrder(
     @CurrentUser() user: { tenantId: string; id: string },

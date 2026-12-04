@@ -38,10 +38,13 @@ export function sendToNetworkPrinter(
       done(new Error(`Tiempo de espera agotado conectando a ${host}:${port}`)),
     );
     socket.on("error", (err) => done(err));
+    socket.once("close", (hadError) => {
+      if (!hadError) done();
+    });
     socket.connect(port, host, () => {
       socket.write(data, (writeErr) => {
         if (writeErr) return done(writeErr);
-        socket.end(() => done());
+        socket.end();
       });
     });
   });

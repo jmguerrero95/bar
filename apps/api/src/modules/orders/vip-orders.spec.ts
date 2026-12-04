@@ -164,26 +164,31 @@ describe("OrdersService VIP Palcos", () => {
     });
     const auditLog = vi.fn().mockResolvedValue(undefined);
 
+    const order = {
+      findFirst: vi.fn().mockResolvedValue({
+        id: "order-vip-1",
+        orderNumber: 9,
+        status: "OPEN",
+        subtotalCop: 900000,
+        discountCop: 0,
+        minConsumptionCop: 1500000,
+      }),
+      update: orderUpdate,
+    };
+
     const prisma = {
       user: {
         findMany: vi.fn().mockResolvedValue([
           { id: "owner-1", name: "Carlos Dueño", pinHash: "pin-hash" },
         ]),
       },
-      order: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: "order-vip-1",
-          orderNumber: 9,
-          status: "OPEN",
-          subtotalCop: 900000,
-          discountCop: 0,
-          minConsumptionCop: 1500000,
-        }),
-        update: orderUpdate,
-      },
+      order,
       table: {
         findUnique: vi.fn().mockResolvedValue({ id: "table-vip", name: "Palco VIP 1" }),
       },
+      $transaction: vi.fn(async (cb: (client: { order: typeof order }) => Promise<unknown>) =>
+        cb({ order }),
+      ),
     };
 
     const service = new OrdersService(

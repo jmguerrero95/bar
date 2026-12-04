@@ -44,6 +44,7 @@ const CP858_MAP: Record<string, number> = {
   "¡": 0xad,
   "¿": 0xa8,
   "°": 0xf8,
+  "€": 0xd5,
 };
 
 const METHOD_LABELS: Record<string, string> = {
@@ -53,9 +54,10 @@ const METHOD_LABELS: Record<string, string> = {
   OTHER: "Otro",
 };
 
-function encodeCp858(text: string): Buffer {
+export function encodeCp858(text: string): Buffer {
+  const normalized = text.normalize("NFC");
   const bytes: number[] = [];
-  for (const ch of text) {
+  for (const ch of normalized) {
     const mapped = CP858_MAP[ch];
     if (mapped !== undefined) {
       bytes.push(mapped);
@@ -98,20 +100,36 @@ function formatBogotaDate(iso: string): string {
   }).format(date);
 }
 
-function wrapText(text: string, width: number): string[] {
+export function wrapText(text: string, width: number): string[] {
   const clean = text.trim();
-  if (!clean) return [];
+  if (!clean || width <= 0) return [];
   const words = clean.split(/\s+/);
   const lines: string[] = [];
   let current = "";
   for (const word of words) {
+    if (word.length > width) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      for (let offset = 0; offset < word.length; offset += width) {
+        const chunk = word.slice(offset, offset + width);
+        if (offset + width < word.length) {
+          lines.push(chunk);
+        } else {
+          current = chunk;
+        }
+      }
+      continue;
+    }
+
     if (!current) {
-      current = word.slice(0, width);
+      current = word;
     } else if (current.length + 1 + word.length <= width) {
       current += ` ${word}`;
     } else {
       lines.push(current);
-      current = word.slice(0, width);
+      current = word;
     }
   }
   if (current) lines.push(current);

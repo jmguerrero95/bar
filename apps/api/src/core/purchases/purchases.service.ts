@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockBranchProductRow, lockProductsOrdered } from "../prisma/tx-lock.util";
 import { AuditService } from "../audit/audit.service";
 import { CreatePurchaseDto } from "./purchases.dto";
 
@@ -42,6 +43,11 @@ export class PurchasesService {
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await lockProductsOrdered(tx, productIds);
+      for (const pid of productIds.slice().sort()) {
+        await lockBranchProductRow(tx, branchId, pid);
+      }
+
       const products = await tx.product.findMany({
         where: { tenantId, id: { in: productIds } },
         include: {
@@ -78,7 +84,7 @@ export class PurchasesService {
           );
         }
 
-        const bp = product.branchProducts[0];
+        let bp = product.branchProducts[0];
         const currentBranchStock = Math.max(0, bp?.stock ?? 0);
         const currentGlobalStock = Math.max(0, product.stock);
         const currentWeightStock = bp ? currentBranchStock : currentGlobalStock;
@@ -97,8 +103,9 @@ export class PurchasesService {
             where: { id: bp.id },
             data: { stock: { increment: item.quantity } },
           });
+          bp.stock += item.quantity;
         } else {
-          await tx.branchProduct.create({
+          const createdBp = await tx.branchProduct.create({
             data: {
               tenantId,
               branchId,
@@ -109,6 +116,8 @@ export class PurchasesService {
               stationId: fallbackStation?.id ?? null,
             },
           });
+          bp = createdBp;
+          product.branchProducts[0] = createdBp;
         }
 
         await tx.product.update({
@@ -118,6 +127,8 @@ export class PurchasesService {
             stock: { increment: item.quantity },
           },
         });
+        product.costCop = nextCostCop;
+        product.stock += item.quantity;
 
         // Update derived portion costs if this product is a parent bottle
         for (const portion of product.portions) {

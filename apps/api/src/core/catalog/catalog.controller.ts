@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards } from "@nestjs/common";
+import { Controller, ForbiddenException, Get, Post, Patch, Param, Body, UseGuards } from "@nestjs/common";
 import { CatalogService } from "./catalog.service";
 import {
   CreateProductDto,
@@ -41,40 +41,54 @@ export class CatalogController {
   @Post("categories")
   @Roles(UserRole.OWNER)
   createCategory(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { tenantId: string; allBranches?: boolean },
     @Body() dto: CreateCategoryDto,
   ) {
+    if (!user.allBranches) {
+      throw new ForbiddenException("Solo el administrador global puede crear categorías");
+    }
     return this.service.createCategory(user.tenantId, dto);
   }
 
   @Patch("categories/:id")
   @Roles(UserRole.OWNER)
   updateCategory(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { tenantId: string; allBranches?: boolean },
     @Param("id") id: string,
     @Body() dto: UpdateCategoryDto,
   ) {
+    if (!user.allBranches) {
+      throw new ForbiddenException("Solo el administrador global puede editar categorías");
+    }
     return this.service.updateCategory(user.tenantId, id, dto);
   }
 
   @Post("products")
   @Roles(UserRole.OWNER)
   createProduct(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { tenantId: string; allBranches?: boolean },
     @CurrentBranch() branch: BranchContext,
     @Body() dto: CreateProductDto,
   ) {
+    if (!user.allBranches) {
+      throw new ForbiddenException("Solo el administrador global puede crear productos maestros");
+    }
     return this.service.createProduct(user.tenantId, branch.id, dto);
   }
 
   @Patch("products/:id")
   @Roles(UserRole.OWNER)
   updateProduct(
-    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentUser() user: { tenantId: string; id: string; allBranches?: boolean },
     @CurrentBranch() branch: BranchContext,
     @Param("id") id: string,
     @Body() dto: UpdateProductDto,
   ) {
+    if (!user.allBranches) {
+      throw new ForbiddenException(
+        "Solo el administrador global puede editar el catálogo maestro; usa el ajuste local por sede",
+      );
+    }
     return this.service.updateProduct(user.tenantId, branch.id, user.id, id, dto);
   }
 

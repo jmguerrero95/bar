@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -45,7 +46,13 @@ export class PrintingService {
     return Math.min(Math.max(safe, 1), 50);
   }
 
-  async listPrinters(tenantId: string, branchId: string, limit = 10) {
+  async listPrinters(
+    tenantId: string,
+    branchId: string,
+    limit = 10,
+    options?: { isOwner?: boolean },
+  ) {
+    const isOwner = options?.isOwner ?? true;
     const take = this.clampLimit(limit, 10);
     const [printers, recentJobs] = await Promise.all([
       this.prisma.printer.findMany({
@@ -55,19 +62,28 @@ export class PrintingService {
           station: { select: { id: true, name: true, key: true } },
         },
       }),
-      this.prisma.printJob.findMany({
-        where: { tenantId, branchId },
-        orderBy: { createdAt: "desc" },
-        take,
-        include: {
-          printer: { select: { id: true, name: true } },
-        },
-      }),
+      isOwner
+        ? this.prisma.printJob.findMany({
+            where: { tenantId, branchId },
+            orderBy: { createdAt: "desc" },
+            take,
+            select: {
+              id: true,
+              kind: true,
+              status: true,
+              error: true,
+              createdAt: true,
+              printer: { select: { id: true, name: true } },
+            },
+          })
+        : Promise.resolve([]),
     ]);
 
     return {
       agentOnline: this.printAgent.isAgentOnline(branchId),
-      printers,
+      printers: isOwner
+        ? printers
+        : printers.map(({ host: _h, port: _p, ...rest }) => rest),
       recentJobs,
     };
   }
@@ -230,11 +246,24 @@ export class PrintingService {
     tenantId: string,
     branchId: string,
     userId: string,
+    actorAllBranches = true,
   ) {
     const branch = await this.prisma.branch.findFirst({
       where: { id: branchId, tenantId },
     });
     if (!branch) throw new NotFoundException("Sede no encontrada");
+
+    if (!actorAllBranches) {
+      const assignment = await this.prisma.userBranch.findFirst({
+        where: { tenantId, userId, branchId },
+        select: { id: true },
+      });
+      if (!assignment) {
+        throw new ForbiddenException(
+          "No tienes permiso para generar el token de otra sede",
+        );
+      }
+    }
 
     const token = crypto.randomBytes(24).toString("hex");
     const hash = crypto.createHash("sha256").update(token).digest("hex");
@@ -243,6 +272,8 @@ export class PrintingService {
       where: { id: branchId },
       data: { printAgentTokenHash: hash },
     });
+
+    this.printAgent.disconnectBranch?.(branchId);
 
     await this.audit.log({
       tenantId,
@@ -290,11 +321,23 @@ export class PrintingService {
       payload,
     });
 
+    if (typeof this.prisma.printJob.updateMany === "function") {
+      await this.prisma.printJob.updateMany({
+        where: { id: job.id, status: "PENDING" },
+        data: {
+          status: dispatched ? "SENT" : "PENDING",
+          error: dispatched ? null : "Agente de impresión local desconectado (en cola)",
+        },
+      });
+      const latest = await this.prisma.printJob.findUnique({ where: { id: job.id } });
+      return latest ?? job;
+    }
+
     return this.prisma.printJob.update({
       where: { id: job.id },
       data: {
-        status: dispatched ? "SENT" : "FAILED",
-        error: dispatched ? null : "Agente de impresión local desconectado",
+        status: dispatched ? "SENT" : "PENDING",
+        error: dispatched ? null : "Agente de impresión local desconectado (en cola)",
       },
     });
   }
@@ -513,8 +556,6 @@ export class PrintingService {
     input: StationTicketInput,
   ): Promise<void> {
     try {
-      if (!this.printAgent.isAgentOnline(branchId)) return;
-
       const byStation = new Map<string, StationTicketInput["items"]>();
       for (const item of input.items) {
         if (!item.stationId) continue;
@@ -565,7 +606,7 @@ export class PrintingService {
     tickets: CoverTicketPrintInput[],
   ): Promise<void> {
     try {
-      if (tickets.length === 0 || !this.printAgent.isAgentOnline(branchId)) return;
+      if (tickets.length === 0) return;
 
       const [printer, branch] = await Promise.all([
         this.prisma.printer.findFirst({

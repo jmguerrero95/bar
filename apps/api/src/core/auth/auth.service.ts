@@ -44,6 +44,14 @@ export class AuthService {
     if (tenant.status === "SUSPENDED") {
       throw new ForbiddenException("Establecimiento suspendido. Contacta a soporte.");
     }
+    if (
+      tenant.subscriptionEndsAt &&
+      tenant.subscriptionEndsAt.getTime() < Date.now()
+    ) {
+      throw new ForbiddenException(
+        "La suscripción del establecimiento ha vencido. Contacta a soporte.",
+      );
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { tenantId_username: { tenantId: tenant.id, username: dto.username } },
@@ -138,9 +146,22 @@ export class AuthService {
     };
   }
 
-  async verifyPin(tenantId: string, dto: VerifyPinDto) {
+  async verifyPin(tenantId: string, dto: VerifyPinDto, branchId?: string) {
     const owners = await this.prisma.user.findMany({
-      where: { tenantId, role: "OWNER", isActive: true, pinHash: { not: null } },
+      where: {
+        tenantId,
+        role: "OWNER",
+        isActive: true,
+        pinHash: { not: null },
+        ...(branchId
+          ? {
+              OR: [
+                { allBranches: true },
+                { branches: { some: { branchId } } },
+              ],
+            }
+          : {}),
+      },
     });
     for (const owner of owners) {
       if (owner.pinHash && (await bcrypt.compare(dto.pin, owner.pinHash))) {

@@ -61,6 +61,7 @@ const KIND_LABELS: Record<string, string> = {
   RECEIPT: "Recibo",
   Z_REPORT: "Cierre Z",
   TEST: "Prueba",
+  COVER_TICKET: "Cover QR",
 };
 
 export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<void> }) {
@@ -88,6 +89,8 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
   } | null>(null);
   const [generatingToken, setGeneratingToken] = useState(false);
   const [loadingJobs, setLoadingJobs] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<PrinterRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function loadExtendedJobs() {
     setLoadingJobs(true);
@@ -195,12 +198,16 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
   }
 
   async function removePrinter(p: PrinterRow) {
+    setDeleting(true);
     try {
       await api.delete(`/printers/${p.id}`);
       toast.success("Impresora eliminada");
+      setConfirmDelete(null);
       await Promise.all([load(), onAuditRefresh()]);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "No se pudo eliminar");
+      toast.error(e instanceof Error ? e.message : "No se pudo eliminar la impresora");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -342,7 +349,7 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
                     <Pencil className="w-3.5 h-3.5" />
                     Editar
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => removePrinter(p)}>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(p)} aria-label={`Eliminar ${p.name}`}>
                     <Trash2 className="w-3.5 h-3.5 text-rose-500" />
                   </Button>
                 </div>
@@ -434,7 +441,9 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
                 onChange={(e) => setType(e.target.value as PrinterRow["type"])}
               >
                 <option value="NETWORK">Red LAN (TCP 9100)</option>
-                <option value="USB">USB (via Agente)</option>
+                <option value="USB" disabled={editing?.type !== "USB"}>
+                  USB directo (Próximamente — usar Red LAN o Navegador)
+                </option>
                 <option value="BROWSER">Navegador (window.print)</option>
               </select>
             </div>
@@ -531,6 +540,8 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
         onClose={() => setGeneratedToken(null)}
         title="Token de Agente de Impresión"
         className="max-w-lg"
+        closeOnBackdrop={false}
+        closeOnEscape={false}
       >
         {generatedToken && (
           <div className="space-y-3">
@@ -552,6 +563,44 @@ export function PrintersTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
               </Button>
               <Button className="flex-1" onClick={() => setGeneratedToken(null)}>
                 Entendido
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(confirmDelete)}
+        onClose={() => {
+          if (!deleting) setConfirmDelete(null);
+        }}
+        title="Eliminar impresora"
+        className="max-w-sm"
+        closeOnBackdrop={false}
+        closeOnEscape={false}
+      >
+        {confirmDelete && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              ¿Seguro que deseas eliminar la impresora{" "}
+              <strong className="text-slate-900 dark:text-white">{confirmDelete.name}</strong>? Los tickets futuros ya no se enviarán a este equipo.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => setConfirmDelete(null)}
+                disabled={deleting}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                className="flex-1"
+                onClick={() => void removePrinter(confirmDelete)}
+                disabled={deleting}
+              >
+                {deleting ? "Eliminando..." : "Eliminar"}
               </Button>
             </div>
           </div>

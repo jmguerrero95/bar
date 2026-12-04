@@ -28,8 +28,19 @@ import {
   Download,
   WifiOff,
   RefreshCw,
+  AlertTriangle,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
-import { useOfflineStatus } from "../lib/offline/offlineSync";
+import {
+  discardFailedMutation,
+  listFailedMutations,
+  retryFailedMutation,
+  useOfflineStatus,
+} from "../lib/offline/offlineSync";
+import type { OfflineQueueItem } from "../lib/offline/offlineDb";
+import { Modal } from "./ui/Modal";
+import { Button } from "./ui/Button";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -73,7 +84,13 @@ export default function Layout() {
     canAccessHq,
   } = useBranch();
   const { connected } = useSocketContext();
-  const { isOnline, pendingCount, syncing, triggerSync } = useOfflineStatus();
+  const { isOnline, pendingCount, failedCount, syncing, triggerSync } = useOfflineStatus();
+  const [failedModalOpen, setFailedModalOpen] = useState(false);
+  const [failedItems, setFailedItems] = useState<OfflineQueueItem[]>([]);
+
+  const loadFailedItems = useCallback(async () => {
+    setFailedItems(await listFailedMutations());
+  }, []);
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -383,7 +400,7 @@ export default function Layout() {
           <button
             type="button"
             onClick={toggle}
-            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            className="p-2 min-h-12 min-w-12 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
           >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -391,7 +408,7 @@ export default function Layout() {
           <button
             type="button"
             onClick={handleLogout}
-            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            className="p-2 min-h-12 min-w-12 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label="Cerrar sesión"
           >
             <LogOut className="w-4 h-4" />
@@ -399,18 +416,22 @@ export default function Layout() {
         </div>
       </div>
 
-      <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-24 lg:pb-6">
-        {(!isOnline || pendingCount > 0) && (
+      <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-6">
+        {(!isOnline || pendingCount > 0 || failedCount > 0) && (
           <div
             role="status"
             className={`no-print mb-4 rounded-xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium ${
-              !isOnline
-                ? "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300"
-                : "bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-300"
+              failedCount > 0
+                ? "bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300"
+                : !isOnline
+                  ? "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300"
+                  : "bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-300"
             }`}
           >
             <div className="flex items-center gap-2">
-              {!isOnline ? (
+              {failedCount > 0 ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
+              ) : !isOnline ? (
                 <WifiOff className="w-4 h-4 shrink-0 text-amber-500" />
               ) : (
                 <RefreshCw className={`w-4 h-4 shrink-0 ${syncing ? "animate-spin" : ""}`} />
@@ -419,26 +440,123 @@ export default function Layout() {
                 {!isOnline
                   ? `⚠️ Modo local sin internet · Comandando en memoria local (${pendingCount} ${
                       pendingCount === 1 ? "pendiente" : "pendientes"
-                    } de subir)`
-                  : `Sincronizando ${pendingCount} ${
-                      pendingCount === 1 ? "operación pendiente" : "operaciones pendientes"
-                    }...`}
+                    })`
+                  : pendingCount > 0
+                    ? `Sincronizando ${pendingCount} ${
+                        pendingCount === 1 ? "operación pendiente" : "operaciones pendientes"
+                      }...`
+                    : `${failedCount} ${
+                        failedCount === 1
+                          ? "operación fallida requiere revisión"
+                          : "operaciones fallidas requieren revisión"
+                      }`}
               </span>
             </div>
-            {isOnline && pendingCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void triggerSync()}
-                disabled={syncing}
-                className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs hover:bg-amber-400 disabled:opacity-60"
-              >
-                {syncing ? "Subiendo..." : "Sincronizar ahora"}
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {failedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadFailedItems();
+                    setFailedModalOpen(true);
+                  }}
+                  className="px-3 py-1.5 min-h-9 rounded-lg bg-rose-600 text-white font-semibold text-xs hover:bg-rose-500"
+                >
+                  Ver fallidas ({failedCount})
+                </button>
+              )}
+              {isOnline && pendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void triggerSync()}
+                  disabled={syncing}
+                  className="px-3 py-1.5 min-h-9 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs hover:bg-amber-400 disabled:opacity-60"
+                >
+                  {syncing ? "Subiendo..." : "Sincronizar ahora"}
+                </button>
+              )}
+            </div>
           </div>
         )}
         <Outlet key={activeBranchId ?? "default"} />
       </main>
+
+      <Modal
+        open={failedModalOpen}
+        onClose={() => setFailedModalOpen(false)}
+        title="Operaciones offline con error"
+        className="max-w-lg"
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Estas operaciones no pudieron sincronizarse automáticamente (por ejemplo, una mesa ya ocupada o turno cerrado). Puedes reintentar o descartar cada elemento.
+          </p>
+          {failedItems.length === 0 ? (
+            <div className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+              No quedan operaciones fallidas en este dispositivo.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {failedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {item.action}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                      {new Date(item.timestamp).toLocaleTimeString("es-CO", {
+                        timeZone: "America/Bogota",
+                      })}
+                    </span>
+                  </div>
+                  {item.lastError && (
+                    <div className="text-xs text-rose-600 dark:text-rose-400">
+                      {item.lastError}
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={async () => {
+                        await retryFailedMutation(item.id);
+                        await loadFailedItems();
+                        if (isOnline) {
+                          void triggerSync();
+                        }
+                      }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reintentar
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-500"
+                      onClick={async () => {
+                        await discardFailedMutation(item.id);
+                        await loadFailedItems();
+                      }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Descartar
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end pt-1">
+            <Button variant="secondary" onClick={() => setFailedModalOpen(false)}>
+              Cerrar
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Mobile More Drawer */}
       {mobileMoreOpen && (

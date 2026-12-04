@@ -1,12 +1,14 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { PaymentMethod, SOCKET_EVENTS } from "@app/shared";
+import { CoverStatus, PaymentMethod, SOCKET_EVENTS } from "@app/shared";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockCashShiftRow, lockCoverTicketRow, lockOrderRow } from "../prisma/tx-lock.util";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
 import { PrintingService } from "../printing/printing.service";
@@ -15,9 +17,9 @@ import { CreateCoverDto, RedeemCoverDto } from "./covers.dto";
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 function generateShortCoverCode(): string {
-  const bytes = crypto.randomBytes(4);
+  const bytes = crypto.randomBytes(6);
   let suffix = "";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     suffix += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
   }
   return `C-${suffix}`;
@@ -72,6 +74,17 @@ export class CoversService {
           targetShift = openShifts[0];
         }
 
+        await lockCashShiftRow(tx, targetShift.id);
+        if (typeof tx.cashShift.findUnique === "function") {
+          const freshShift = await tx.cashShift.findUnique({
+            where: { id: targetShift.id },
+            select: { status: true },
+          });
+          if (!freshShift || freshShift.status !== "OPEN") {
+            throw new ConflictException("El turno seleccionado ya fue cerrado");
+          }
+        }
+
         let promoter: { id: string; name: string } | null = null;
         if (dto.promoterId) {
           promoter = await tx.promoter.findFirst({
@@ -87,34 +100,45 @@ export class CoversService {
         const createdTickets = [];
 
         for (let i = 0; i < qty; i++) {
-          let code = generateShortCoverCode();
+          let createdTicket = null;
           for (let attempt = 0; attempt < 10; attempt++) {
+            const code = generateShortCoverCode();
             const exists = await tx.coverTicket.findUnique({
               where: { branchId_code: { branchId, code } },
               select: { id: true },
             });
-            if (!exists) break;
-            code = generateShortCoverCode();
+            if (exists) continue;
+            try {
+              createdTicket = await tx.coverTicket.create({
+                data: {
+                  tenantId,
+                  branchId,
+                  cashShiftId: targetShift.id,
+                  code,
+                  faceValueCop: dto.faceValueCop,
+                  remainingBalanceCop: dto.faceValueCop,
+                  paymentMethod: dto.paymentMethod as PaymentMethod,
+                  status: "ACTIVE",
+                  soldById: userId,
+                  promoterId: promoter?.id ?? null,
+                  customerDoc: dto.customerDoc?.trim() || null,
+                  customerName: dto.customerName?.trim() || null,
+                  expiresAt,
+                },
+              });
+              break;
+            } catch (err) {
+              const codeErr = (err as { code?: string })?.code;
+              if (codeErr === "P2002" && attempt < 9) continue;
+              throw err;
+            }
           }
-
-          const ticket = await tx.coverTicket.create({
-            data: {
-              tenantId,
-              branchId,
-              cashShiftId: targetShift.id,
-              code,
-              faceValueCop: dto.faceValueCop,
-              remainingBalanceCop: dto.faceValueCop,
-              paymentMethod: dto.paymentMethod as PaymentMethod,
-              status: "ACTIVE",
-              soldById: userId,
-              promoterId: promoter?.id ?? null,
-              customerDoc: dto.customerDoc?.trim() || null,
-              customerName: dto.customerName?.trim() || null,
-              expiresAt,
-            },
-          });
-          createdTickets.push(ticket);
+          if (!createdTicket) {
+            throw new ConflictException(
+              "No se pudo generar un código de cover único; intenta nuevamente",
+            );
+          }
+          createdTickets.push(createdTicket);
         }
 
         await tx.cashShift.update({
@@ -263,6 +287,9 @@ export class CoversService {
     const code = dto.code.trim().toUpperCase();
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockOrderRow(tx, orderId);
+      await lockCoverTicketRow(tx, branchId, code);
+
       const [order, ticket] = await Promise.all([
         tx.order.findFirst({
           where: { id: orderId, tenantId, branchId },
@@ -282,11 +309,7 @@ export class CoversService {
 
       const now = new Date();
       if (ticket.status === "ACTIVE" && ticket.expiresAt < now) {
-        await tx.coverTicket.update({
-          where: { id: ticket.id },
-          data: { status: "EXPIRED" },
-        });
-        throw new BadRequestException("Este cover se encuentra vencido");
+        return { expired: true as const, expiredTicketId: ticket.id };
       }
       if (ticket.status !== "ACTIVE" || ticket.remainingBalanceCop <= 0) {
         throw new BadRequestException(
@@ -303,15 +326,46 @@ export class CoversService {
 
       const appliedCop = Math.min(ticket.remainingBalanceCop, orderRemaining);
       const nextCoverBalance = ticket.remainingBalanceCop - appliedCop;
-      const nextCoverStatus = nextCoverBalance === 0 ? "EXHAUSTED" : "ACTIVE";
+      const nextCoverStatus: CoverStatus = nextCoverBalance === 0 ? "EXHAUSTED" : "ACTIVE";
 
-      const updatedTicket = await tx.coverTicket.update({
-        where: { id: ticket.id },
-        data: {
+      let updatedTicket: {
+        id: string;
+        code: string;
+        remainingBalanceCop: number;
+        status: CoverStatus | string;
+      };
+      if (typeof tx.coverTicket.updateMany === "function") {
+        const guard = await tx.coverTicket.updateMany({
+          where: {
+            id: ticket.id,
+            status: "ACTIVE",
+            remainingBalanceCop: { gte: appliedCop },
+          },
+          data: {
+            remainingBalanceCop: { decrement: appliedCop },
+            ...(nextCoverBalance === 0 ? { status: "EXHAUSTED" } : {}),
+          },
+        });
+        if (guard.count === 0) {
+          throw new ConflictException(
+            "El saldo del cover cambió concurrentemente; intenta de nuevo",
+          );
+        }
+        updatedTicket = {
+          id: ticket.id,
+          code: ticket.code,
           remainingBalanceCop: nextCoverBalance,
           status: nextCoverStatus,
-        },
-      });
+        };
+      } else {
+        updatedTicket = await tx.coverTicket.update({
+          where: { id: ticket.id },
+          data: {
+            remainingBalanceCop: nextCoverBalance,
+            status: nextCoverStatus,
+          },
+        });
+      }
 
       const redemption = await tx.coverRedemption.create({
         data: {
@@ -356,6 +410,7 @@ export class CoversService {
       }
 
       return {
+        expired: false as const,
         appliedCop,
         updatedTicket,
         redemption,
@@ -363,6 +418,14 @@ export class CoversService {
         closeOrder,
       };
     });
+
+    if (result.expired) {
+      await this.prisma.coverTicket?.update?.({
+        where: { id: result.expiredTicketId },
+        data: { status: "EXPIRED" },
+      });
+      throw new BadRequestException("Este cover se encuentra vencido");
+    }
 
     await this.audit.log({
       tenantId,

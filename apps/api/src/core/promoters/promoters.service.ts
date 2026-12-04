@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -33,7 +34,20 @@ export class PromotersService {
     });
   }
 
-  async create(tenantId: string, userId: string, dto: CreatePromoterDto) {
+  async create(
+    tenantId: string,
+    userId: string,
+    dto: CreatePromoterDto,
+    scope?: { allBranches: boolean; activeBranchId?: string },
+  ) {
+    if (scope && !scope.allBranches) {
+      if (!dto.branchId || dto.branchId !== scope.activeBranchId) {
+        throw new ForbiddenException(
+          "Solo puedes crear promotores asignados a tu sede activa",
+        );
+      }
+    }
+
     const docNumber = dto.docNumber?.trim() || null;
     if (docNumber) {
       const existing = await this.prisma.promoter.findUnique({
@@ -87,11 +101,25 @@ export class PromotersService {
     userId: string,
     id: string,
     dto: UpdatePromoterDto,
+    scope?: { allBranches: boolean; activeBranchId?: string },
   ) {
     const existing = await this.prisma.promoter.findFirst({
       where: { id, tenantId },
     });
     if (!existing) throw new NotFoundException("Promotor no encontrado");
+
+    if (scope && !scope.allBranches) {
+      if (existing.branchId !== scope.activeBranchId) {
+        throw new ForbiddenException(
+          "No tienes permiso para modificar promotores globales o de otra sede",
+        );
+      }
+      if (dto.branchId !== undefined && dto.branchId !== scope.activeBranchId) {
+        throw new ForbiddenException(
+          "No puedes reasignar un promotor fuera de tu sede activa",
+        );
+      }
+    }
 
     const nextDoc =
       dto.docNumber !== undefined ? dto.docNumber?.trim() || null : undefined;

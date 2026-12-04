@@ -13,6 +13,7 @@ import * as crypto from "crypto";
 import { SOCKET_EVENTS } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "./realtime.gateway";
+import { getGatewayCorsOriginOption } from "../config/env-security.util";
 
 export interface DispatchedPrintJob {
   jobId: string;
@@ -31,7 +32,7 @@ export interface DispatchedPrintJob {
 
 @Injectable()
 @WebSocketGateway({
-  cors: { origin: true, credentials: true },
+  cors: { origin: getGatewayCorsOriginOption(), credentials: true },
   namespace: "/print-agent",
 })
 export class PrintAgentGateway
@@ -40,6 +41,7 @@ export class PrintAgentGateway
   @WebSocketServer() server!: Server;
 
   private readonly activeAgents = new Map<string, Set<string>>();
+  private readonly handshakePromises = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -56,53 +58,112 @@ export class PrintAgentGateway
   }
 
   async handleConnection(client: Socket) {
+    const authPromise = (async () => {
+      try {
+        const auth = client.handshake.auth as
+          | { branchId?: string; token?: string }
+          | undefined;
+        const branchId = auth?.branchId?.trim();
+        const token = auth?.token?.trim();
+        if (!branchId || !token) throw new Error("missing credentials");
+
+        const branch = await this.prisma.branch.findUnique({
+          where: { id: branchId },
+          include: { tenant: { select: { status: true } } },
+        });
+        if (
+          !branch ||
+          !branch.isActive ||
+          branch.tenant.status === "SUSPENDED" ||
+          !branch.printAgentTokenHash
+        ) {
+          throw new Error("invalid branch");
+        }
+
+        const incomingHash = this.sha256(token);
+        if (!this.safeEqualHex(incomingHash, branch.printAgentTokenHash)) {
+          throw new Error("invalid token");
+        }
+
+        client.data.branchId = branch.id;
+        client.data.tenantId = branch.tenantId;
+        await client.join(`agent:${branch.id}`);
+
+        if (!this.activeAgents.has(branch.id)) {
+          this.activeAgents.set(branch.id, new Set());
+        }
+        this.activeAgents.get(branch.id)!.add(client.id);
+
+        this.realtime.emitToBranch(
+          branch.tenantId,
+          branch.id,
+          SOCKET_EVENTS.PRINTER_STATUS,
+          { branchId: branch.id, online: true },
+        );
+
+        void this.replayPendingJobs(branch.tenantId, branch.id).catch(() => {});
+      } catch {
+        client.disconnect();
+      }
+    })();
+
+    this.handshakePromises.set(client.id, authPromise);
     try {
-      const auth = client.handshake.auth as
-        | { branchId?: string; token?: string }
-        | undefined;
-      const branchId = auth?.branchId?.trim();
-      const token = auth?.token?.trim();
-      if (!branchId || !token) throw new Error("missing credentials");
-
-      const branch = await this.prisma.branch.findUnique({
-        where: { id: branchId },
-        include: { tenant: { select: { status: true } } },
-      });
-      if (
-        !branch ||
-        !branch.isActive ||
-        branch.tenant.status === "SUSPENDED" ||
-        !branch.printAgentTokenHash
-      ) {
-        throw new Error("invalid branch");
-      }
-
-      const incomingHash = this.sha256(token);
-      if (!this.safeEqualHex(incomingHash, branch.printAgentTokenHash)) {
-        throw new Error("invalid token");
-      }
-
-      client.data.branchId = branch.id;
-      client.data.tenantId = branch.tenantId;
-      await client.join(`agent:${branch.id}`);
-
-      if (!this.activeAgents.has(branch.id)) {
-        this.activeAgents.set(branch.id, new Set());
-      }
-      this.activeAgents.get(branch.id)!.add(client.id);
-
-      this.realtime.emitToBranch(
-        branch.tenantId,
-        branch.id,
-        SOCKET_EVENTS.PRINTER_STATUS,
-        { branchId: branch.id, online: true },
-      );
-    } catch {
-      client.disconnect();
+      await authPromise;
+    } finally {
+      this.handshakePromises.delete(client.id);
     }
   }
 
+  private async replayPendingJobs(tenantId: string, branchId: string): Promise<void> {
+    if (!this.isAgentOnline(branchId)) return;
+    const cutoff = new Date(Date.now() - 15 * 60 * 1000);
+    const pendingJobs = await this.prisma.printJob.findMany({
+      where: {
+        tenantId,
+        branchId,
+        status: "PENDING",
+        createdAt: { gte: cutoff },
+      },
+      include: { printer: true },
+      orderBy: { createdAt: "asc" },
+      take: 25,
+    });
+
+    for (const job of pendingJobs) {
+      if (!job.printer || !job.printer.isActive || job.printer.type === "BROWSER") {
+        continue;
+      }
+      const sent = this.dispatchPrintJob(branchId, {
+        jobId: job.id,
+        kind: job.kind,
+        printer: {
+          id: job.printer.id,
+          name: job.printer.name,
+          type: job.printer.type,
+          host: job.printer.host,
+          port: job.printer.port,
+          widthMm: job.printer.widthMm,
+          openCashDrawer: job.printer.openCashDrawer,
+        },
+        payload: job.payload,
+      });
+      if (sent) {
+        await this.prisma.printJob.updateMany({
+          where: { id: job.id, status: "PENDING" },
+          data: { status: "SENT", error: null },
+        });
+      }
+    }
+  }
+
+  disconnectBranch(branchId: string): void {
+    this.server?.in(`agent:${branchId}`).disconnectSockets(true);
+    this.activeAgents.delete(branchId);
+  }
+
   handleDisconnect(client: Socket) {
+    this.handshakePromises.delete(client.id);
     const branchId = client.data.branchId as string | undefined;
     const tenantId = client.data.tenantId as string | undefined;
     if (!branchId) return;
@@ -140,6 +201,11 @@ export class PrintAgentGateway
     @MessageBody()
     body: { jobId?: string; status?: "PRINTED" | "FAILED"; error?: string },
   ) {
+    const pendingHandshake = this.handshakePromises.get(client.id);
+    if (pendingHandshake) {
+      await pendingHandshake;
+    }
+
     const branchId = client.data.branchId as string | undefined;
     const tenantId = client.data.tenantId as string | undefined;
     if (!branchId || !tenantId || !body?.jobId || !body.status) {

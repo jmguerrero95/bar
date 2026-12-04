@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { CoversService } from "./covers.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RealtimeGateway } from "../realtime/realtime.gateway";
@@ -72,7 +72,7 @@ describe("CoversService", () => {
     expect(res.totalCollectedCop).toBe(150000);
     expect(res.tickets).toHaveLength(3);
     res.tickets.forEach((t) => {
-      expect(t.code).toMatch(/^C-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+      expect(t.code).toMatch(/^C-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
       expect(t.remainingBalanceCop).toBe(50000);
       expect(t.status).toBe("ACTIVE");
     });
@@ -306,5 +306,50 @@ describe("CoversService", () => {
     await expect(
       service.redeemOnOrder("tenant-1", "branch-1", "user-1", "ord-1", { code: "C-USED" }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it("redeemOnOrder rejects with ConflictException if concurrent redemption exhausted cover balance", async () => {
+    const txRace = {
+      order: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "ord-1",
+          cashShiftId: "shift-1",
+          status: "OPEN",
+          totalCop: 100000,
+          paidCop: 0,
+        }),
+      },
+      coverTicket: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "cov-1",
+          code: "C-RACE12",
+          status: "ACTIVE",
+          faceValueCop: 50000,
+          remainingBalanceCop: 50000,
+          expiresAt: new Date(Date.now() + 3600_000),
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      coverRedemption: { create: vi.fn() },
+      payment: { create: vi.fn() },
+    };
+
+    const service = new CoversService(
+      {
+        $transaction: vi.fn(async (cb: (client: typeof txRace) => Promise<unknown>) =>
+          cb(txRace),
+        ),
+      } as unknown as PrismaService,
+      { emitToBranch: vi.fn() } as unknown as RealtimeGateway,
+      { log: vi.fn() } as unknown as AuditService,
+    );
+
+    await expect(
+      service.redeemOnOrder("tenant-1", "branch-1", "user-1", "ord-1", {
+        code: "C-RACE12",
+      }),
+    ).rejects.toThrow(ConflictException);
+    expect(txRace.coverRedemption.create).not.toHaveBeenCalled();
+    expect(txRace.payment.create).not.toHaveBeenCalled();
   });
 });
