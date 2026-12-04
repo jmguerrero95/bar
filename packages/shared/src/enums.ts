@@ -40,9 +40,33 @@ export const TenantStatusValues = ["TRIAL", "ACTIVE", "SUSPENDED"] as const;
 export const TenantStatusSchema = z.enum(TenantStatusValues);
 export type TenantStatus = z.infer<typeof TenantStatusSchema>;
 
-export const PlanTypeValues = ["SMALL", "MEDIUM", "LARGE"] as const;
+export const PlanTypeValues = [
+  "SMALL",
+  "MEDIUM",
+  "NIGHTCLUB",
+  "LARGE",
+  "CUSTOM",
+] as const;
 export const PlanTypeSchema = z.enum(PlanTypeValues);
 export type PlanType = z.infer<typeof PlanTypeSchema>;
+
+export const BillingCycleValues = ["MONTHLY", "QUARTERLY", "ANNUAL"] as const;
+export const BillingCycleSchema = z.enum(BillingCycleValues);
+export type BillingCycle = z.infer<typeof BillingCycleSchema>;
+
+export const SubscriptionPaymentMethodValues = [
+  "TRANSFER",
+  "NEQUI",
+  "CARD",
+  "CASH",
+  "OTHER",
+] as const;
+export const SubscriptionPaymentMethodSchema = z.enum(
+  SubscriptionPaymentMethodValues,
+);
+export type SubscriptionPaymentMethod = z.infer<
+  typeof SubscriptionPaymentMethodSchema
+>;
 
 export const PrinterTypeValues = ["NETWORK", "USB", "BROWSER"] as const;
 export const PrinterTypeSchema = z.enum(PrinterTypeValues);
@@ -381,4 +405,26 @@ export const TableCallStatus = {
   PENDING: "PENDING",
   ACKNOWLEDGED: "ACKNOWLEDGED",
   RESOLVED: "RESOLVED",
+} as const;
+
+export const PlanType = {
+  SMALL: "SMALL",
+  MEDIUM: "MEDIUM",
+  NIGHTCLUB: "NIGHTCLUB",
+  LARGE: "LARGE",
+  CUSTOM: "CUSTOM",
+} as const;
+
+export const BillingCycle = {
+  MONTHLY: "MONTHLY",
+  QUARTERLY: "QUARTERLY",
+  ANNUAL: "ANNUAL",
+} as const;
+
+export const SubscriptionPaymentMethod = {
+  TRANSFER: "TRANSFER",
+  NEQUI: "NEQUI",
+  CARD: "CARD",
+  CASH: "CASH",
+  OTHER: "OTHER",
 } as const;

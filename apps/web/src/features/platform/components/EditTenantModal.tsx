@@ -12,10 +12,13 @@ import {
 import {
   FEATURE_META,
   PLAN_CATALOG,
+  PlanTypeValues,
   resolveTenantFeatures,
+  type BillingCycle,
   type PlanType,
   type TenantFeatures,
 } from "@app/shared";
+import { formatCop } from "../../../lib/utils";
 import platformApi from "../../../lib/platformApi";
 import type {
   PlatformTenant,
@@ -66,6 +69,30 @@ export function EditTenantModal({
       { maxBranches: tenant.maxBranches ?? 1, dianEnabled: Boolean(dc?.dianEnabled) },
     ),
   );
+  const [monthlyPriceCop, setMonthlyPriceCop] = useState(
+    String(tenant.monthlyPriceCop ?? tenant.effectiveMonthlyCop ?? 0),
+  );
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>(
+    tenant.billingCycle ?? "MONTHLY",
+  );
+  const [extraBranchPriceCop, setExtraBranchPriceCop] = useState(
+    String(tenant.extraBranchPriceCop ?? 0),
+  );
+  const [customPlanLabel, setCustomPlanLabel] = useState(
+    tenant.customPlanLabel ?? "",
+  );
+  const [billingContactName, setBillingContactName] = useState(
+    tenant.billingContactName ?? "",
+  );
+  const [billingContactPhone, setBillingContactPhone] = useState(
+    tenant.billingContactPhone ?? "",
+  );
+  const [billingContactEmail, setBillingContactEmail] = useState(
+    tenant.billingContactEmail ?? "",
+  );
+  const [commercialNotes, setCommercialNotes] = useState(
+    tenant.commercialNotes ?? "",
+  );
 
   // DIAN MATIAS API configuration
   const [dianEnabled, setDianEnabled] = useState(
@@ -110,6 +137,10 @@ export function EditTenantModal({
     setMaxBranches(String(def.maxBranches));
     setMaxDevices(String(def.maxDevices));
     setMaxStations(String(def.maxStations));
+    if (nextPlan !== "CUSTOM") {
+      setMonthlyPriceCop(String(PLAN_CATALOG[nextPlan].monthlyPriceCop));
+      setExtraBranchPriceCop(String(PLAN_CATALOG[nextPlan].extraBranchPriceCop));
+    }
     setFeatures({ ...def.features, dian: dianEnabled });
     toast.info(`Cupos y módulos ajustados a ${PLAN_CATALOG[nextPlan].name}`);
   }
@@ -174,6 +205,14 @@ export function EditTenantModal({
         ? new Date(`${subscriptionEndsAt}T23:59:59.000Z`).toISOString()
         : null,
       features: { ...features, dian: dianEnabled },
+      billingCycle,
+      monthlyPriceCop: Math.max(0, Math.trunc(Number(monthlyPriceCop) || 0)),
+      extraBranchPriceCop: Math.max(0, Math.trunc(Number(extraBranchPriceCop) || 0)),
+      customPlanLabel: customPlanLabel.trim() || null,
+      billingContactName: billingContactName.trim() || null,
+      billingContactPhone: billingContactPhone.trim() || null,
+      billingContactEmail: billingContactEmail.trim() || null,
+      commercialNotes: commercialNotes.trim() || null,
     };
     if (payload.name !== undefined && payload.name.length < 2) {
       setError("El nombre debe tener al menos 2 caracteres");
@@ -273,8 +312,8 @@ export function EditTenantModal({
                   Aplicar cupos y módulos sugeridos
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {(["SMALL", "MEDIUM", "LARGE"] as PlanType[]).map((key) => {
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {PlanTypeValues.map((key) => {
                   const plan = PLAN_CATALOG[key];
                   const selected = planType === key;
                   return (
@@ -282,22 +321,111 @@ export function EditTenantModal({
                       key={key}
                       type="button"
                       onClick={() => applyPlanDefaults(key)}
-                      className={`p-3 rounded-xl border text-left transition ${
+                      className={`p-2.5 rounded-xl border text-left transition ${
                         selected
                           ? "border-amber-500 bg-amber-500/10"
                           : "border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/70"
                       }`}
                     >
-                      <div className="text-sm font-semibold flex items-center justify-between gap-1">
-                        <span>{plan.name}</span>
-                        {selected && <Check className="w-4 h-4 text-amber-500 shrink-0" />}
+                      <div className="text-xs font-semibold flex items-center justify-between gap-1">
+                        <span>{plan.shortLabel}</span>
+                        {selected && <Check className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
                       </div>
-                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                        {plan.tagline}
+                      <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                        {plan.monthlyPriceCop > 0
+                          ? `${formatCop(plan.monthlyPriceCop)}/m`
+                          : "Libre"}
                       </div>
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className={LABEL_CLASS}>Tarifa mensual (COP)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className={`${INPUT_CLASS} tabular-nums`}
+                  value={monthlyPriceCop}
+                  onChange={(e) => setMonthlyPriceCop(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Ciclo de cobro</label>
+                <select
+                  className={INPUT_CLASS}
+                  value={billingCycle}
+                  onChange={(e) => setBillingCycle(e.target.value as BillingCycle)}
+                >
+                  <option value="MONTHLY">Mensual</option>
+                  <option value="QUARTERLY">Trimestral</option>
+                  <option value="ANNUAL">Anual</option>
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Sede adicional (COP)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className={`${INPUT_CLASS} tabular-nums`}
+                  value={extraBranchPriceCop}
+                  onChange={(e) => setExtraBranchPriceCop(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className={LABEL_CLASS}>Etiqueta plan a medida</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={customPlanLabel}
+                  onChange={(e) => setCustomPlanLabel(e.target.value)}
+                  placeholder="Ej. VIP Multi-Piso"
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Contacto cobros</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={billingContactName}
+                  onChange={(e) => setBillingContactName(e.target.value)}
+                  placeholder="Nombre facturación"
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>WhatsApp cobros</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={billingContactPhone}
+                  onChange={(e) => setBillingContactPhone(e.target.value)}
+                  placeholder="3001234567"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className={LABEL_CLASS}>Email facturación</label>
+                <input
+                  type="email"
+                  className={INPUT_CLASS}
+                  value={billingContactEmail}
+                  onChange={(e) => setBillingContactEmail(e.target.value)}
+                  placeholder="pagos@local.com"
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Notas comerciales</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={commercialNotes}
+                  onChange={(e) => setCommercialNotes(e.target.value)}
+                  placeholder="Acuerdo comercial / observaciones"
+                />
               </div>
             </div>
 

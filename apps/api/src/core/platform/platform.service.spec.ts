@@ -179,7 +179,7 @@ describe("PlatformService", () => {
     expect(realtime.disconnectTenant).not.toHaveBeenCalled();
   });
 
-  it("resuelve módulos por plan y respeta sobrescrituras explícitas", () => {
+  it("resuelve módulos por plan (incluyendo NIGHTCLUB y CUSTOM) y respeta sobrescrituras explícitas", () => {
     const smallDefaults = resolveTenantFeatures("SMALL", null);
     expect(smallDefaults).toEqual({
       kds: true,
@@ -189,13 +189,28 @@ describe("PlatformService", () => {
       telegram: false,
       dian: false,
       multiBranch: false,
+      events: false,
+      reservations: true,
+      bottleKeep: false,
+      barTransfers: false,
+      happyHour: true,
     });
 
     const mediumWithDian = resolveTenantFeatures("MEDIUM", { telegram: false }, { dianEnabled: true });
-    expect(mediumWithDian.nightclub).toBe(true);
+    expect(mediumWithDian.nightclub).toBe(false);
     expect(mediumWithDian.inventory).toBe(true);
+    expect(mediumWithDian.events).toBe(true);
     expect(mediumWithDian.telegram).toBe(false);
     expect(mediumWithDian.dian).toBe(true);
+
+    const nightclubDefaults = resolveTenantFeatures("NIGHTCLUB", null);
+    expect(nightclubDefaults.nightclub).toBe(true);
+    expect(nightclubDefaults.events).toBe(true);
+    expect(nightclubDefaults.bottleKeep).toBe(true);
+
+    const customOverridden = resolveTenantFeatures("CUSTOM", { nightclub: true, dian: true });
+    expect(customOverridden.nightclub).toBe(true);
+    expect(customOverridden.dian).toBe(true);
   });
 
   it("crea un local modalidad NIGHTCLUB con ciudad, palcos VIP y módulos resueltos", async () => {
@@ -259,7 +274,7 @@ describe("PlatformService", () => {
       name: "Club Élite 93",
       slug: "club-elite-93",
       businessMode: "NIGHTCLUB",
-      planType: "MEDIUM",
+      planType: "NIGHTCLUB",
       status: "ACTIVE",
       maxDevices: 12,
       maxStations: 3,
@@ -283,7 +298,8 @@ describe("PlatformService", () => {
     );
     expect(tenantPayload).toEqual(
       expect.objectContaining({
-        planType: "MEDIUM",
+        planType: "NIGHTCLUB",
+        monthlyPriceCop: 449000,
         features: expect.objectContaining({
           nightclub: true,
           inventory: true,
@@ -294,5 +310,108 @@ describe("PlatformService", () => {
     );
     expect(createdStations.map((s) => s.key)).toEqual(["BAR", "VIP", "KITCHEN"]);
     expect(createdTables.some((t) => t.isVip === true && t.minConsumptionCop === 1200000)).toBe(true);
+  });
+
+  it("calcula MRR activo, ARR, potencial trial, vencimientos y recaudo del mes en getPlatformMetrics", async () => {
+    const now = Date.now();
+    const prisma = {
+      tenant: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "t-1",
+            status: "ACTIVE",
+            planType: "SMALL",
+            monthlyPriceCop: 0, // falls back to 149,000
+            subscriptionEndsAt: new Date(now + 3 * 86_400_000), // expiring soon
+          },
+          {
+            id: "t-2",
+            status: "ACTIVE",
+            planType: "CUSTOM",
+            monthlyPriceCop: 520000,
+            subscriptionEndsAt: new Date(now - 86_400_000), // expired
+          },
+          {
+            id: "t-3",
+            status: "TRIAL",
+            planType: "NIGHTCLUB",
+            monthlyPriceCop: 449000,
+            subscriptionEndsAt: new Date(now + 14 * 86_400_000),
+          },
+        ]),
+      },
+      subscriptionPayment: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([{ amountCop: 520000 }, { amountCop: 149000 }])
+          .mockResolvedValueOnce([]),
+      },
+    };
+
+    const config = { get: vi.fn() } as unknown as ConfigService;
+    const jwt = { signAsync: vi.fn() } as unknown as JwtService;
+    const realtime = { disconnectTenant: vi.fn() } as unknown as RealtimeGateway;
+    const service = new PlatformService(prisma as never, config, jwt, realtime);
+
+    const metrics = await service.getPlatformMetrics();
+    expect(metrics.mrrCop).toBe(149000 + 520000);
+    expect(metrics.arrCop).toBe((149000 + 520000) * 12);
+    expect(metrics.potentialTrialMrrCop).toBe(449000);
+    expect(metrics.collectedThisMonthCop).toBe(669000);
+    expect(metrics.expiringSoonCount).toBe(1);
+    expect(metrics.expiredCount).toBe(1);
+    expect(metrics.byPlan).toHaveLength(5);
+  });
+
+  it("registra pago de suscripción, extiende fecha vigente y reactiva local suspendido", async () => {
+    const futureExpiry = new Date("2026-12-20T23:59:59.000Z");
+    let updatedTenantData: Record<string, unknown> | null = null;
+
+    const tx = {
+      tenant: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "t-1",
+          status: "SUSPENDED",
+          subscriptionEndsAt: futureExpiry,
+        }),
+        update: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+          updatedTenantData = data;
+          return { id: "t-1", ...data };
+        }),
+      },
+      subscriptionPayment: {
+        create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+          id: "subp-1",
+          ...data,
+        })),
+      },
+    };
+
+    const prisma = {
+      $transaction: vi.fn().mockImplementation(async (cb: (t: unknown) => Promise<unknown>) => cb(tx)),
+    };
+    const config = { get: vi.fn() } as unknown as ConfigService;
+    const jwt = { signAsync: vi.fn() } as unknown as JwtService;
+    const realtime = { disconnectTenant: vi.fn() } as unknown as RealtimeGateway;
+    const service = new PlatformService(prisma as never, config, jwt, realtime);
+
+    const result = await service.recordTenantPayment("t-1", "superadmin", {
+      amountCop: 289000,
+      periodDays: 30,
+      method: "TRANSFER",
+      reference: "NEQ-1002",
+      paidAt: "2026-12-04T15:00:00.000Z",
+      activateTenant: true,
+      extendSubscription: true,
+    });
+
+    expect(result.payment.amountCop).toBe(289000);
+    expect(result.payment.recordedBy).toBe("superadmin");
+    expect(updatedTenantData).toEqual(
+      expect.objectContaining({
+        status: "ACTIVE",
+        subscriptionEndsAt: new Date(futureExpiry.getTime() + 30 * 86_400_000),
+      }),
+    );
   });
 });

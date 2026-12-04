@@ -20,7 +20,23 @@ enum TenantStatus {
 enum PlanType {
   SMALL
   MEDIUM
+  NIGHTCLUB
   LARGE
+  CUSTOM
+}
+
+enum BillingCycle {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+}
+
+enum SubscriptionPaymentMethod {
+  TRANSFER
+  NEQUI
+  CARD
+  CASH
+  OTHER
 }
 
 enum UserRole {
@@ -197,6 +213,17 @@ model Tenant {
   features           Json         @default("{\"inventory\": false, \"dian\": false}")
   subscriptionEndsAt DateTime?
 
+  // V5.0: SaaS Commercial & Custom Billing Terms
+  billingCycle        BillingCycle @default(MONTHLY)
+  monthlyPriceCop     Int          @default(0)
+  extraBranchPriceCop Int          @default(0)
+  setupFeeCop         Int          @default(0)
+  customPlanLabel     String?
+  billingContactName  String?
+  billingContactPhone String?
+  billingContactEmail String?
+  commercialNotes     String?
+
   // V2.0: Facturación Electrónica DIAN (MATIAS API) - Nivel Tenant (heredable por sedes)
   dianEnabled        Boolean   @default(false)
   dianEnvironment    String    @default("SANDBOX") // "SANDBOX" | "PRODUCTION"
@@ -265,8 +292,9 @@ model Tenant {
   stationStocks     StationStock[]
   stockTransfers    StockTransfer[]
   priceRules        PriceRule[]
-  bottleKeeps       BottleKeep[]
-  tableCalls        TableCall[]
+  bottleKeeps          BottleKeep[]
+  tableCalls           TableCall[]
+  subscriptionPayments SubscriptionPayment[]
 
   @@map("tenants")
 }
@@ -1449,4 +1477,29 @@ model TableCall {
 
   @@index([tenantId, branchId, status, createdAt])
   @@map("table_calls")
+}
+
+// ==========================================
+// V5.0: SAAS SUBSCRIPTION BILLING & MRR
+// ==========================================
+
+model SubscriptionPayment {
+  id          String                    @id @default(uuid())
+  tenantId    String
+  amountCop   Int
+  periodDays  Int                       @default(30)
+  periodStart DateTime
+  periodEnd   DateTime
+  method      SubscriptionPaymentMethod @default(TRANSFER)
+  reference   String?
+  notes       String?
+  recordedBy  String
+  paidAt      DateTime                  @default(now())
+  createdAt   DateTime                  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, paidAt])
+  @@index([paidAt])
+  @@map("subscription_payments")
 }

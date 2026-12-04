@@ -7,17 +7,22 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { PlatformService } from "./platform.service";
-import { SuperAdminGuard } from "./super-admin.guard";
+import {
+  SuperAdminGuard,
+  type PlatformAdminRequest,
+} from "./super-admin.guard";
 import {
   PlatformLoginDto,
   CreateTenantDto,
   UpdateTenantDto,
   ResetOwnerCredentialsDto,
   UpdateTenantDianConfigDto,
+  RecordSubscriptionPaymentDto,
 } from "./platform.dto";
 
 @Controller("platform")
@@ -29,6 +34,12 @@ export class PlatformController {
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   login(@Body() dto: PlatformLoginDto) {
     return this.service.login(dto);
+  }
+
+  @Get("metrics")
+  @UseGuards(SuperAdminGuard)
+  getMetrics() {
+    return this.service.getPlatformMetrics();
   }
 
   @Get("tenants")
@@ -47,6 +58,26 @@ export class PlatformController {
   @UseGuards(SuperAdminGuard)
   updateTenant(@Param("id") id: string, @Body() dto: UpdateTenantDto) {
     return this.service.updateTenant(id, dto);
+  }
+
+  @Get("tenants/:id/payments")
+  @UseGuards(SuperAdminGuard)
+  listTenantPayments(@Param("id") id: string) {
+    return this.service.listTenantPayments(id);
+  }
+
+  @Post("tenants/:id/payments")
+  @UseGuards(SuperAdminGuard)
+  recordTenantPayment(
+    @Param("id") id: string,
+    @Req() req: PlatformAdminRequest,
+    @Body() dto: RecordSubscriptionPaymentDto,
+  ) {
+    return this.service.recordTenantPayment(
+      id,
+      req.platformAdmin?.username ?? "superadmin",
+      dto,
+    );
   }
 
   @Post("tenants/:id/reset-owner-credentials")

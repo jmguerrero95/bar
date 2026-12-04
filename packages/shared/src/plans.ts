@@ -9,6 +9,11 @@ export const TenantFeatureKeys = [
   "telegram",
   "dian",
   "multiBranch",
+  "events",
+  "reservations",
+  "bottleKeep",
+  "barTransfers",
+  "happyHour",
 ] as const;
 
 export type TenantFeatureKey = (typeof TenantFeatureKeys)[number];
@@ -29,6 +34,8 @@ export interface PlanDefinition {
   name: string;
   shortLabel: string;
   tagline: string;
+  monthlyPriceCop: number;
+  extraBranchPriceCop: number;
   defaults: {
     maxBranches: number;
     maxDevices: number;
@@ -43,6 +50,8 @@ export const PLAN_CATALOG: Record<PlanType, PlanDefinition> = {
     name: "Plan Esencial",
     shortLabel: "Esencial",
     tagline: "Bares y tomaderos de 1 sede",
+    monthlyPriceCop: 149000,
+    extraBranchPriceCop: 0,
     defaults: {
       maxBranches: 1,
       maxDevices: 4,
@@ -55,6 +64,11 @@ export const PLAN_CATALOG: Record<PlanType, PlanDefinition> = {
         telegram: false,
         dian: false,
         multiBranch: false,
+        events: false,
+        reservations: true,
+        bottleKeep: false,
+        barTransfers: false,
+        happyHour: true,
       },
     },
   },
@@ -62,11 +76,40 @@ export const PLAN_CATALOG: Record<PlanType, PlanDefinition> = {
     key: "MEDIUM",
     name: "Plan Pro",
     shortLabel: "Pro",
-    tagline: "Gastrobares, bares grandes y clubes",
+    tagline: "Gastrobares y bares grandes",
+    monthlyPriceCop: 289000,
+    extraBranchPriceCop: 0,
     defaults: {
       maxBranches: 1,
       maxDevices: 10,
       maxStations: 3,
+      features: {
+        kds: true,
+        inventory: true,
+        nightclub: false,
+        printers: true,
+        telegram: true,
+        dian: false,
+        multiBranch: false,
+        events: true,
+        reservations: true,
+        bottleKeep: true,
+        barTransfers: true,
+        happyHour: true,
+      },
+    },
+  },
+  NIGHTCLUB: {
+    key: "NIGHTCLUB",
+    name: "Plan Discoteca VIP",
+    shortLabel: "Discoteca VIP",
+    tagline: "Palcos VIP, taquilla QR, RRPP y eventos",
+    monthlyPriceCop: 449000,
+    extraBranchPriceCop: 0,
+    defaults: {
+      maxBranches: 1,
+      maxDevices: 18,
+      maxStations: 5,
       features: {
         kds: true,
         inventory: true,
@@ -75,18 +118,25 @@ export const PLAN_CATALOG: Record<PlanType, PlanDefinition> = {
         telegram: true,
         dian: false,
         multiBranch: false,
+        events: true,
+        reservations: true,
+        bottleKeep: true,
+        barTransfers: true,
+        happyHour: true,
       },
     },
   },
   LARGE: {
     key: "LARGE",
-    name: "Plan Enterprise",
-    shortLabel: "Enterprise",
-    tagline: "Discotecas VIP y franquicias multi-sede",
+    name: "Plan Cadena / Franquicia",
+    shortLabel: "Franquicia",
+    tagline: "Cadenas multi-sede y consola HQ nacional",
+    monthlyPriceCop: 690000,
+    extraBranchPriceCop: 180000,
     defaults: {
       maxBranches: 5,
-      maxDevices: 30,
-      maxStations: 8,
+      maxDevices: 35,
+      maxStations: 10,
       features: {
         kds: true,
         inventory: true,
@@ -95,6 +145,38 @@ export const PLAN_CATALOG: Record<PlanType, PlanDefinition> = {
         telegram: true,
         dian: false,
         multiBranch: true,
+        events: true,
+        reservations: true,
+        bottleKeep: true,
+        barTransfers: true,
+        happyHour: true,
+      },
+    },
+  },
+  CUSTOM: {
+    key: "CUSTOM",
+    name: "Plan A Medida",
+    shortLabel: "A Medida",
+    tagline: "Tarifa y módulos negociados para el cliente",
+    monthlyPriceCop: 0,
+    extraBranchPriceCop: 0,
+    defaults: {
+      maxBranches: 1,
+      maxDevices: 10,
+      maxStations: 3,
+      features: {
+        kds: true,
+        inventory: true,
+        nightclub: false,
+        printers: false,
+        telegram: false,
+        dian: false,
+        multiBranch: false,
+        events: false,
+        reservations: true,
+        bottleKeep: false,
+        barTransfers: false,
+        happyHour: true,
       },
     },
   },
@@ -117,6 +199,20 @@ export const FEATURE_META: FeatureMeta[] = [
     minPlan: "SMALL",
   },
   {
+    key: "reservations",
+    label: "Reservas de Mesas y Palcos",
+    shortLabel: "Reservas",
+    description: "Agenda previa con abonos, WhatsApp y check-in en 1 toque",
+    minPlan: "SMALL",
+  },
+  {
+    key: "happyHour",
+    label: "Happy Hour y Tarifas Programadas",
+    shortLabel: "Happy Hour",
+    description: "Descuentos o recargos automáticos por horario, día y carta QR",
+    minPlan: "SMALL",
+  },
+  {
     key: "inventory",
     label: "Inventario Avanzado y Licor",
     shortLabel: "Inventario",
@@ -124,11 +220,32 @@ export const FEATURE_META: FeatureMeta[] = [
     minPlan: "MEDIUM",
   },
   {
+    key: "barTransfers",
+    label: "Control de Barras y Traslados",
+    shortLabel: "Barras",
+    description: "Bodega central vs. existencias por barra con traslados auditados",
+    minPlan: "MEDIUM",
+  },
+  {
+    key: "bottleKeep",
+    label: "Guarda de Botellas (Bottle Keep)",
+    shortLabel: "Botellas VIP",
+    description: "Custodia de botellas con código BK, nivel restante y ticket WhatsApp",
+    minPlan: "MEDIUM",
+  },
+  {
+    key: "events",
+    label: "Eventos, Artistas/DJs y P&L",
+    shortLabel: "Eventos",
+    description: "Boletería QR puerta única, aforo en vivo, agenda DJs y utilidad real",
+    minPlan: "MEDIUM",
+  },
+  {
     key: "nightclub",
     label: "Discoteca VIP, Taquilla y RRPP",
     shortLabel: "VIP/Taquilla",
     description: "Palcos con consumo mínimo, cover QR consumible y liquidación de promotores",
-    minPlan: "MEDIUM",
+    minPlan: "NIGHTCLUB",
   },
   {
     key: "printers",
@@ -187,26 +304,23 @@ export const BUSINESS_MODE_PRESETS: Record<BusinessMode, BusinessModePreset> = {
   GASTROBAR: {
     key: "GASTROBAR",
     name: "Gastrobar / Pub",
-    description: "Doble estación Barra + Cocina, inventario costeado, compras y alertas Telegram",
+    description: "Doble estación Barra + Cocina, inventario costeado, traslados y Happy Hour",
     recommendedPlan: "MEDIUM",
     defaultMaxBranches: 1,
-    defaultMaxDevices: 8,
-    defaultMaxStations: 2,
-    features: {
-      ...PLAN_CATALOG.MEDIUM.defaults.features,
-      nightclub: false,
-    },
+    defaultMaxDevices: 10,
+    defaultMaxStations: 3,
+    features: { ...PLAN_CATALOG.MEDIUM.defaults.features },
     seedSummary: "Salón + terraza (10 mesas), Barra + Cocina KDS y carta con snacks/platos costeados",
   },
   NIGHTCLUB: {
     key: "NIGHTCLUB",
     name: "Discoteca / Club VIP",
-    description: "Palcos VIP con consumo mínimo, taquilla cover QR, promotores RRPP y barra VIP",
-    recommendedPlan: "MEDIUM",
+    description: "Palcos VIP con mínimo, taquilla cover QR, eventos/DJs, RRPP y guarda de botellas",
+    recommendedPlan: "NIGHTCLUB",
     defaultMaxBranches: 1,
-    defaultMaxDevices: 12,
-    defaultMaxStations: 3,
-    features: { ...PLAN_CATALOG.MEDIUM.defaults.features },
+    defaultMaxDevices: 18,
+    defaultMaxStations: 5,
+    features: { ...PLAN_CATALOG.NIGHTCLUB.defaults.features },
     seedSummary: "Zona General + Palcos VIP con mínimo, Barra Principal + Barra VIP y carta de botellas/combos",
   },
   FRANCHISE: {
@@ -215,8 +329,8 @@ export const BUSINESS_MODE_PRESETS: Record<BusinessMode, BusinessModePreset> = {
     description: "Múltiples sedes por ciudad, consola nacional HQ y operación completa",
     recommendedPlan: "LARGE",
     defaultMaxBranches: 5,
-    defaultMaxDevices: 30,
-    defaultMaxStations: 8,
+    defaultMaxDevices: 35,
+    defaultMaxStations: 10,
     features: { ...PLAN_CATALOG.LARGE.defaults.features },
     seedSummary: "Sede Principal lista con Salón + Palcos VIP, Barra + Cocina, costos e inventario activo",
   },
@@ -253,4 +367,14 @@ export function resolveTenantFeatures(
   }
 
   return base;
+}
+
+export function resolveEffectiveMonthlyPriceCop(
+  planType: PlanType,
+  agreedMonthlyPriceCop?: number | null,
+): number {
+  if (typeof agreedMonthlyPriceCop === "number" && agreedMonthlyPriceCop > 0) {
+    return agreedMonthlyPriceCop;
+  }
+  return PLAN_CATALOG[planType]?.monthlyPriceCop ?? 0;
 }

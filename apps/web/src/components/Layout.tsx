@@ -67,9 +67,9 @@ interface NavItem {
 const NAV: Record<string, NavItem[]> = {
   OWNER: [
     { label: "Mesas", to: "/", icon: Wine },
-    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
-    { label: "Eventos", to: "/events", icon: CalendarDays },
-    { label: "Botellas", to: "/bottle-keep", icon: Archive },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck, feature: "reservations" },
+    { label: "Eventos", to: "/events", icon: CalendarDays, feature: "events" },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive, feature: "bottleKeep" },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
@@ -80,20 +80,20 @@ const NAV: Record<string, NavItem[]> = {
   ],
   CASHIER: [
     { label: "Mesas", to: "/", icon: Wine },
-    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
-    { label: "Eventos", to: "/events", icon: CalendarDays },
-    { label: "Botellas", to: "/bottle-keep", icon: Archive },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck, feature: "reservations" },
+    { label: "Eventos", to: "/events", icon: CalendarDays, feature: "events" },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive, feature: "bottleKeep" },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
   WAITER: [
     { label: "Mesas", to: "/", icon: Wine },
-    { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
-    { label: "Botellas", to: "/bottle-keep", icon: Archive },
+    { label: "Reservas", to: "/reservations", icon: BookmarkCheck, feature: "reservations" },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive, feature: "bottleKeep" },
   ],
   BARTENDER: [
     { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
-    { label: "Botellas", to: "/bottle-keep", icon: Archive },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive, feature: "bottleKeep" },
   ],
 };
 

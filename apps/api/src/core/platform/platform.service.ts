@@ -12,7 +12,15 @@ import { JwtService } from "@nestjs/jwt";
 import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
-import { resolveTenantFeatures, type BusinessMode } from "@app/shared";
+import {
+  PLAN_CATALOG,
+  PlanTypeValues,
+  resolveEffectiveMonthlyPriceCop,
+  resolveTenantFeatures,
+  type BusinessMode,
+  type PlanType,
+} from "@app/shared";
+import { todayBogota } from "../utils/bogota-date.util";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { PrintAgentGateway } from "../realtime/print-agent.gateway";
@@ -26,6 +34,7 @@ import {
   UpdateTenantDto,
   ResetOwnerCredentialsDto,
   UpdateTenantDianConfigDto,
+  RecordSubscriptionPaymentDto,
 } from "./platform.dto";
 
 const INSECURE_SUPER_ADMIN_PASSWORD = "change-me-super-admin-password";
@@ -164,6 +173,15 @@ export class PlatformService {
         maxBranches: true,
         features: true,
         subscriptionEndsAt: true,
+        billingCycle: true,
+        monthlyPriceCop: true,
+        extraBranchPriceCop: true,
+        setupFeeCop: true,
+        customPlanLabel: true,
+        billingContactName: true,
+        billingContactPhone: true,
+        billingContactEmail: true,
+        commercialNotes: true,
         dianEnabled: true,
         dianEnvironment: true,
         dianApiKey: true,
@@ -208,6 +226,19 @@ export class PlatformService {
         { maxBranches: tenant.maxBranches, dianEnabled: tenant.dianEnabled },
       ),
       subscriptionEndsAt: tenant.subscriptionEndsAt,
+      billingCycle: tenant.billingCycle,
+      monthlyPriceCop: tenant.monthlyPriceCop,
+      effectiveMonthlyCop: resolveEffectiveMonthlyPriceCop(
+        tenant.planType as PlanType,
+        tenant.monthlyPriceCop,
+      ),
+      extraBranchPriceCop: tenant.extraBranchPriceCop,
+      setupFeeCop: tenant.setupFeeCop,
+      customPlanLabel: tenant.customPlanLabel,
+      billingContactName: tenant.billingContactName,
+      billingContactPhone: tenant.billingContactPhone,
+      billingContactEmail: tenant.billingContactEmail,
+      commercialNotes: tenant.commercialNotes,
       createdAt: tenant.createdAt,
       counts: tenant._count,
       hasOpenShift: tenant.cashShifts.length > 0,
@@ -248,6 +279,13 @@ export class PlatformService {
       const duplicate = await tx.tenant.findUnique({ where: { slug: dto.slug } });
       if (duplicate) throw new ConflictException("Ya existe un local con ese slug");
 
+      const resolvedMonthlyPriceCop =
+        dto.monthlyPriceCop !== undefined
+          ? dto.monthlyPriceCop
+          : dto.planType === "CUSTOM"
+            ? 0
+            : (PLAN_CATALOG[dto.planType]?.monthlyPriceCop ?? 0);
+
       const tenant = await tx.tenant.create({
         data: {
           name: dto.name,
@@ -261,6 +299,18 @@ export class PlatformService {
             ? new Date(dto.subscriptionEndsAt)
             : null,
           features: resolvedFeatures,
+          billingCycle: dto.billingCycle ?? "MONTHLY",
+          monthlyPriceCop: resolvedMonthlyPriceCop,
+          extraBranchPriceCop:
+            dto.extraBranchPriceCop ??
+            PLAN_CATALOG[dto.planType]?.extraBranchPriceCop ??
+            0,
+          setupFeeCop: dto.setupFeeCop ?? 0,
+          customPlanLabel: dto.customPlanLabel?.trim() || null,
+          billingContactName: dto.billingContactName?.trim() || null,
+          billingContactPhone: dto.billingContactPhone?.trim() || null,
+          billingContactEmail: dto.billingContactEmail?.trim() || null,
+          commercialNotes: dto.commercialNotes?.trim() || null,
         },
       });
 
@@ -537,6 +587,27 @@ export class PlatformService {
         : null;
     }
     if (dto.features !== undefined) data.features = dto.features;
+    if (dto.billingCycle !== undefined) data.billingCycle = dto.billingCycle;
+    if (dto.monthlyPriceCop !== undefined) data.monthlyPriceCop = dto.monthlyPriceCop;
+    if (dto.extraBranchPriceCop !== undefined) {
+      data.extraBranchPriceCop = dto.extraBranchPriceCop;
+    }
+    if (dto.setupFeeCop !== undefined) data.setupFeeCop = dto.setupFeeCop;
+    if (dto.customPlanLabel !== undefined) {
+      data.customPlanLabel = dto.customPlanLabel?.trim() || null;
+    }
+    if (dto.billingContactName !== undefined) {
+      data.billingContactName = dto.billingContactName?.trim() || null;
+    }
+    if (dto.billingContactPhone !== undefined) {
+      data.billingContactPhone = dto.billingContactPhone?.trim() || null;
+    }
+    if (dto.billingContactEmail !== undefined) {
+      data.billingContactEmail = dto.billingContactEmail?.trim() || null;
+    }
+    if (dto.commercialNotes !== undefined) {
+      data.commercialNotes = dto.commercialNotes?.trim() || null;
+    }
 
     const updated = await this.prisma.tenant.update({ where: { id }, data });
 
@@ -687,5 +758,172 @@ export class PlatformService {
       },
       dto.dianNextNumber ?? tenant.dianNextNumber ?? 1,
     );
+  }
+
+  // ==========================================
+  // V5.0: SAAS BILLING, MRR & SUBSCRIPTION PAYMENTS
+  // ==========================================
+
+  async getPlatformMetrics() {
+    const today = todayBogota();
+    const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00.000-05:00`);
+    const now = new Date();
+    const soonThreshold = new Date(now.getTime() + 7 * 86_400_000);
+
+    const hasSubPay =
+      typeof (this.prisma as unknown as { subscriptionPayment?: { findMany: unknown } })
+        .subscriptionPayment?.findMany === "function";
+
+    const [tenants, monthPayments, recentPayments] = await Promise.all([
+      this.prisma.tenant.findMany({
+        select: {
+          id: true,
+          status: true,
+          planType: true,
+          monthlyPriceCop: true,
+          subscriptionEndsAt: true,
+        },
+      }),
+      hasSubPay
+        ? this.prisma.subscriptionPayment.findMany({
+            where: { paidAt: { gte: monthStart } },
+            select: { amountCop: true },
+          })
+        : Promise.resolve([] as { amountCop: number }[]),
+      hasSubPay
+        ? this.prisma.subscriptionPayment.findMany({
+            orderBy: { paidAt: "desc" },
+            take: 15,
+            include: {
+              tenant: { select: { id: true, name: true, slug: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const byPlanMap = new Map<
+      PlanType,
+      { planType: PlanType; count: number; activeCount: number; mrrCop: number }
+    >();
+    for (const key of PlanTypeValues) {
+      byPlanMap.set(key, { planType: key, count: 0, activeCount: 0, mrrCop: 0 });
+    }
+
+    let mrrCop = 0;
+    let potentialTrialMrrCop = 0;
+    let expiringSoonCount = 0;
+    let expiredCount = 0;
+
+    for (const t of tenants) {
+      const planKey = t.planType as PlanType;
+      const monthlyCop = resolveEffectiveMonthlyPriceCop(planKey, t.monthlyPriceCop);
+      const bucket = byPlanMap.get(planKey);
+      if (bucket) {
+        bucket.count += 1;
+        if (t.status === "ACTIVE") {
+          bucket.activeCount += 1;
+          bucket.mrrCop += monthlyCop;
+        }
+      }
+
+      if (t.status === "ACTIVE") {
+        mrrCop += monthlyCop;
+      } else if (t.status === "TRIAL") {
+        potentialTrialMrrCop += monthlyCop;
+      }
+
+      if (t.status !== "SUSPENDED" && t.subscriptionEndsAt) {
+        if (t.subscriptionEndsAt < now) expiredCount += 1;
+        else if (t.subscriptionEndsAt <= soonThreshold) expiringSoonCount += 1;
+      }
+    }
+
+    const collectedThisMonthCop = monthPayments.reduce(
+      (sum, p) => sum + p.amountCop,
+      0,
+    );
+
+    return {
+      mrrCop,
+      arrCop: mrrCop * 12,
+      potentialTrialMrrCop,
+      collectedThisMonthCop,
+      expiringSoonCount,
+      expiredCount,
+      byPlan: Array.from(byPlanMap.values()),
+      recentPayments,
+    };
+  }
+
+  async listTenantPayments(tenantId: string) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true },
+    });
+    if (!tenant) throw new NotFoundException("Local no encontrado");
+
+    return this.prisma.subscriptionPayment.findMany({
+      where: { tenantId },
+      orderBy: { paidAt: "desc" },
+    });
+  }
+
+  async recordTenantPayment(
+    tenantId: string,
+    adminUsername: string,
+    dto: RecordSubscriptionPaymentDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+      });
+      if (!tenant) throw new NotFoundException("Local no encontrado");
+
+      const now = dto.paidAt ? new Date(dto.paidAt) : new Date();
+      // EN: Renewal stacks from existing expiration date if still active, or from today if expired/null.
+      // ES: La renovación se acumula sobre el vencimiento vigente si aún no expira, o desde hoy si ya venció.
+      const baseAnchor =
+        dto.extendSubscription &&
+        tenant.subscriptionEndsAt &&
+        tenant.subscriptionEndsAt > now
+          ? tenant.subscriptionEndsAt
+          : now;
+      const periodEnd = new Date(
+        baseAnchor.getTime() + (dto.periodDays ?? 30) * 86_400_000,
+      );
+
+      const payment = await tx.subscriptionPayment.create({
+        data: {
+          tenantId,
+          amountCop: dto.amountCop,
+          periodDays: dto.periodDays ?? 30,
+          periodStart: baseAnchor,
+          periodEnd,
+          method: dto.method,
+          reference: dto.reference?.trim() || null,
+          notes: dto.notes?.trim() || null,
+          recordedBy: adminUsername || "superadmin",
+          paidAt: now,
+        },
+      });
+
+      const tenantUpdate: Prisma.TenantUpdateInput = {};
+      if (dto.extendSubscription !== false) {
+        tenantUpdate.subscriptionEndsAt = periodEnd;
+      }
+      if (dto.activateTenant !== false && tenant.status !== "ACTIVE") {
+        tenantUpdate.status = "ACTIVE";
+      }
+
+      const updatedTenant =
+        Object.keys(tenantUpdate).length > 0
+          ? await tx.tenant.update({
+              where: { id: tenantId },
+              data: tenantUpdate,
+            })
+          : tenant;
+
+      return { payment, tenant: updatedTenant };
+    });
   }
 }

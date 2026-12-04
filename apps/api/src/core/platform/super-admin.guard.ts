@@ -15,8 +15,9 @@ export interface PlatformAdminPayload {
   isPlatformAdmin?: boolean;
 }
 
-interface HeaderRequest {
+export interface PlatformAdminRequest {
   headers: Record<string, string | string[] | undefined>;
+  platformAdmin?: PlatformAdminPayload;
 }
 
 @Injectable()
@@ -27,7 +28,7 @@ export class SuperAdminGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<HeaderRequest>();
+    const request = context.switchToHttp().getRequest<PlatformAdminRequest>();
     const rawHeader = request.headers.authorization;
     const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     const token = (header ?? "").replace(/^Bearer\s+/i, "").trim();
@@ -40,6 +41,7 @@ export class SuperAdminGuard implements CanActivate {
       if (payload.isPlatformAdmin !== true || payload.role !== "SUPER_ADMIN") {
         throw new Error("not a platform admin");
       }
+      request.platformAdmin = payload;
       return true;
     } catch {
       throw new UnauthorizedException("Token de plataforma inválido");

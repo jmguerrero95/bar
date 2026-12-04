@@ -15,10 +15,13 @@ import {
   BUSINESS_MODE_PRESETS,
   FEATURE_META,
   PLAN_CATALOG,
+  PlanTypeValues,
+  type BillingCycle,
   type BusinessMode,
   type PlanType,
   type TenantFeatures,
 } from "@app/shared";
+import { formatCop } from "../../../lib/utils";
 import platformApi from "../../../lib/platformApi";
 import type { CreateTenantPayload } from "../../../lib/platformApi";
 import { Button } from "../../../components/ui/Button";
@@ -99,6 +102,13 @@ export function CreateTenantModal({
   const [features, setFeatures] = useState<TenantFeatures>(() => ({
     ...BUSINESS_MODE_PRESETS.BAR_LOCAL.features,
   }));
+  const [monthlyPriceCop, setMonthlyPriceCop] = useState(
+    String(PLAN_CATALOG[BUSINESS_MODE_PRESETS.BAR_LOCAL.recommendedPlan].monthlyPriceCop),
+  );
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("MONTHLY");
+  const [customPlanLabel, setCustomPlanLabel] = useState("");
+  const [billingContactName, setBillingContactName] = useState("");
+  const [billingContactPhone, setBillingContactPhone] = useState("");
 
   // Step 3: Owner & Initial Setup
   const [ownerName, setOwnerName] = useState("");
@@ -118,6 +128,7 @@ export function CreateTenantModal({
     setMaxBranches(String(preset.defaultMaxBranches));
     setMaxDevices(String(preset.defaultMaxDevices));
     setMaxStations(String(preset.defaultMaxStations));
+    setMonthlyPriceCop(String(PLAN_CATALOG[preset.recommendedPlan].monthlyPriceCop));
     setFeatures({ ...preset.features });
   }
 
@@ -127,6 +138,9 @@ export function CreateTenantModal({
     setMaxBranches(String(def.maxBranches));
     setMaxDevices(String(def.maxDevices));
     setMaxStations(String(def.maxStations));
+    if (plan !== "CUSTOM") {
+      setMonthlyPriceCop(String(PLAN_CATALOG[plan].monthlyPriceCop));
+    }
     setFeatures({ ...def.features });
   }
 
@@ -199,6 +213,11 @@ export function CreateTenantModal({
         ? new Date(`${subscriptionEndsAt}T23:59:59.000Z`).toISOString()
         : null,
       features,
+      billingCycle,
+      monthlyPriceCop: Math.max(0, Math.trunc(Number(monthlyPriceCop) || 0)),
+      customPlanLabel: customPlanLabel.trim() || null,
+      billingContactName: billingContactName.trim() || null,
+      billingContactPhone: billingContactPhone.trim() || null,
       ownerName: ownerName.trim(),
       ownerUsername: ownerUsername.trim(),
       ownerPassword,
@@ -448,8 +467,8 @@ export function CreateTenantModal({
               <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
                 Nivel del plan comercial
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {(["SMALL", "MEDIUM", "LARGE"] as PlanType[]).map((key) => {
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                {PlanTypeValues.map((key) => {
                   const plan = PLAN_CATALOG[key];
                   const selected = planType === key;
                   return (
@@ -463,20 +482,78 @@ export function CreateTenantModal({
                           : "border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/70"
                       }`}
                     >
-                      <div className="font-semibold text-sm flex items-center justify-between gap-1">
-                        <span>{plan.name}</span>
+                      <div className="font-semibold text-xs sm:text-sm flex items-center justify-between gap-1">
+                        <span>{plan.shortLabel}</span>
                         {selected && <Check className="w-4 h-4 text-amber-500 shrink-0" />}
                       </div>
-                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                        {plan.tagline}
+                      <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mt-1 tabular-nums">
+                        {plan.monthlyPriceCop > 0
+                          ? `${formatCop(plan.monthlyPriceCop)}/mes`
+                          : "Tarifa libre"}
                       </div>
-                      <div className="text-[11px] font-medium text-amber-600 dark:text-amber-400 mt-2">
-                        {plan.defaults.maxBranches} sedes · {plan.defaults.maxDevices} disp. ·{" "}
-                        {plan.defaults.maxStations} est.
+                      <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">
+                        {plan.tagline}
                       </div>
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className={LABEL_CLASS}>Tarifa mensual pactada (COP)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className={`${INPUT_CLASS} tabular-nums`}
+                  value={monthlyPriceCop}
+                  onChange={(e) => setMonthlyPriceCop(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Ciclo de cobro</label>
+                <select
+                  className={INPUT_CLASS}
+                  value={billingCycle}
+                  onChange={(e) => setBillingCycle(e.target.value as BillingCycle)}
+                >
+                  <option value="MONTHLY">Mensual</option>
+                  <option value="QUARTERLY">Trimestral</option>
+                  <option value="ANNUAL">Anual</option>
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>
+                  {planType === "CUSTOM" ? "Nombre del plan a medida" : "Etiqueta comercial (opcional)"}
+                </label>
+                <input
+                  className={INPUT_CLASS}
+                  value={customPlanLabel}
+                  onChange={(e) => setCustomPlanLabel(e.target.value)}
+                  placeholder={planType === "CUSTOM" ? "Ej. Paquete VIP Especial" : "Opcional"}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className={LABEL_CLASS}>Contacto facturación (nombre)</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={billingContactName}
+                  onChange={(e) => setBillingContactName(e.target.value)}
+                  placeholder="Opcional"
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>WhatsApp cobros (opcional)</label>
+                <input
+                  className={INPUT_CLASS}
+                  value={billingContactPhone}
+                  onChange={(e) => setBillingContactPhone(e.target.value)}
+                  placeholder="3001234567"
+                />
               </div>
             </div>
 

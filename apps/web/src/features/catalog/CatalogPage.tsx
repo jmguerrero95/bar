@@ -31,6 +31,8 @@ import { PurchasesTab } from "../reports/components/PurchasesTab";
 export default function CatalogPage() {
   const { user, hasFeature } = useAuth();
   const inventoryEnabled = hasFeature("inventory");
+  const barTransfersEnabled = hasFeature("barTransfers");
+  const happyHourEnabled = hasFeature("happyHour");
   const { isMultiBranch, activeBranch, activeBranchId } = useBranch();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
@@ -206,17 +208,19 @@ export default function CatalogPage() {
         </button>
         {inventoryEnabled && (
           <>
-            <button
-              type="button"
-              onClick={() => setActiveTab("bars")}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-                activeTab === "bars"
-                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-                  : "text-zinc-600 dark:text-zinc-400"
-              }`}
-            >
-              Barras y Bodega
-            </button>
+            {barTransfersEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("bars")}
+                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                  activeTab === "bars"
+                    ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                    : "text-zinc-600 dark:text-zinc-400"
+                }`}
+              >
+                Barras y Bodega
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab("purchases")}
@@ -230,28 +234,30 @@ export default function CatalogPage() {
             </button>
           </>
         )}
-        <button
-          type="button"
-          onClick={() => setActiveTab("happyhour")}
-          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-            activeTab === "happyhour"
-              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-              : "text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          Happy Hour / Precios
-        </button>
+        {happyHourEnabled && (
+          <button
+            type="button"
+            onClick={() => setActiveTab("happyhour")}
+            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              activeTab === "happyhour"
+                ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                : "text-zinc-600 dark:text-zinc-400"
+            }`}
+          >
+            Happy Hour / Precios
+          </button>
+        )}
       </div>
 
       {inventoryEnabled && activeTab === "purchases" ? (
         <Card className="p-4">
           <PurchasesTab branchId={activeBranchId ?? undefined} />
         </Card>
-      ) : inventoryEnabled && activeTab === "bars" ? (
+      ) : inventoryEnabled && barTransfersEnabled && activeTab === "bars" ? (
         <Card className="p-4">
           <BarTransfersTab />
         </Card>
-      ) : activeTab === "happyhour" ? (
+      ) : happyHourEnabled && activeTab === "happyhour" ? (
         <Card className="p-4">
           <PriceRulesTab categories={categories} />
         </Card>

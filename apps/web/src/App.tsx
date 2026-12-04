@@ -170,7 +170,9 @@ export default function App() {
               path="/events"
               element={
                 <RequireRoles roles={["OWNER", "CASHIER"]}>
-                  <EventsPage />
+                  <RequireFeature feature="events">
+                    <EventsPage />
+                  </RequireFeature>
                 </RequireRoles>
               }
             />
@@ -178,7 +180,9 @@ export default function App() {
               path="/reservations"
               element={
                 <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
-                  <ReservationsPage />
+                  <RequireFeature feature="reservations">
+                    <ReservationsPage />
+                  </RequireFeature>
                 </RequireRoles>
               }
             />
@@ -186,7 +190,9 @@ export default function App() {
               path="/bottle-keep"
               element={
                 <RequireRoles roles={["OWNER", "CASHIER", "WAITER", "BARTENDER"]}>
-                  <BottleKeepPage />
+                  <RequireFeature feature="bottleKeep">
+                    <BottleKeepPage />
+                  </RequireFeature>
                 </RequireRoles>
               }
             />

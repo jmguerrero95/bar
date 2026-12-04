@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   Building2,
   CheckCircle2,
   Copy,
+  CreditCard,
+  DollarSign,
   KeyRound,
   Loader2,
   LogOut,
@@ -15,10 +18,16 @@ import {
   ShieldCheck,
   Store,
   Sun,
-  Users,
+  TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
-import { FEATURE_META, resolveTenantFeatures, type PlanType } from "@app/shared";
+import {
+  FEATURE_META,
+  PLAN_CATALOG,
+  PlanTypeValues,
+  resolveTenantFeatures,
+  type PlanType,
+} from "@app/shared";
 import platformApi, {
   clearPlatformSessionSafe,
   getPlatformUser,
@@ -27,7 +36,8 @@ import platformApi, {
   STATUS_LABELS,
   STATUS_TONES,
 } from "../../lib/platformApi";
-import type { PlatformTenant } from "../../lib/platformApi";
+import type { PlatformMetrics, PlatformTenant } from "../../lib/platformApi";
+import { formatCop } from "../../lib/utils";
 import { useTheme } from "../../lib/theme";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
@@ -46,6 +56,7 @@ import {
 } from "./components/CreateTenantModal";
 import { EditTenantModal } from "./components/EditTenantModal";
 import { ResetOwnerModal } from "./components/ResetOwnerModal";
+import { TenantBillingModal } from "./components/TenantBillingModal";
 
 type StatusFilter = "ALL" | PlatformTenant["status"];
 type PlanFilter = "ALL" | PlanType;
@@ -62,6 +73,7 @@ export default function PlatformDashboardPage() {
   const navigate = useNavigate();
   const { theme, toggle } = useTheme();
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
+  const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
@@ -69,6 +81,7 @@ export default function PlatformDashboardPage() {
   const [planFilter, setPlanFilter] = useState<PlanFilter>("ALL");
   const [showCreate, setShowCreate] = useState(false);
   const [editTenant, setEditTenant] = useState<PlatformTenant | null>(null);
+  const [billingTenant, setBillingTenant] = useState<PlatformTenant | null>(null);
   const [resetTenant, setResetTenant] = useState<PlatformTenant | null>(null);
   const [statusTenant, setStatusTenant] = useState<PlatformTenant | null>(null);
   const [statusChanging, setStatusChanging] = useState(false);
@@ -86,8 +99,14 @@ export default function PlatformDashboardPage() {
       if (silent) setRefreshing(true);
       else setLoading(true);
       try {
-        const res = await platformApi.get("/tenants");
-        setTenants(res.data as PlatformTenant[]);
+        const [tenantsRes, metricsRes] = await Promise.all([
+          platformApi.get("/tenants"),
+          platformApi.get("/metrics").catch(() => ({ data: null })),
+        ]);
+        setTenants(tenantsRes.data as PlatformTenant[]);
+        if (metricsRes?.data) {
+          setMetrics(metricsRes.data as PlatformMetrics);
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Error al cargar locales");
       } finally {
@@ -258,12 +277,53 @@ export default function PlatformDashboardPage() {
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <KpiCard icon={<Store className="w-5 h-5 text-amber-500" />} label="Locales totales" value={kpis.total} />
-          <KpiCard icon={<CheckCircle2 className="w-5 h-5 text-emerald-500" />} label="Activos" value={kpis.active} />
-          <KpiCard icon={<Building2 className="w-5 h-5 text-sky-500" />} label="En prueba" value={kpis.trial} />
-          <KpiCard icon={<ShieldCheck className="w-5 h-5 text-rose-500" />} label="Suspendidos" value={kpis.suspended} />
-          <KpiCard icon={<Users className="w-5 h-5 text-violet-500" />} label="Usuarios" value={kpis.users} />
+          <KpiCard
+            icon={<DollarSign className="w-5 h-5 text-emerald-500" />}
+            label="MRR Activo"
+            value={formatCop(metrics?.mrrCop ?? 0)}
+          />
+          <KpiCard
+            icon={<TrendingUp className="w-5 h-5 text-amber-500" />}
+            label="Recaudo del Mes"
+            value={formatCop(metrics?.collectedThisMonthCop ?? 0)}
+          />
+          <KpiCard
+            icon={<Building2 className="w-5 h-5 text-sky-500" />}
+            label="Potencial Trial"
+            value={formatCop(metrics?.potentialTrialMrrCop ?? 0)}
+          />
+          <KpiCard
+            icon={<AlertTriangle className="w-5 h-5 text-rose-500" />}
+            label="Por Vencer / Vencidos"
+            value={`${metrics?.expiringSoonCount ?? 0} / ${metrics?.expiredCount ?? 0}`}
+          />
+          <KpiCard
+            icon={<CheckCircle2 className="w-5 h-5 text-emerald-500" />}
+            label="Locales Activos"
+            value={`${kpis.active} / ${kpis.total}`}
+          />
         </div>
+
+        {metrics && (
+          <div className="flex flex-wrap gap-2">
+            {metrics.byPlan.map((bp) => (
+              <div
+                key={bp.planType}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs flex items-center gap-2 tabular-nums"
+              >
+                <span className="font-semibold">
+                  {PLAN_CATALOG[bp.planType]?.shortLabel ?? bp.planType}:
+                </span>
+                <span className="text-zinc-500">
+                  {bp.activeCount} act. ({bp.count})
+                </span>
+                <span className="font-bold text-amber-600 dark:text-amber-400">
+                  {formatCop(bp.mrrCop)}/m
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <Card className="p-3 flex flex-col lg:flex-row lg:items-center gap-2">
           <div className="relative flex-1">
@@ -305,9 +365,11 @@ export default function PlatformDashboardPage() {
               className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-medium outline-none min-h-10"
             >
               <option value="ALL">Todos los planes</option>
-              <option value="SMALL">Plan Esencial</option>
-              <option value="MEDIUM">Plan Pro</option>
-              <option value="LARGE">Plan Enterprise</option>
+              {PlanTypeValues.map((key) => (
+                <option key={key} value={key}>
+                  {PLAN_LABELS[key]}
+                </option>
+              ))}
             </select>
           </div>
         </Card>
@@ -372,7 +434,12 @@ export default function PlatformDashboardPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-medium">{PLAN_LABELS[tenant.planType]}</div>
+                          <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                            <span>{tenant.customPlanLabel || PLAN_LABELS[tenant.planType]}</span>
+                            <span className="text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                              · {formatCop(tenant.effectiveMonthlyCop ?? 0)}/m
+                            </span>
+                          </div>
                           <div className="text-xs text-zinc-500 dark:text-zinc-400">
                             {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.
                           </div>
@@ -413,6 +480,10 @@ export default function PlatformDashboardPage() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-2">
+                            <Button variant="primary" size="sm" onClick={() => setBillingTenant(tenant)}>
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Pagos
+                            </Button>
                             <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
                               Editar
                             </Button>
@@ -481,7 +552,8 @@ export default function PlatformDashboardPage() {
                       <div>
                         Plan:{" "}
                         <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {PLAN_LABELS[tenant.planType]}
+                          {tenant.customPlanLabel || PLAN_LABELS[tenant.planType]} ·{" "}
+                          {formatCop(tenant.effectiveMonthlyCop ?? 0)}/m
                         </span>
                       </div>
                       <div>Límites: {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.</div>
@@ -499,6 +571,10 @@ export default function PlatformDashboardPage() {
                       ))}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
+                      <Button variant="primary" size="sm" onClick={() => setBillingTenant(tenant)} className="col-span-2">
+                        <CreditCard className="w-3.5 h-3.5" />
+                        Cobrar / Pagos
+                      </Button>
                       <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
                         Editar
                       </Button>
@@ -555,6 +631,14 @@ export default function PlatformDashboardPage() {
             setEditTenant(null);
             fetchTenants(true);
           }}
+        />
+      )}
+
+      {billingTenant && (
+        <TenantBillingModal
+          tenant={billingTenant}
+          onClose={() => setBillingTenant(null)}
+          onPaid={() => fetchTenants(true)}
         />
       )}
 

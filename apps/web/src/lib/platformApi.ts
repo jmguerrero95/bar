@@ -1,5 +1,11 @@
 import axios from "axios";
-import type { BusinessMode, PlanType, TenantFeatures } from "@app/shared";
+import type {
+  BillingCycle,
+  BusinessMode,
+  PlanType,
+  SubscriptionPaymentMethod,
+  TenantFeatures,
+} from "@app/shared";
 
 export const PLATFORM_TOKEN_KEY = "platform_token";
 export const PLATFORM_USER_KEY = "platform_user";
@@ -73,6 +79,16 @@ export interface PlatformTenant {
   maxBranches: number;
   features: TenantFeatures | Record<string, boolean> | null;
   subscriptionEndsAt: string | null;
+  billingCycle: BillingCycle;
+  monthlyPriceCop: number;
+  effectiveMonthlyCop: number;
+  extraBranchPriceCop: number;
+  setupFeeCop: number;
+  customPlanLabel: string | null;
+  billingContactName: string | null;
+  billingContactPhone: string | null;
+  billingContactEmail: string | null;
+  commercialNotes: string | null;
   createdAt: string;
   counts: {
     branches: number;
@@ -83,6 +99,37 @@ export interface PlatformTenant {
   };
   hasOpenShift: boolean;
   dianConfig?: PlatformDianConfig;
+}
+
+export interface SubscriptionPaymentRow {
+  id: string;
+  tenantId: string;
+  amountCop: number;
+  periodDays: number;
+  periodStart: string;
+  periodEnd: string;
+  method: SubscriptionPaymentMethod;
+  reference: string | null;
+  notes: string | null;
+  recordedBy: string;
+  paidAt: string;
+  tenant?: { id: string; name: string; slug: string };
+}
+
+export interface PlatformMetrics {
+  mrrCop: number;
+  arrCop: number;
+  potentialTrialMrrCop: number;
+  collectedThisMonthCop: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  byPlan: {
+    planType: PlanType;
+    count: number;
+    activeCount: number;
+    mrrCop: number;
+  }[];
+  recentPayments: SubscriptionPaymentRow[];
 }
 
 export interface CreateTenantPayload {
@@ -100,6 +147,15 @@ export interface CreateTenantPayload {
   branchPhone?: string;
   subscriptionEndsAt?: string | null;
   features?: Record<string, boolean>;
+  billingCycle?: BillingCycle;
+  monthlyPriceCop?: number;
+  extraBranchPriceCop?: number;
+  setupFeeCop?: number;
+  customPlanLabel?: string | null;
+  billingContactName?: string | null;
+  billingContactPhone?: string | null;
+  billingContactEmail?: string | null;
+  commercialNotes?: string | null;
   ownerName: string;
   ownerUsername: string;
   ownerPassword: string;
@@ -116,6 +172,25 @@ export interface UpdateTenantPayload {
   maxBranches?: number;
   subscriptionEndsAt?: string | null;
   features?: Record<string, boolean>;
+  billingCycle?: BillingCycle;
+  monthlyPriceCop?: number;
+  extraBranchPriceCop?: number;
+  setupFeeCop?: number;
+  customPlanLabel?: string | null;
+  billingContactName?: string | null;
+  billingContactPhone?: string | null;
+  billingContactEmail?: string | null;
+  commercialNotes?: string | null;
+}
+
+export interface RecordSubscriptionPaymentPayload {
+  amountCop: number;
+  periodDays: number;
+  method: SubscriptionPaymentMethod;
+  reference?: string;
+  notes?: string;
+  activateTenant?: boolean;
+  extendSubscription?: boolean;
 }
 
 export interface ResetOwnerPayload {
@@ -123,10 +198,18 @@ export interface ResetOwnerPayload {
   pin?: string;
 }
 
-export const PLAN_LABELS: Record<PlatformTenant["planType"], string> = {
+export const PLAN_LABELS: Record<PlanType, string> = {
   SMALL: "Plan Esencial",
   MEDIUM: "Plan Pro",
-  LARGE: "Plan Enterprise",
+  NIGHTCLUB: "Plan Discoteca VIP",
+  LARGE: "Plan Cadena / Franquicia",
+  CUSTOM: "Plan A Medida",
+};
+
+export const BILLING_CYCLE_LABELS: Record<BillingCycle, string> = {
+  MONTHLY: "Mensual",
+  QUARTERLY: "Trimestral",
+  ANNUAL: "Anual",
 };
 
 export const STATUS_LABELS: Record<PlatformTenant["status"], string> = {

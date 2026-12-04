@@ -31,17 +31,17 @@ export function KpiCard({
 }: {
   icon: ReactNode;
   label: string;
-  value: number;
+  value: string | number;
 }) {
   return (
     <Card className="p-3">
       <div className="flex items-center gap-2 mb-1">
         {icon}
-        <span className="text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+        <span className="text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400 truncate">
           {label}
         </span>
       </div>
-      <div className="text-2xl font-bold tabular-nums">{value}</div>
+      <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{value}</div>
     </Card>
   );
 }
