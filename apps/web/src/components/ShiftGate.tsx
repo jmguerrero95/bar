@@ -154,12 +154,12 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
               onChange={(e) => setBaseCash(e.target.value)}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {["0", "100000", "200000", "500000"].map((v) => (
               <button
                 key={v}
                 onClick={() => setBaseCash(v)}
-                className="flex-1 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                className="py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 tabular-nums"
               >
                 ${Number(v).toLocaleString("es-CO")}
               </button>

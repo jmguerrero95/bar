@@ -8,6 +8,7 @@ import LoginPage from "./features/auth/LoginPage";
 import Layout from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import ShiftGate from "./components/ShiftGate";
+import { RequireFeature } from "./components/FeatureGate";
 import TableMapPage from "./features/tables/TableMapPage";
 import OrderPage from "./features/orders/OrderPage";
 import CatalogPage from "./features/catalog/CatalogPage";
@@ -106,7 +107,9 @@ export default function App() {
               path="/kds"
               element={
                 <RequireRoles roles={["OWNER", "BARTENDER"]}>
-                  <KdsPage />
+                  <RequireFeature feature="kds">
+                    <KdsPage />
+                  </RequireFeature>
                 </RequireRoles>
               }
             />
@@ -130,7 +133,9 @@ export default function App() {
               path="/hq"
               element={
                 <RequireRoles roles={["OWNER"]} requireAllBranches>
-                  <HqPage />
+                  <RequireFeature feature="multiBranch" allowIfMultiBranch>
+                    <HqPage />
+                  </RequireFeature>
                 </RequireRoles>
               }
             />
@@ -146,9 +151,11 @@ export default function App() {
               path="/box-office"
               element={
                 <RequireRoles roles={["OWNER", "CASHIER"]}>
-                  <ShiftGate>
-                    <BoxOfficePage />
-                  </ShiftGate>
+                  <RequireFeature feature="nightclub">
+                    <ShiftGate>
+                      <BoxOfficePage />
+                    </ShiftGate>
+                  </RequireFeature>
                 </RequireRoles>
               }
             />

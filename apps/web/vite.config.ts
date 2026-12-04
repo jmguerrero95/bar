@@ -45,9 +45,9 @@ export default defineConfig({
         ],
       },
       manifest: {
-        name: "Bar Tomadero",
-        short_name: "Bar",
-        description: "Control operativo, comandas KDS y caja ciega multi-sede para bares y tomaderos.",
+        name: "NightFlow POS",
+        short_name: "NightFlow",
+        description: "Plataforma POS SaaS con KDS en tiempo real, palcos VIP, taquilla QR y caja ciega para bares, discotecas y franquicias.",
         lang: "es-CO",
         orientation: "any",
         categories: ["business", "food"],

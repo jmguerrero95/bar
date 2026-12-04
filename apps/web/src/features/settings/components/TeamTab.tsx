@@ -179,13 +179,12 @@ export function TeamTab({
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400">
-                <th className="text-left py-2">Nombre</th>
-                <th className="text-left py-2">Usuario</th>
-                <th className="text-left py-2">Rol</th>
-                {isMultiBranch && <th className="text-left py-2">Sedes</th>}
-                <th className="text-left py-2">PIN</th>
-                <th className="text-left py-2">Estado</th>
-                <th className="text-right py-2">Acciones</th>
+                <th className="text-left py-2 pr-2">Integrante</th>
+                <th className="text-left py-2 px-2">Rol</th>
+                {isMultiBranch && <th className="text-left py-2 px-2">Sedes</th>}
+                <th className="text-left py-2 px-2">PIN</th>
+                <th className="text-left py-2 px-2">Estado</th>
+                <th className="text-right py-2 pl-2">Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -194,15 +193,19 @@ export function TeamTab({
                   key={member.id}
                   className="border-t border-slate-100 dark:border-slate-800"
                 >
-                  <td className="py-2.5 font-medium">{member.name}</td>
-                  <td className="py-2.5 text-zinc-500 dark:text-zinc-400">{member.username}</td>
-                  <td className="py-2.5">
+                  <td className="py-2.5 pr-2">
+                    <div className="font-medium">{member.name}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      @{member.username}
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-2 whitespace-nowrap">
                     <Badge tone={member.role === "OWNER" ? "warning" : "neutral"}>
                       {USER_ROLE_LABELS[member.role] ?? member.role}
                     </Badge>
                   </td>
                   {isMultiBranch && (
-                    <td className="py-2.5">
+                    <td className="py-2.5 px-2">
                       {member.allBranches ? (
                         <Badge tone="info">Todas las sedes</Badge>
                       ) : (
@@ -216,23 +219,23 @@ export function TeamTab({
                       )}
                     </td>
                   )}
-                  <td className="py-2.5">
+                  <td className="py-2.5 px-2 whitespace-nowrap">
                     {member.hasPin ? (
                       <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        PIN activo
+                        Activo
                       </span>
                     ) : (
-                      <span className="text-xs text-zinc-400">Sin PIN</span>
+                      <span className="text-xs text-zinc-400">—</span>
                     )}
                   </td>
-                  <td className="py-2.5">
+                  <td className="py-2.5 px-2 whitespace-nowrap">
                     <Badge tone={member.isActive ? "success" : "danger"}>
                       {member.isActive ? "Activo" : "Inactivo"}
                     </Badge>
                   </td>
-                  <td className="py-2.5">
-                    <div className="flex justify-end gap-2">
+                  <td className="py-2.5 pl-2 whitespace-nowrap">
+                    <div className="flex justify-end gap-1.5">
                       <Button variant="outline" size="sm" onClick={() => openEditUser(member)}>
                         <Pencil className="w-3.5 h-3.5" />
                         Editar

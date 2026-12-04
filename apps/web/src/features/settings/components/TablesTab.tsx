@@ -28,7 +28,8 @@ export function TablesTab({
   tables: ManagedTable[];
   onChanged: () => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const nightclubEnabled = hasFeature("nightclub");
   const { activeBranch } = useBranch();
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<ManagedTable | null>(null);
@@ -47,7 +48,10 @@ export function TablesTab({
 
   const nextTableNumber = tables.reduce((max, t) => Math.max(max, t.number), 0) + 1;
   const zoneSuggestions = Array.from(
-    new Set([...tables.map((t) => t.zone), ...DEFAULT_ZONES]),
+    new Set([
+      ...tables.map((t) => t.zone),
+      ...DEFAULT_ZONES.filter((z) => nightclubEnabled || z.toUpperCase() !== "VIP"),
+    ]),
   );
   const zones = Array.from(new Set(tables.map((t) => t.zone))).sort((a, b) => {
     if (a === "Salón Principal") return -1;
@@ -365,72 +369,74 @@ export function TablesTab({
             </div>
           </div>
 
-          <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-medium flex items-center gap-1.5">
-                  <Crown className="w-4 h-4 text-amber-500" />
-                  Es Palco VIP (Consumo mínimo)
+          {nightclubEnabled && (
+            <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-medium flex items-center gap-1.5">
+                    <Crown className="w-4 h-4 text-amber-500" />
+                    Es Palco VIP (Consumo mínimo)
+                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Exige consumo mínimo pactado antes de cerrar o emitir pre-cuenta.
+                  </div>
                 </div>
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Exige consumo mínimo pactado antes de cerrar o emitir pre-cuenta.
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setTableForm((prev) => ({ ...prev, isVip: !prev.isVip }))
-                }
-                aria-label="Activar palco VIP"
-                className={`relative w-10 h-5 rounded-full transition shrink-0 ${
-                  tableForm.isVip ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
-                    tableForm.isVip ? "left-5" : "left-0.5"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTableForm((prev) => ({ ...prev, isVip: !prev.isVip }))
+                  }
+                  aria-label="Activar palco VIP"
+                  className={`relative w-10 h-5 rounded-full transition shrink-0 ${
+                    tableForm.isVip ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"
                   }`}
-                />
-              </button>
-            </div>
-
-            {tableForm.isVip && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200 dark:border-zinc-800">
-                <div>
-                  <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-                    Consumo mínimo (COP)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={10000}
-                    className={INPUT_CLASS}
-                    value={tableForm.minConsumptionCop}
-                    onChange={(e) =>
-                      setTableForm({ ...tableForm, minConsumptionCop: e.target.value })
-                    }
-                    placeholder="1500000"
+                >
+                  <span
+                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${
+                      tableForm.isVip ? "left-5" : "left-0.5"
+                    }`}
                   />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-                    Abono / Reserva previa (COP)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={10000}
-                    className={INPUT_CLASS}
-                    value={tableForm.depositCop}
-                    onChange={(e) =>
-                      setTableForm({ ...tableForm, depositCop: e.target.value })
-                    }
-                    placeholder="300000"
-                  />
-                </div>
+                </button>
               </div>
-            )}
-          </div>
+
+              {tableForm.isVip && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200 dark:border-zinc-800">
+                  <div>
+                    <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+                      Consumo mínimo (COP)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={10000}
+                      className={INPUT_CLASS}
+                      value={tableForm.minConsumptionCop}
+                      onChange={(e) =>
+                        setTableForm({ ...tableForm, minConsumptionCop: e.target.value })
+                      }
+                      placeholder="1500000"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+                      Abono / Reserva previa (COP)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={10000}
+                      className={INPUT_CLASS}
+                      value={tableForm.depositCop}
+                      onChange={(e) =>
+                        setTableForm({ ...tableForm, depositCop: e.target.value })
+                      }
+                      placeholder="300000"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex gap-2 pt-2">
             <Button

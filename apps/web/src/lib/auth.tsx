@@ -1,5 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import {
+  resolveTenantFeatures,
+  type PlanType,
+  type TenantFeatureKey,
+  type TenantFeatures,
+  type TenantStatus,
+} from "@app/shared";
 import api, { setApiBranchId } from "./api";
 
 export interface UserBranchSummary {
@@ -8,6 +15,12 @@ export interface UserBranchSummary {
   code: string;
   city: string;
   isActive: boolean;
+}
+
+export interface TenantLimits {
+  maxBranches: number;
+  maxDevices: number;
+  maxStations: number;
 }
 
 export interface AuthUser {
@@ -19,6 +32,11 @@ export interface AuthUser {
   tenantId: string;
   tenantName: string;
   tenantSlug?: string;
+  tenantPlan: PlanType;
+  tenantStatus: TenantStatus;
+  subscriptionEndsAt: string | null;
+  tenantLimits: TenantLimits;
+  tenantFeatures: TenantFeatures;
   branches: UserBranchSummary[];
   defaultBranchId: string | null;
 }
@@ -29,11 +47,31 @@ interface AuthContextValue {
   login: (token: string, user: AuthUser) => void;
   logout: () => void;
   refreshMe: () => Promise<void>;
+  hasFeature: (key: TenantFeatureKey) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 function normalizeUser(raw: Partial<AuthUser>): AuthUser {
+  const plan: PlanType =
+    raw.tenantPlan === "MEDIUM" || raw.tenantPlan === "LARGE" ? raw.tenantPlan : "SMALL";
+  const status: TenantStatus =
+    raw.tenantStatus === "TRIAL" || raw.tenantStatus === "SUSPENDED"
+      ? raw.tenantStatus
+      : "ACTIVE";
+  const branches = Array.isArray(raw.branches) ? raw.branches : [];
+  const limits: TenantLimits = {
+    maxBranches: raw.tenantLimits?.maxBranches ?? Math.max(1, branches.length),
+    maxDevices: raw.tenantLimits?.maxDevices ?? (plan === "LARGE" ? 30 : plan === "MEDIUM" ? 10 : 4),
+    maxStations: raw.tenantLimits?.maxStations ?? (plan === "LARGE" ? 8 : plan === "MEDIUM" ? 3 : 1),
+  };
+
+  const tenantFeatures = resolveTenantFeatures(
+    plan,
+    (raw.tenantFeatures as Record<string, unknown> | undefined) ?? null,
+    { maxBranches: limits.maxBranches },
+  );
+
   return {
     id: raw.id ?? "",
     name: raw.name ?? "",
@@ -43,7 +81,12 @@ function normalizeUser(raw: Partial<AuthUser>): AuthUser {
     tenantId: raw.tenantId ?? "",
     tenantName: raw.tenantName ?? "",
     tenantSlug: raw.tenantSlug ?? undefined,
-    branches: Array.isArray(raw.branches) ? raw.branches : [],
+    tenantPlan: plan,
+    tenantStatus: status,
+    subscriptionEndsAt: raw.subscriptionEndsAt ?? null,
+    tenantLimits: limits,
+    tenantFeatures,
+    branches,
     defaultBranchId: raw.defaultBranchId ?? null,
   };
 }
@@ -101,7 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(normalizeUser(res.data as Partial<AuthUser>));
   }, []);
 
-  // Re-sync the stored user (role, name, tenant, branches) with the server on startup.
+  // Re-sync the stored user (role, plan, features, branches) with the server on startup.
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -119,8 +162,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [token]);
 
+  const hasFeature = useCallback(
+    (key: TenantFeatureKey) => {
+      if (!user) return false;
+      return Boolean(user.tenantFeatures?.[key]);
+    },
+    [user],
+  );
+
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, refreshMe }}>
+    <AuthContext.Provider value={{ user, token, login, logout, refreshMe, hasFeature }}>
       {children}
     </AuthContext.Provider>
   );

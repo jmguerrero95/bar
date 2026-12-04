@@ -130,7 +130,8 @@ const STATUS_BADGE: Record<string, "warning" | "success" | "danger" | "neutral">
 export default function OrderPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const nightclubEnabled = hasFeature("nightclub");
   const { activeBranchId } = useBranch();
   const branchKey = activeBranchId ?? "default";
   const canCharge = user?.role === "OWNER" || user?.role === "CASHIER";
@@ -249,6 +250,10 @@ export default function OrderPage() {
   }
 
   async function fetchPromoters() {
+    if (!nightclubEnabled) {
+      setPromoters([]);
+      return;
+    }
     try {
       const res = await api.get("/promoters?activeOnly=true");
       setPromoters(Array.isArray(res.data) ? res.data : []);
@@ -614,7 +619,7 @@ export default function OrderPage() {
             <div className="text-xs text-zinc-500 dark:text-zinc-400 flex flex-wrap items-center gap-2 mt-0.5">
               <span className="tabular-nums">{formatElapsed(order.openedAt)}</span>
               {order.waiter?.name && <span>· {order.waiter.name}</span>}
-              {order.status === "OPEN" && promoters.length > 0 && (
+              {nightclubEnabled && order.status === "OPEN" && promoters.length > 0 && (
                 <label className="inline-flex items-center gap-1 text-xs">
                   <UserCheck className="w-3.5 h-3.5 text-amber-500" />
                   <select

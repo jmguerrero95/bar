@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Building2,
+  Crown,
   FileCheck2,
   History,
   LayoutGrid,
@@ -25,6 +26,7 @@ import { PrintersTab } from "./components/PrintersTab";
 import { DianInvoicesTab } from "./components/DianInvoicesTab";
 import { PromotersTab } from "./components/PromotersTab";
 import { TelegramTab } from "./components/TelegramTab";
+import { PlanTab } from "./components/PlanTab";
 import type { AuditEntry, ManagedTable, TeamMember } from "./components/types";
 
 type Tab =
@@ -36,6 +38,7 @@ type Tab =
   | "promoters"
   | "dian"
   | "telegram"
+  | "plan"
   | "audit";
 
 interface SettingsNavGroup {
@@ -44,7 +47,7 @@ interface SettingsNavGroup {
 }
 
 export default function SettingsPage() {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const { activeBranchId } = useBranch();
   const [tab, setTab] = useState<Tab>("team");
   const [loading, setLoading] = useState(true);
@@ -82,9 +85,11 @@ export default function SettingsPage() {
     void loadAll();
   }, [loadAll, activeBranchId]);
 
-  if (loading) {
-    return <PageLoader variant="list" />;
-  }
+  const showPromoters = hasFeature("nightclub");
+  const showPrinters = hasFeature("printers");
+  const showTelegram = hasFeature("telegram");
+  const showDian = hasFeature("dian");
+  const showBranches = Boolean(user?.allBranches) && (hasFeature("multiBranch") || (user?.branches.length ?? 0) > 1);
 
   const navGroups: SettingsNavGroup[] = [
     {
@@ -96,18 +101,19 @@ export default function SettingsPage() {
       ],
     },
     {
-      group: "Discoteca y Canales",
+      group: "Canales y Hardware",
       items: [
-        { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: true },
-        { id: "printers", label: "Impresoras Térmicas", icon: Printer, visible: true },
-        { id: "telegram", label: "Notificaciones y Telegram", icon: Bell, visible: true },
+        { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: showPromoters },
+        { id: "printers", label: "Impresoras Térmicas", icon: Printer, visible: showPrinters },
+        { id: "telegram", label: "Notificaciones y Telegram", icon: Bell, visible: showTelegram },
       ],
     },
     {
-      group: "Empresa y Fiscal",
+      group: "Empresa, Plan y Control",
       items: [
-        { id: "branches", label: "Sedes y Franquicias", icon: Building2, visible: Boolean(user?.allBranches) },
-        { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
+        { id: "plan", label: "Mi Plan y Módulos", icon: Crown, visible: true },
+        { id: "branches", label: "Sedes y Franquicias", icon: Building2, visible: showBranches },
+        { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: showDian },
         { id: "audit", label: "Auditoría Antifraude", icon: History, visible: true },
       ],
     },
@@ -116,24 +122,30 @@ export default function SettingsPage() {
   const visibleGroups = navGroups
     .map((g) => ({ ...g, items: g.items.filter((i) => i.visible) }))
     .filter((g) => g.items.length > 0);
+  const visibleTabIds = visibleGroups.flatMap((g) => g.items.map((i) => i.id));
+  const activeTab: Tab = visibleTabIds.includes(tab) ? tab : "team";
+
+  if (loading) {
+    return <PageLoader variant="list" />;
+  }
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight font-display">Ajustes del Local</h1>
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Configura tu operación, canales de discoteca, impresoras, facturación y auditoría.
+          Configura tu operación, canales, plan de servicio y auditoría del negocio.
         </p>
       </div>
 
-      {/* Mobile selector: compact grouped select + quick pills */}
+      {/* Mobile selector */}
       <div className="lg:hidden space-y-2">
         <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
           Sección de configuración
         </label>
         <select
           aria-label="Sección de configuración"
-          value={tab}
+          value={activeTab}
           onChange={(e) => setTab(e.target.value as Tab)}
           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-amber-500/40"
         >
@@ -164,7 +176,7 @@ export default function SettingsPage() {
                     type="button"
                     onClick={() => setTab(t.id)}
                     className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition text-left ${
-                      tab === t.id
+                      activeTab === t.id
                         ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold border border-amber-500/30"
                         : "text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 border border-transparent"
                     }`}
@@ -180,7 +192,7 @@ export default function SettingsPage() {
 
         {/* Active settings panel */}
         <div className="flex-1 min-w-0 w-full">
-          {tab === "team" && (
+          {activeTab === "team" && (
             <TeamTab
               users={users}
               onChanged={async () => {
@@ -189,7 +201,7 @@ export default function SettingsPage() {
             />
           )}
 
-          {tab === "tables" && (
+          {activeTab === "tables" && (
             <TablesTab
               tables={tables}
               onChanged={async () => {
@@ -198,21 +210,31 @@ export default function SettingsPage() {
             />
           )}
 
-          {tab === "branches" && user?.allBranches && (
+          {activeTab === "plan" && <PlanTab />}
+
+          {activeTab === "branches" && showBranches && (
             <BranchesTab onAuditRefresh={loadAudit} />
           )}
 
-          {tab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
+          {activeTab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
 
-          {tab === "printers" && <PrintersTab onAuditRefresh={loadAudit} />}
+          {activeTab === "printers" && showPrinters && (
+            <PrintersTab onAuditRefresh={loadAudit} />
+          )}
 
-          {tab === "promoters" && <PromotersTab onAuditRefresh={loadAudit} />}
+          {activeTab === "promoters" && showPromoters && (
+            <PromotersTab onAuditRefresh={loadAudit} />
+          )}
 
-          {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
+          {activeTab === "dian" && showDian && (
+            <DianInvoicesTab onAuditRefresh={loadAudit} />
+          )}
 
-          {tab === "telegram" && <TelegramTab onAuditRefresh={loadAudit} />}
+          {activeTab === "telegram" && showTelegram && (
+            <TelegramTab onAuditRefresh={loadAudit} />
+          )}
 
-          {tab === "audit" && <AuditTab audit={audit} />}
+          {activeTab === "audit" && <AuditTab audit={audit} />}
         </div>
       </div>
     </div>

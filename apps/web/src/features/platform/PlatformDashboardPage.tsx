@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Building2,
   CheckCircle2,
+  Copy,
   KeyRound,
   Loader2,
   LogOut,
@@ -17,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
+import { FEATURE_META, resolveTenantFeatures, type PlanType } from "@app/shared";
 import platformApi, {
   clearPlatformSessionSafe,
   getPlatformUser,
@@ -46,6 +48,15 @@ import { EditTenantModal } from "./components/EditTenantModal";
 import { ResetOwnerModal } from "./components/ResetOwnerModal";
 
 type StatusFilter = "ALL" | PlatformTenant["status"];
+type PlanFilter = "ALL" | PlanType;
+
+function subscriptionState(value: string | null): "none" | "ok" | "soon" | "expired" {
+  if (!value) return "none";
+  const diffDays = (new Date(value).getTime() - Date.now()) / 86400000;
+  if (diffDays < 0) return "expired";
+  if (diffDays <= 7) return "soon";
+  return "ok";
+}
 
 export default function PlatformDashboardPage() {
   const navigate = useNavigate();
@@ -55,6 +66,7 @@ export default function PlatformDashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [planFilter, setPlanFilter] = useState<PlanFilter>("ALL");
   const [showCreate, setShowCreate] = useState(false);
   const [editTenant, setEditTenant] = useState<PlatformTenant | null>(null);
   const [resetTenant, setResetTenant] = useState<PlatformTenant | null>(null);
@@ -101,13 +113,14 @@ export default function PlatformDashboardPage() {
     const term = search.trim().toLowerCase();
     return tenants.filter((tenant) => {
       if (statusFilter !== "ALL" && tenant.status !== statusFilter) return false;
+      if (planFilter !== "ALL" && tenant.planType !== planFilter) return false;
       if (!term) return true;
       return (
         tenant.name.toLowerCase().includes(term) ||
         tenant.slug.toLowerCase().includes(term)
       );
     });
-  }, [tenants, search, statusFilter]);
+  }, [tenants, search, statusFilter, planFilter]);
 
   const kpis = useMemo(
     () => ({
@@ -148,31 +161,54 @@ export default function PlatformDashboardPage() {
     }
   }
 
+  async function copyWelcomeMessage(info: CreatedTenantInfo) {
+    const origin = window.location.origin;
+    const msg = [
+      `🎉 *Bienvenido a NightFlow POS*`,
+      `Tu local *${info.tenantName}* (${info.businessModeName} · ${info.planName}) ya está activo.`,
+      ``,
+      `🌐 *Ingreso POS:* ${origin}/login`,
+      `🏢 *Código de local:* ${info.slug}`,
+      `📍 *Sede inicial:* ${info.branchName} (${info.branchCity})`,
+      `👤 *Usuario Dueño:* ${info.ownerUsername}`,
+      `🔑 *Contraseña:* ${info.ownerPassword}`,
+      `🛡️ *PIN Administrativo:* ${info.ownerPin}`,
+      ``,
+      `📱 *Menú Digital QR:* ${origin}/m/${info.slug}/principal`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(msg);
+      toast.success("Mensaje de bienvenida copiado para WhatsApp");
+    } catch {
+      toast.error("No se pudo copiar al portapapeles");
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      <header className="bg-[#020617] text-white border-b border-slate-800">
+      <header className="bg-white dark:bg-[#020617] text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="font-display font-bold text-sm sm:text-base leading-tight truncate">
-                Consola de Plataforma
+                NightFlow POS · Plataforma
               </div>
-              <div className="text-[11px] sm:text-xs text-slate-400 truncate">
-                Super-Admin · Bar Tomadero
+              <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                Consola Super-Admin · Planes y Franquicias
               </div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-400">
+            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">
               {platformUser?.username ?? "superadmin"}
             </span>
             <button
               type="button"
               onClick={toggle}
-              className="p-2 rounded-lg text-slate-300 hover:bg-slate-800 transition min-h-10 min-w-10 flex items-center justify-center"
+              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition min-h-10 min-w-10 flex items-center justify-center"
               aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
             >
               {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -182,7 +218,7 @@ export default function PlatformDashboardPage() {
               size="sm"
               onClick={logout}
               aria-label="Salir"
-              className="text-slate-300 hover:bg-slate-800 min-h-10 px-2.5 sm:px-3"
+              className="text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-10 px-2.5 sm:px-3"
             >
               <LogOut className="w-4 h-4" />
               <span className="hidden sm:inline">Salir</span>
@@ -195,10 +231,10 @@ export default function PlatformDashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight font-display">
-              Locales
+              Locales y Franquicias
             </h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
-              Administra los bares y tomaderos del sistema
+              Gestiona bares, gastrobares, discotecas VIP y cadenas multi-sede en todo el país.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -229,7 +265,7 @@ export default function PlatformDashboardPage() {
           <KpiCard icon={<Users className="w-5 h-5 text-violet-500" />} label="Usuarios" value={kpis.users} />
         </div>
 
-        <Card className="p-3 flex flex-col sm:flex-row sm:items-center gap-2">
+        <Card className="p-3 flex flex-col lg:flex-row lg:items-center gap-2">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
             <input
@@ -239,27 +275,40 @@ export default function PlatformDashboardPage() {
               className={`${INPUT_CLASS} pl-10`}
             />
           </div>
-          <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
-            {(
-              [
-                ["ALL", "Todos"],
-                ["ACTIVE", "Activos"],
-                ["TRIAL", "Prueba"],
-                ["SUSPENDED", "Suspendidos"],
-              ] as [StatusFilter, string][]
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                onClick={() => setStatusFilter(value)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  statusFilter === value
-                    ? "bg-white dark:bg-zinc-700 shadow"
-                    : "text-zinc-500 dark:text-zinc-400"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
+              {(
+                [
+                  ["ALL", "Todos"],
+                  ["ACTIVE", "Activos"],
+                  ["TRIAL", "Prueba"],
+                  ["SUSPENDED", "Suspendidos"],
+                ] as [StatusFilter, string][]
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setStatusFilter(value)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    statusFilter === value
+                      ? "bg-white dark:bg-zinc-700 shadow"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="Filtrar por plan"
+              value={planFilter}
+              onChange={(e) => setPlanFilter(e.target.value as PlanFilter)}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-medium outline-none min-h-10"
+            >
+              <option value="ALL">Todos los planes</option>
+              <option value="SMALL">Plan Esencial</option>
+              <option value="MEDIUM">Plan Pro</option>
+              <option value="LARGE">Plan Enterprise</option>
+            </select>
           </div>
         </Card>
 
@@ -275,7 +324,7 @@ export default function PlatformDashboardPage() {
               <Store className="w-8 h-8 mx-auto text-zinc-400" />
               <div className="font-semibold">Sin locales para mostrar</div>
               <div className="text-sm text-zinc-500 dark:text-zinc-400">
-                Ajusta los filtros o crea un nuevo local.
+                Ajusta los filtros o activa un nuevo establecimiento.
               </div>
             </div>
           ) : (
@@ -285,71 +334,113 @@ export default function PlatformDashboardPage() {
                   <tr className="text-zinc-500 dark:text-zinc-400 text-xs uppercase tracking-wide">
                     <th className="text-left px-4 py-3">Local</th>
                     <th className="text-left px-4 py-3">Estado</th>
-                    <th className="text-left px-4 py-3">Plan</th>
+                    <th className="text-left px-4 py-3">Plan y Módulos</th>
                     <th className="text-left px-4 py-3">Uso</th>
                     <th className="text-left px-4 py-3">Suscripción</th>
                     <th className="text-right px-4 py-3">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((tenant) => (
-                    <tr key={tenant.id} className="border-t border-slate-100 dark:border-slate-800">
-                      <td className="px-4 py-3">
-                        <div className="font-medium">{tenant.name}</div>
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400">{tenant.slug}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col items-start gap-1">
-                          <Badge tone={STATUS_TONES[tenant.status]}>{STATUS_LABELS[tenant.status]}</Badge>
-                          {tenant.hasOpenShift && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              Turno abierto
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div>{PLAN_LABELS[tenant.planType]}</div>
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                          {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-zinc-500 dark:text-zinc-400">
-                        {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas
-                        <br />
-                        {tenant.counts.products} productos · {tenant.counts.orders} comandas
-                      </td>
-                      <td className="px-4 py-3 text-xs">{formatDate(tenant.subscriptionEndsAt)}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
-                            Editar
-                          </Button>
-                          <Button variant="outline" size="sm" onClick={() => setResetTenant(tenant)}>
-                            <KeyRound className="w-3.5 h-3.5" />
-                            Credenciales
-                          </Button>
-                          <Button
-                            variant={tenant.status === "SUSPENDED" ? "primary" : "danger"}
-                            size="sm"
-                            disabled={statusChanging}
-                            onClick={() => {
-                              if (tenant.status === "SUSPENDED") {
-                                applyStatus(tenant, "ACTIVE");
-                              } else {
-                                setStatusError(null);
-                                setStatusTenant(tenant);
-                              }
-                            }}
+                  {filtered.map((tenant) => {
+                    const resolved = resolveTenantFeatures(
+                      tenant.planType,
+                      tenant.features as Record<string, unknown> | null,
+                      {
+                        maxBranches: tenant.maxBranches ?? 1,
+                        dianEnabled: Boolean(tenant.dianConfig?.dianEnabled),
+                      },
+                    );
+                    const activeModules = FEATURE_META.filter((f) => resolved[f.key]);
+                    const subState = subscriptionState(tenant.subscriptionEndsAt);
+                    return (
+                      <tr key={tenant.id} className="border-t border-slate-100 dark:border-slate-800">
+                        <td className="px-4 py-3">
+                          <div className="font-medium">{tenant.name}</div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400 font-mono">
+                            {tenant.slug}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge tone={STATUS_TONES[tenant.status]}>{STATUS_LABELS[tenant.status]}</Badge>
+                            {tenant.hasOpenShift && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                Turno abierto
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium">{PLAN_LABELS[tenant.planType]}</div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                            {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1.5 max-w-xs">
+                            {activeModules.map((m) => (
+                              <span
+                                key={m.key}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px] font-medium text-zinc-700 dark:text-zinc-300"
+                              >
+                                {m.shortLabel}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                          {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas
+                          <br />
+                          {tenant.counts.products} productos · {tenant.counts.orders} comandas
+                        </td>
+                        <td className="px-4 py-3 text-xs whitespace-nowrap">
+                          <span
+                            className={
+                              subState === "expired"
+                                ? "text-rose-600 dark:text-rose-400 font-semibold"
+                                : subState === "soon"
+                                  ? "text-amber-600 dark:text-amber-400 font-semibold"
+                                  : ""
+                            }
                           >
-                            <Power className="w-3.5 h-3.5" />
-                            {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            {formatDate(tenant.subscriptionEndsAt)}
+                          </span>
+                          {subState === "expired" && (
+                            <div className="text-[10px] text-rose-500">Vencida</div>
+                          )}
+                          {subState === "soon" && (
+                            <div className="text-[10px] text-amber-500">Vence pronto</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-2">
+                            <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
+                              Editar
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => setResetTenant(tenant)}>
+                              <KeyRound className="w-3.5 h-3.5" />
+                              Credenciales
+                            </Button>
+                            <Button
+                              variant={tenant.status === "SUSPENDED" ? "primary" : "danger"}
+                              size="sm"
+                              disabled={statusChanging}
+                              onClick={() => {
+                                if (tenant.status === "SUSPENDED") {
+                                  applyStatus(tenant, "ACTIVE");
+                                } else {
+                                  setStatusError(null);
+                                  setStatusTenant(tenant);
+                                }
+                              }}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                              {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -357,62 +448,85 @@ export default function PlatformDashboardPage() {
 
           {!loading && filtered.length > 0 && (
             <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-              {filtered.map((tenant) => (
-                <div key={tenant.id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold truncate">{tenant.name}</div>
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400">{tenant.slug}</div>
+              {filtered.map((tenant) => {
+                const resolved = resolveTenantFeatures(
+                  tenant.planType,
+                  tenant.features as Record<string, unknown> | null,
+                  {
+                    maxBranches: tenant.maxBranches ?? 1,
+                    dianEnabled: Boolean(tenant.dianConfig?.dianEnabled),
+                  },
+                );
+                const activeModules = FEATURE_META.filter((f) => resolved[f.key]);
+                return (
+                  <div key={tenant.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">{tenant.name}</div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400 font-mono">
+                          {tenant.slug}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <Badge tone={STATUS_TONES[tenant.status]}>{STATUS_LABELS[tenant.status]}</Badge>
+                        {tenant.hasOpenShift && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Turno abierto
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <Badge tone={STATUS_TONES[tenant.status]}>{STATUS_LABELS[tenant.status]}</Badge>
-                      {tenant.hasOpenShift && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Turno abierto
+                    <div className="grid grid-cols-2 gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                      <div>
+                        Plan:{" "}
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {PLAN_LABELS[tenant.planType]}
                         </span>
-                      )}
+                      </div>
+                      <div>Límites: {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.</div>
+                      <div>Uso: {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas</div>
+                      <div>Suscripción: {formatDate(tenant.subscriptionEndsAt)}</div>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {activeModules.map((m) => (
+                        <span
+                          key={m.key}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px] font-medium text-zinc-700 dark:text-zinc-300"
+                        >
+                          {m.shortLabel}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
+                        Editar
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setResetTenant(tenant)}>
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Credenciales
+                      </Button>
+                      <Button
+                        variant={tenant.status === "SUSPENDED" ? "primary" : "danger"}
+                        size="sm"
+                        disabled={statusChanging}
+                        onClick={() => {
+                          if (tenant.status === "SUSPENDED") {
+                            applyStatus(tenant, "ACTIVE");
+                          } else {
+                            setStatusError(null);
+                            setStatusTenant(tenant);
+                          }
+                        }}
+                        className="col-span-2"
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
+                      </Button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    <div>
-                      Plan:{" "}
-                      <span className="font-medium text-slate-900 dark:text-slate-100">
-                        {PLAN_LABELS[tenant.planType]}
-                      </span>
-                    </div>
-                    <div>Límites: {tenant.maxBranches ?? 1} sedes · {tenant.maxDevices} disp. · {tenant.maxStations} est.</div>
-                    <div>Uso: {tenant.counts.branches ?? 1} sedes · {tenant.counts.users} usuarios · {tenant.counts.tables} mesas</div>
-                    <div>Suscripción: {formatDate(tenant.subscriptionEndsAt)}</div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => setEditTenant(tenant)}>
-                      Editar
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => setResetTenant(tenant)}>
-                      <KeyRound className="w-3.5 h-3.5" />
-                      Credenciales
-                    </Button>
-                    <Button
-                      variant={tenant.status === "SUSPENDED" ? "primary" : "danger"}
-                      size="sm"
-                      disabled={statusChanging}
-                      onClick={() => {
-                        if (tenant.status === "SUSPENDED") {
-                          applyStatus(tenant, "ACTIVE");
-                        } else {
-                          setStatusError(null);
-                          setStatusTenant(tenant);
-                        }
-                      }}
-                      className="col-span-2"
-                    >
-                      <Power className="w-3.5 h-3.5" />
-                      {tenant.status === "SUSPENDED" ? "Activar" : "Suspender"}
-                    </Button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>
@@ -496,23 +610,34 @@ export default function PlatformDashboardPage() {
         <Modal
           open={true}
           onClose={() => setCreatedInfo(null)}
-          title="Local creado correctamente"
+          title="Local creado y activo"
         >
           <div className="space-y-3">
             <div className="text-sm text-zinc-600 dark:text-zinc-300">
               Entrega estas credenciales al dueño de{" "}
-              <span className="font-semibold">{createdInfo.tenantName}</span>.
-              No se volverán a mostrar.
+              <span className="font-semibold">{createdInfo.tenantName}</span>{" "}
+              ({createdInfo.businessModeName} · {createdInfo.planName}).
             </div>
             <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 space-y-2 text-sm border border-slate-200 dark:border-slate-800">
+              <CredentialRow label="Sede inicial" value={`${createdInfo.branchName} (${createdInfo.branchCity})`} />
               <CredentialRow label="Código del local" value={createdInfo.slug} />
               <CredentialRow label="Usuario dueño" value={createdInfo.ownerUsername} />
               <CredentialRow label="Contraseña" value={createdInfo.ownerPassword} />
               <CredentialRow label="PIN administrativo" value={createdInfo.ownerPin} />
             </div>
-            <Button className="w-full" onClick={() => setCreatedInfo(null)}>
-              Entendido
-            </Button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => copyWelcomeMessage(createdInfo)}
+              >
+                <Copy className="w-4 h-4" />
+                Copiar bienvenida WhatsApp
+              </Button>
+              <Button className="flex-1" onClick={() => setCreatedInfo(null)}>
+                Entendido
+              </Button>
+            </div>
           </div>
         </Modal>
       )}

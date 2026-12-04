@@ -6,6 +6,7 @@ import { useSocketContext, useSocketEvent } from "../lib/socket";
 import { useTheme } from "../lib/theme";
 import api from "../lib/api";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PLAN_CATALOG, type TenantFeatureKey } from "@app/shared";
 import { USER_ROLE_LABELS } from "../lib/labels";
 import { cn } from "../lib/utils";
 import {
@@ -39,13 +40,14 @@ interface NavItem {
   label: string;
   to: string;
   icon: React.ComponentType<{ className?: string }>;
+  feature?: TenantFeatureKey;
 }
 
 const NAV: Record<string, NavItem[]> = {
   OWNER: [
     { label: "Mesas", to: "/", icon: Wine },
-    { label: "Taquilla", to: "/box-office", icon: Ticket },
-    { label: "KDS", to: "/kds", icon: ChefHat },
+    { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
+    { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
     { label: "Turno", to: "/shift", icon: Wallet },
     { label: "Reportes", to: "/reports", icon: BarChart3 },
@@ -54,15 +56,15 @@ const NAV: Record<string, NavItem[]> = {
   ],
   CASHIER: [
     { label: "Mesas", to: "/", icon: Wine },
-    { label: "Taquilla", to: "/box-office", icon: Ticket },
+    { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
   WAITER: [{ label: "Mesas", to: "/", icon: Wine }],
-  BARTENDER: [{ label: "KDS", to: "/kds", icon: ChefHat }],
+  BARTENDER: [{ label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" }],
 };
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, logout, hasFeature } = useAuth();
   const {
     branches,
     activeBranchId,
@@ -75,7 +77,16 @@ export default function Layout() {
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
-  const items = useMemo(() => (user ? NAV[user.role] ?? [] : []), [user]);
+  const items = useMemo(() => {
+    if (!user) return [];
+    return (NAV[user.role] ?? []).filter(
+      (item) => !item.feature || hasFeature(item.feature),
+    );
+  }, [user, hasFeature]);
+  const kdsEnabled = hasFeature("kds");
+  const planShortLabel = user?.tenantPlan
+    ? PLAN_CATALOG[user.tenantPlan]?.shortLabel ?? "Esencial"
+    : "POS";
   const [occupiedCount, setOccupiedCount] = useState(0);
   const [kdsCount, setKdsCount] = useState(0);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -93,7 +104,7 @@ export default function Layout() {
   const fetchCounts = useCallback(async () => {
     const role = user?.role;
     const canTables = role === "OWNER" || role === "CASHIER" || role === "WAITER";
-    const canKds = role === "OWNER" || role === "BARTENDER";
+    const canKds = kdsEnabled && (role === "OWNER" || role === "BARTENDER");
     if (canTables) {
       try {
         const t = await api.get("/tables");
@@ -116,7 +127,7 @@ export default function Layout() {
         /* ignore */
       }
     }
-  }, [user?.role]);
+  }, [user?.role, kdsEnabled]);
 
   useEffect(() => {
     fetchCounts();
@@ -198,7 +209,7 @@ export default function Layout() {
                 {user?.tenantName ?? "Bar POS"}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                POS Nocturno · v3.1
+                Plan {planShortLabel} · NightFlow
               </div>
             </div>
           </div>

@@ -12,6 +12,7 @@ import { JwtService } from "@nestjs/jwt";
 import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
+import { resolveTenantFeatures, type BusinessMode } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
@@ -32,49 +33,57 @@ const TEMPLATE_CATALOG: {
   products: {
     name: string;
     priceCop: number;
+    costCop: number;
     trackInventory?: boolean;
+    trackBottleCount?: boolean;
     stock?: number;
     minStock?: number;
     sendToKds?: boolean;
     stationKey?: string;
+    modes?: BusinessMode[];
   }[];
 }[] = [
   {
     category: "Cervezas",
     products: [
-      { name: "Poker", priceCop: 5000, stock: 48 },
-      { name: "Águila Light", priceCop: 5500, stock: 48 },
-      { name: "Club Colombia Dorada", priceCop: 6500, stock: 24 },
-      { name: "Corona", priceCop: 9000, stock: 24 },
+      { name: "Poker", priceCop: 5000, costCop: 2400, stock: 48 },
+      { name: "Águila Light", priceCop: 5500, costCop: 2600, stock: 48 },
+      { name: "Club Colombia Dorada", priceCop: 6500, costCop: 3100, stock: 24 },
+      { name: "Corona", priceCop: 9000, costCop: 4300, stock: 24 },
     ],
   },
   {
     category: "Cubetas",
     products: [
-      { name: "Cubeta x6 Poker", priceCop: 28000, stock: 8 },
-      { name: "Cubeta x6 Club Colombia", priceCop: 36000, stock: 6 },
+      { name: "Cubeta x6 Poker", priceCop: 28000, costCop: 14400, stock: 8 },
+      { name: "Cubeta x6 Club Colombia", priceCop: 36000, costCop: 18600, stock: 6 },
+      { name: "Cubeta x10 Corona VIP", priceCop: 85000, costCop: 43000, stock: 6, stationKey: "VIP", modes: ["NIGHTCLUB", "FRANCHISE"] },
     ],
   },
   {
     category: "Botellas",
     products: [
-      { name: "Aguardiente Antioqueño 750ml", priceCop: 75000, stock: 10 },
-      { name: "Ron Viejo de Caldas 750ml", priceCop: 85000, stock: 8 },
+      { name: "Aguardiente Antioqueño 750ml", priceCop: 75000, costCop: 34000, stock: 10, trackBottleCount: true },
+      { name: "Ron Viejo de Caldas 750ml", priceCop: 85000, costCop: 38000, stock: 8, trackBottleCount: true },
+      { name: "Buchanan's 12 Años 750ml", priceCop: 280000, costCop: 145000, stock: 6, trackBottleCount: true, stationKey: "VIP", modes: ["NIGHTCLUB", "FRANCHISE"] },
     ],
   },
   {
-    category: "Tragos",
+    category: "Tragos y Cocteles",
     products: [
-      { name: "Shot Aguardiente", priceCop: 5000, trackInventory: false, sendToKds: false },
-      { name: "Trago Ron", priceCop: 8000, trackInventory: false, sendToKds: false },
+      { name: "Shot Aguardiente", priceCop: 5000, costCop: 2000, trackInventory: false, sendToKds: false },
+      { name: "Trago Ron", priceCop: 8000, costCop: 3000, trackInventory: false, sendToKds: false },
+      { name: "Gin Tonic Clásico", priceCop: 26000, costCop: 9500, trackInventory: false, sendToKds: true, modes: ["GASTROBAR", "NIGHTCLUB", "FRANCHISE"] },
     ],
   },
   {
-    category: "Snacks",
+    category: "Snacks y Cocina",
     products: [
-      { name: "Papas de Limón", priceCop: 4000, stock: 20 },
-      { name: "Maní Salado", priceCop: 3500, stock: 20 },
-      { name: "Picada Pequeña", priceCop: 25000, stock: 10, stationKey: "KITCHEN" },
+      { name: "Papas de Limón", priceCop: 4000, costCop: 1800, stock: 20 },
+      { name: "Maní Salado", priceCop: 3500, costCop: 1500, stock: 20 },
+      { name: "Picada Pequeña", priceCop: 25000, costCop: 11000, stock: 10, stationKey: "KITCHEN", modes: ["BAR_LOCAL", "GASTROBAR", "FRANCHISE"] },
+      { name: "Hamburguesa Artesanal", priceCop: 28000, costCop: 12000, stock: 15, stationKey: "KITCHEN", modes: ["GASTROBAR", "FRANCHISE"] },
+      { name: "Alitas BBQ x8", priceCop: 26000, costCop: 11500, stock: 15, stationKey: "KITCHEN", modes: ["GASTROBAR", "FRANCHISE"] },
     ],
   },
 ];
@@ -193,7 +202,11 @@ export class PlatformService {
       maxDevices: tenant.maxDevices,
       maxStations: tenant.maxStations,
       maxBranches: tenant.maxBranches,
-      features: tenant.features,
+      features: resolveTenantFeatures(
+        tenant.planType,
+        tenant.features as Record<string, unknown> | null,
+        { maxBranches: tenant.maxBranches, dianEnabled: tenant.dianEnabled },
+      ),
       subscriptionEndsAt: tenant.subscriptionEndsAt,
       createdAt: tenant.createdAt,
       counts: tenant._count,
@@ -225,6 +238,11 @@ export class PlatformService {
 
     const passwordHash = await bcrypt.hash(dto.ownerPassword, 10);
     const pinHash = await bcrypt.hash(dto.ownerPin, 10);
+    const businessMode: BusinessMode = dto.businessMode ?? "BAR_LOCAL";
+    const resolvedFeatures = resolveTenantFeatures(dto.planType, dto.features, {
+      maxBranches: dto.maxBranches ?? 1,
+      dianEnabled: false,
+    });
 
     return this.prisma.$transaction(async (tx) => {
       const duplicate = await tx.tenant.findUnique({ where: { slug: dto.slug } });
@@ -239,16 +257,21 @@ export class PlatformService {
           maxDevices: dto.maxDevices,
           maxStations: dto.maxStations,
           maxBranches: dto.maxBranches ?? 1,
-          features: { inventory: true, dian: false },
+          subscriptionEndsAt: dto.subscriptionEndsAt
+            ? new Date(dto.subscriptionEndsAt)
+            : null,
+          features: resolvedFeatures,
         },
       });
 
       const branch = await tx.branch.create({
         data: {
           tenantId: tenant.id,
-          name: "Sede Principal",
+          name: dto.branchName?.trim() || "Sede Principal",
           code: "principal",
-          city: "Principal",
+          city: dto.branchCity?.trim() || "Principal",
+          address: dto.branchAddress?.trim() || null,
+          phone: dto.branchPhone?.trim() || null,
           isActive: true,
         },
       });
@@ -273,16 +296,51 @@ export class PlatformService {
         },
       });
 
-      const kitchenStation = await tx.station.create({
-        data: {
-          tenantId: tenant.id,
-          branchId: branch.id,
-          name: "Cocina",
-          key: "KITCHEN",
-          sortOrder: 1,
-          isActive: true,
-        },
-      });
+      let kitchenStationId = barStation.id;
+      let vipStationId = barStation.id;
+
+      if (businessMode === "NIGHTCLUB") {
+        const vipStation = await tx.station.create({
+          data: {
+            tenantId: tenant.id,
+            branchId: branch.id,
+            name: "Barra VIP",
+            key: "VIP",
+            sortOrder: 1,
+            isActive: true,
+          },
+        });
+        vipStationId = vipStation.id;
+        if ((dto.maxStations ?? 1) >= 3) {
+          const kitchen = await tx.station.create({
+            data: {
+              tenantId: tenant.id,
+              branchId: branch.id,
+              name: "Cocina",
+              key: "KITCHEN",
+              sortOrder: 2,
+              isActive: true,
+            },
+          });
+          kitchenStationId = kitchen.id;
+        }
+      } else if (
+        businessMode === "GASTROBAR" ||
+        businessMode === "FRANCHISE" ||
+        (dto.maxStations ?? 1) >= 2
+      ) {
+        const kitchen = await tx.station.create({
+          data: {
+            tenantId: tenant.id,
+            branchId: branch.id,
+            name: "Cocina",
+            key: "KITCHEN",
+            sortOrder: 1,
+            isActive: true,
+          },
+        });
+        kitchenStationId = kitchen.id;
+      }
 
       const owner = await tx.user.create({
         data: {
@@ -311,7 +369,10 @@ export class PlatformService {
           tenant.id,
           branch.id,
           barStation.id,
-          kitchenStation.id,
+          kitchenStationId,
+          vipStationId,
+          businessMode,
+          resolvedFeatures.inventory,
         );
       }
 
@@ -325,13 +386,64 @@ export class PlatformService {
     branchId: string,
     barStationId: string,
     kitchenStationId: string,
+    vipStationId: string,
+    businessMode: BusinessMode = "BAR_LOCAL",
+    trackInventoryDefault = true,
   ) {
-    const tables: { name: string; zone: string; capacity: number }[] = [];
-    for (let i = 1; i <= 8; i++) {
-      tables.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
+    const tables: {
+      name: string;
+      zone: string;
+      capacity: number;
+      isVip?: boolean;
+      minConsumptionCop?: number;
+      depositCop?: number;
+    }[] = [];
+
+    if (businessMode === "NIGHTCLUB") {
+      for (let i = 1; i <= 6; i++) {
+        tables.push({ name: `Mesa ${i}`, zone: "Zona General", capacity: 4 });
+      }
+      for (let i = 1; i <= 4; i++) {
+        tables.push({
+          name: `Palco VIP ${i}`,
+          zone: "Palcos VIP",
+          capacity: 8,
+          isVip: true,
+          minConsumptionCop: 1200000,
+          depositCop: 300000,
+        });
+      }
+      tables.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
+    } else if (businessMode === "FRANCHISE") {
+      for (let i = 1; i <= 8; i++) {
+        tables.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
+      }
+      for (let i = 1; i <= 2; i++) {
+        tables.push({
+          name: `Palco VIP ${i}`,
+          zone: "Palcos VIP",
+          capacity: 8,
+          isVip: true,
+          minConsumptionCop: 1000000,
+          depositCop: 250000,
+        });
+      }
+      tables.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
+    } else if (businessMode === "GASTROBAR") {
+      for (let i = 1; i <= 6; i++) {
+        tables.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
+      }
+      for (let i = 7; i <= 10; i++) {
+        tables.push({ name: `Terraza ${i - 6}`, zone: "Terraza", capacity: 4 });
+      }
+      tables.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
+    } else {
+      for (let i = 1; i <= 8; i++) {
+        tables.push({ name: `Mesa ${i}`, zone: "Salón Principal", capacity: 4 });
+      }
+      tables.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
+      tables.push({ name: "Barra 2", zone: "Barra", capacity: 2 });
     }
-    tables.push({ name: "Barra 1", zone: "Barra", capacity: 2 });
-    tables.push({ name: "Barra 2", zone: "Barra", capacity: 2 });
 
     let tableNumber = 1;
     for (const table of tables) {
@@ -343,6 +455,9 @@ export class PlatformService {
           number: tableNumber++,
           zone: table.zone,
           capacity: table.capacity,
+          isVip: table.isVip ?? false,
+          minConsumptionCop: table.minConsumptionCop ?? 0,
+          depositCop: table.depositCop ?? 0,
           status: "FREE",
           isActive: true,
         },
@@ -351,23 +466,42 @@ export class PlatformService {
 
     let sortOrder = 0;
     for (const group of TEMPLATE_CATALOG) {
+      const groupProducts = group.products.filter(
+        (p) => !p.modes || p.modes.includes(businessMode),
+      );
+      if (groupProducts.length === 0) continue;
+
       const category = await tx.category.create({
         data: { tenantId, name: group.category, sortOrder: sortOrder++, isActive: true },
       });
-      for (const product of group.products) {
+      for (const product of groupProducts) {
         const stationKey = product.stationKey ?? "BAR";
-        const stationId = stationKey === "KITCHEN" ? kitchenStationId : barStationId;
+        const stationId =
+          stationKey === "KITCHEN"
+            ? kitchenStationId
+            : stationKey === "VIP"
+              ? vipStationId
+              : barStationId;
+        const resolvedStationKey =
+          stationKey === "KITCHEN" && kitchenStationId === barStationId
+            ? "BAR"
+            : stationKey === "VIP" && vipStationId === barStationId
+              ? "BAR"
+              : stationKey;
+
         const created = await tx.product.create({
           data: {
             tenantId,
             categoryId: category.id,
             name: product.name,
             priceCop: product.priceCop,
-            trackInventory: product.trackInventory ?? true,
+            costCop: product.costCop,
+            trackInventory: product.trackInventory ?? trackInventoryDefault,
+            trackBottleCount: product.trackBottleCount ?? false,
             stock: product.stock ?? 0,
             minStock: product.minStock ?? 5,
             sendToKds: product.sendToKds ?? true,
-            stationKey,
+            stationKey: resolvedStationKey,
             isActive: true,
           },
         });

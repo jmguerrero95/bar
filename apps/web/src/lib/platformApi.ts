@@ -1,4 +1,5 @@
 import axios from "axios";
+import type { BusinessMode, PlanType, TenantFeatures } from "@app/shared";
 
 export const PLATFORM_TOKEN_KEY = "platform_token";
 export const PLATFORM_USER_KEY = "platform_user";
@@ -66,11 +67,11 @@ export interface PlatformTenant {
   name: string;
   slug: string;
   status: "TRIAL" | "ACTIVE" | "SUSPENDED";
-  planType: "SMALL" | "MEDIUM" | "LARGE";
+  planType: PlanType;
   maxDevices: number;
   maxStations: number;
   maxBranches: number;
-  features: Record<string, boolean> | null;
+  features: TenantFeatures | Record<string, boolean> | null;
   subscriptionEndsAt: string | null;
   createdAt: string;
   counts: {
@@ -87,11 +88,18 @@ export interface PlatformTenant {
 export interface CreateTenantPayload {
   name: string;
   slug: string;
-  planType: "SMALL" | "MEDIUM" | "LARGE";
+  businessMode: BusinessMode;
+  planType: PlanType;
   status: "TRIAL" | "ACTIVE";
   maxDevices: number;
   maxStations: number;
   maxBranches: number;
+  branchName?: string;
+  branchCity?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  subscriptionEndsAt?: string | null;
+  features?: Record<string, boolean>;
   ownerName: string;
   ownerUsername: string;
   ownerPassword: string;
@@ -102,7 +110,7 @@ export interface CreateTenantPayload {
 export interface UpdateTenantPayload {
   name?: string;
   status?: "TRIAL" | "ACTIVE" | "SUSPENDED";
-  planType?: "SMALL" | "MEDIUM" | "LARGE";
+  planType?: PlanType;
   maxDevices?: number;
   maxStations?: number;
   maxBranches?: number;
@@ -116,9 +124,9 @@ export interface ResetOwnerPayload {
 }
 
 export const PLAN_LABELS: Record<PlatformTenant["planType"], string> = {
-  SMALL: "Pequeño",
-  MEDIUM: "Mediano",
-  LARGE: "Grande",
+  SMALL: "Plan Esencial",
+  MEDIUM: "Plan Pro",
+  LARGE: "Plan Enterprise",
 };
 
 export const STATUS_LABELS: Record<PlatformTenant["status"], string> = {

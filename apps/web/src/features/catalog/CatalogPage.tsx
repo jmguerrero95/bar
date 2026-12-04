@@ -27,7 +27,8 @@ import { StockQuickModal } from "./components/StockQuickModal";
 import { PurchasesTab } from "../reports/components/PurchasesTab";
 
 export default function CatalogPage() {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const inventoryEnabled = hasFeature("inventory");
   const { isMultiBranch, activeBranch, activeBranchId } = useBranch();
   const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
@@ -187,32 +188,34 @@ export default function CatalogPage() {
         )}
       </div>
 
-      <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl w-fit">
-        <button
-          type="button"
-          onClick={() => setActiveTab("menu")}
-          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-            activeTab === "menu"
-              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-              : "text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          Menú y Stock ({totalProducts})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("purchases")}
-          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-            activeTab === "purchases"
-              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-              : "text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          Compras a Proveedor
-        </button>
-      </div>
+      {inventoryEnabled && (
+        <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveTab("menu")}
+            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              activeTab === "menu"
+                ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                : "text-zinc-600 dark:text-zinc-400"
+            }`}
+          >
+            Menú y Stock ({totalProducts})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("purchases")}
+            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              activeTab === "purchases"
+                ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                : "text-zinc-600 dark:text-zinc-400"
+            }`}
+          >
+            Compras a Proveedor
+          </button>
+        </div>
+      )}
 
-      {activeTab === "purchases" ? (
+      {inventoryEnabled && activeTab === "purchases" ? (
         <Card className="p-4">
           <PurchasesTab branchId={activeBranchId ?? undefined} />
         </Card>

@@ -167,7 +167,7 @@ export function DianInvoicesTab({ onAuditRefresh }: { onAuditRefresh?: () => voi
       </Card>
 
       <Card className="p-4">
-        <div className="overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400 border-b border-slate-200 dark:border-slate-800">
@@ -286,6 +286,81 @@ export function DianInvoicesTab({ onAuditRefresh }: { onAuditRefresh?: () => voi
               })}
             </tbody>
           </table>
+        </div>
+
+        <div className="md:hidden space-y-3">
+          {orders.length === 0 && (
+            <div className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              Sin documentos registrados
+            </div>
+          )}
+          {orders.map((ord) => {
+            const st = STATUS_BADGE[ord.dianStatus] ?? STATUS_BADGE.NOT_APPLICABLE;
+            return (
+              <div
+                key={ord.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {ord.dianNumber ?? `Comanda #${ord.orderNumber}`}
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {ord.customer ? `${ord.customer.name} (${ord.customer.docNumber})` : "Consumidor Final"}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold tabular-nums text-sm">{formatCop(ord.totalCop)}</div>
+                    <Badge tone={st.tone}>{st.label}</Badge>
+                  </div>
+                </div>
+                {ord.dianError && (
+                  <div className="text-xs text-rose-500 break-words">{ord.dianError}</div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {ord.dianCude && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(ord.dianCude ?? "");
+                        toast.success("CUDE copiado al portapapeles");
+                      }}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copiar CUDE
+                    </Button>
+                  )}
+                  {(ord.dianStatus === "FAILED" ||
+                    ord.dianStatus === "RETRY" ||
+                    ord.dianStatus === "PENDING" ||
+                    (statusInfo?.enabled && ord.dianStatus === "NOT_APPLICABLE")) && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleRetry(ord.id)}
+                      disabled={retryingId === ord.id}
+                    >
+                      {retryingId === ord.id ? "Enviando..." : "Emitir / Reintentar"}
+                    </Button>
+                  )}
+                  {isOwner &&
+                    ord.dianStatus === "ISSUED" &&
+                    !ord.dianCreditNoteCude && (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => setNcTarget(ord)}
+                      >
+                        <FileX2 className="w-3.5 h-3.5" />
+                        Nota Crédito
+                      </Button>
+                    )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
 

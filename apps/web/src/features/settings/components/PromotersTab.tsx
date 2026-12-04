@@ -140,22 +140,21 @@ export function PromotersTab({ onAuditRefresh }: { onAuditRefresh?: () => void }
       </Card>
 
       <Card className="p-4">
-        <div className="overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400 border-b border-slate-200 dark:border-slate-800">
-                <th className="text-left py-2 pr-3">Promotor</th>
-                <th className="text-left py-2 px-3">Teléfono / Doc</th>
-                <th className="text-right py-2 px-3">% Cover</th>
-                <th className="text-right py-2 px-3">% Palcos VIP</th>
-                <th className="text-center py-2 px-3">Estado</th>
-                <th className="text-right py-2 pl-3">Acciones</th>
+                <th className="text-left py-2 pr-2">Promotor</th>
+                <th className="text-left py-2 px-2">Contacto</th>
+                <th className="text-right py-2 px-2">Cover / VIP</th>
+                <th className="text-center py-2 px-2">Estado</th>
+                <th className="text-right py-2 pl-2">Acciones</th>
               </tr>
             </thead>
             <tbody>
               {!loading && promoters.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-zinc-500 dark:text-zinc-400">
+                  <td colSpan={5} className="py-8 text-center text-zinc-500 dark:text-zinc-400">
                     Sin promotores registrados
                   </td>
                 </tr>
@@ -165,47 +164,99 @@ export function PromotersTab({ onAuditRefresh }: { onAuditRefresh?: () => void }
                   key={p.id}
                   className="border-t border-slate-100 dark:border-slate-800"
                 >
-                  <td className="py-2.5 pr-3">
+                  <td className="py-2.5 pr-2">
                     <div className="font-semibold">{p.name}</div>
                     <div className="text-[11px] text-zinc-500">
                       {p.branch?.name ?? "Todas las sedes"}
                     </div>
                   </td>
-                  <td className="py-2.5 px-3 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
+                  <td className="py-2.5 px-2 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
                     <div>{p.phone ?? "—"}</div>
                     {p.docNumber && (
                       <div className="text-zinc-500">CC: {p.docNumber}</div>
                     )}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
-                    {p.commissionCoverPct}%
+                  <td className="py-2.5 px-2 text-right font-semibold tabular-nums whitespace-nowrap">
+                    {p.commissionCoverPct}% / {p.commissionVipPct}%
                   </td>
-                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
-                    {p.commissionVipPct}%
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
+                  <td className="py-2.5 px-2 text-center whitespace-nowrap">
                     <Badge tone={p.isActive ? "success" : "danger"}>
                       {p.isActive ? "Activo" : "Inactivo"}
                     </Badge>
                   </td>
-                  <td className="py-2.5 pl-3 text-right whitespace-nowrap space-x-1.5">
-                    <Button variant="outline" size="sm" onClick={() => openEdit(p)}>
-                      <Pencil className="w-3.5 h-3.5" />
-                      Editar
-                    </Button>
-                    <Button
-                      variant={p.isActive ? "ghost" : "secondary"}
-                      size="sm"
-                      onClick={() => toggleActive(p)}
-                    >
-                      <Power className="w-3.5 h-3.5" />
-                      {p.isActive ? "Desactivar" : "Activar"}
-                    </Button>
+                  <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                    <div className="flex justify-end gap-1.5">
+                      <Button variant="outline" size="sm" onClick={() => openEdit(p)}>
+                        <Pencil className="w-3.5 h-3.5" />
+                        Editar
+                      </Button>
+                      <Button
+                        variant={p.isActive ? "ghost" : "secondary"}
+                        size="sm"
+                        onClick={() => toggleActive(p)}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        {p.isActive ? "Desactivar" : "Activar"}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="md:hidden space-y-3">
+          {!loading && promoters.length === 0 && (
+            <div className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              Sin promotores registrados
+            </div>
+          )}
+          {promoters.map((p) => (
+            <div
+              key={p.id}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">{p.name}</div>
+                  <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {p.branch?.name ?? "Todas las sedes"}
+                    {p.phone ? ` · ${p.phone}` : ""}
+                    {p.docNumber ? ` · CC ${p.docNumber}` : ""}
+                  </div>
+                </div>
+                <Badge tone={p.isActive ? "success" : "danger"}>
+                  {p.isActive ? "Activo" : "Inactivo"}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <span className="text-zinc-500 dark:text-zinc-400">Cover: </span>
+                  <strong className="tabular-nums">{p.commissionCoverPct}%</strong>
+                </div>
+                <div>
+                  <span className="text-zinc-500 dark:text-zinc-400">Palcos VIP: </span>
+                  <strong className="tabular-nums">{p.commissionVipPct}%</strong>
+                </div>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button variant="outline" size="sm" className="flex-1" onClick={() => openEdit(p)}>
+                  <Pencil className="w-3.5 h-3.5" />
+                  Editar
+                </Button>
+                <Button
+                  variant={p.isActive ? "ghost" : "secondary"}
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => toggleActive(p)}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  {p.isActive ? "Desactivar" : "Activar"}
+                </Button>
+              </div>
+            </div>
+          ))}
         </div>
       </Card>
 

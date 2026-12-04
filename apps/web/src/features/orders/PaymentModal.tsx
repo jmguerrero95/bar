@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CheckCircle2, FileCheck2, Loader2, Printer, Search, Ticket, UserCheck, WifiOff, X } from "lucide-react";
 import api from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
@@ -85,6 +86,9 @@ export default function PaymentModal({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { hasFeature } = useAuth();
+  const nightclubEnabled = hasFeature("nightclub");
+  const dianFeatureEnabled = hasFeature("dian");
   const { activeBranchId } = useBranch();
   const branchKey = activeBranchId ?? "default";
   const isOfflineOrder = order.id.startsWith("offline:") || !isBrowserOnline();
@@ -166,14 +170,18 @@ export default function PaymentModal({
         /* ignore */
       });
     checkPrinters();
-    api
-      .get("/dian/status")
-      .then((res) => {
-        const d = res.data as DianStatusSummary;
-        setDianEnabled(Boolean(d?.enabled));
-      })
-      .catch(() => setDianEnabled(false));
-  }, [order.cashShiftId, checkPrinters]);
+    if (dianFeatureEnabled) {
+      api
+        .get("/dian/status")
+        .then((res) => {
+          const d = res.data as DianStatusSummary;
+          setDianEnabled(Boolean(d?.enabled));
+        })
+        .catch(() => setDianEnabled(false));
+    } else {
+      setDianEnabled(false);
+    }
+  }, [order.cashShiftId, checkPrinters, dianFeatureEnabled]);
 
   useEffect(() => {
     if (!dianEnabled || !withCustomer) return;
@@ -735,6 +743,7 @@ export default function PaymentModal({
         </div>
 
         {/* V2.5: Cover Consumible */}
+        {nightclubEnabled && (
         <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -826,6 +835,7 @@ export default function PaymentModal({
             </div>
           )}
         </div>
+        )}
 
         <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl">
           {methodTabs.map((m) => (

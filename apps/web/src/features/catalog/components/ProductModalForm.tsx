@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
+import { useAuth } from "../../../lib/auth";
 import { useBranch } from "../../../lib/branch";
 import { formatCop } from "../../../lib/utils";
 import { Button } from "../../../components/ui/Button";
@@ -73,6 +74,8 @@ export function ProductModalForm({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { hasFeature } = useAuth();
+  const inventoryEnabled = hasFeature("inventory");
   const { isMultiBranch, activeBranch } = useBranch();
   const [name, setName] = useState(product?.name ?? "");
   const [categoryId, setCategoryId] = useState(
@@ -281,35 +284,38 @@ export function ProductModalForm({
             {formatCop(priceN)}
           </div>
         </div>
-        <div>
-          <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
-            Costo unitario real (COP)
-          </label>
-          <input
-            type="number"
-            min={0}
-            value={costCop}
-            onChange={(e) => setCostCop(e.target.value)}
-            className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
-          />
-          <div className="text-xs mt-1 tabular-nums">
-            <span className="text-zinc-500 dark:text-zinc-400">Margen bruto: </span>
-            <span
-              className={
-                marginPct >= 40
-                  ? "text-emerald-600 dark:text-emerald-400 font-semibold"
-                  : marginPct > 0
-                    ? "text-amber-600 dark:text-amber-400 font-semibold"
-                    : "text-zinc-500"
-              }
-            >
-              {marginPct}%
-            </span>
+        {inventoryEnabled && (
+          <div>
+            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
+              Costo unitario real (COP)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={costCop}
+              onChange={(e) => setCostCop(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+            />
+            <div className="text-xs mt-1 tabular-nums">
+              <span className="text-zinc-500 dark:text-zinc-400">Margen bruto: </span>
+              <span
+                className={
+                  marginPct >= 40
+                    ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+                    : marginPct > 0
+                      ? "text-amber-600 dark:text-amber-400 font-semibold"
+                      : "text-zinc-500"
+                }
+              >
+                {marginPct}%
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Special Liquor Intelligence Modes */}
+      {inventoryEnabled && (
       <div className="space-y-2">
         <ToggleCard
           label="Es Combo / Cubeta"
@@ -462,6 +468,7 @@ export function ProductModalForm({
           </div>
         )}
       </div>
+      )}
 
       <div className="space-y-2">
         <ToggleCard
@@ -500,7 +507,7 @@ export function ProductModalForm({
               value={trackInventory}
               onChange={setTrackInventory}
             />
-            {trackInventory && (
+            {trackInventory && inventoryEnabled && (
               <ToggleCard
                 label="Conteo ciego de botellas al cierre de turno"
                 description="Exige al cajero ingresar el inventario físico de este licor sin ver el esperado."

@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException, ForbiddenException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { resolveTenantFeatures } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import * as bcrypt from "bcrypt";
 import { LoginDto, VerifyPinDto } from "./auth.dto";
@@ -63,6 +64,12 @@ export class AuthService {
 
     const payload = { sub: user.id, tenantId: user.tenantId, role: user.role };
     const accessToken = await this.jwt.signAsync(payload);
+    const tenantFeatures = resolveTenantFeatures(
+      tenant.planType,
+      tenant.features as Record<string, unknown> | null,
+      { maxBranches: tenant.maxBranches, dianEnabled: tenant.dianEnabled },
+    );
+
     return {
       accessToken,
       user: {
@@ -74,6 +81,15 @@ export class AuthService {
         tenantId: user.tenantId,
         tenantName: tenant.name,
         tenantSlug: tenant.slug,
+        tenantPlan: tenant.planType,
+        tenantStatus: tenant.status,
+        subscriptionEndsAt: tenant.subscriptionEndsAt?.toISOString() ?? null,
+        tenantLimits: {
+          maxBranches: tenant.maxBranches,
+          maxDevices: tenant.maxDevices,
+          maxStations: tenant.maxStations,
+        },
+        tenantFeatures,
         branches,
         defaultBranchId: branches[0].id,
       },
@@ -93,6 +109,12 @@ export class AuthService {
       user.allBranches,
     );
 
+    const tenantFeatures = resolveTenantFeatures(
+      user.tenant.planType,
+      user.tenant.features as Record<string, unknown> | null,
+      { maxBranches: user.tenant.maxBranches, dianEnabled: user.tenant.dianEnabled },
+    );
+
     return {
       id: user.id,
       name: user.name,
@@ -102,8 +124,15 @@ export class AuthService {
       tenantId: user.tenantId,
       tenantName: user.tenant.name,
       tenantSlug: user.tenant.slug,
-      tenantFeatures: user.tenant.features,
       tenantPlan: user.tenant.planType,
+      tenantStatus: user.tenant.status,
+      subscriptionEndsAt: user.tenant.subscriptionEndsAt?.toISOString() ?? null,
+      tenantLimits: {
+        maxBranches: user.tenant.maxBranches,
+        maxDevices: user.tenant.maxDevices,
+        maxStations: user.tenant.maxStations,
+      },
+      tenantFeatures,
       branches,
       defaultBranchId: branches[0]?.id ?? null,
     };

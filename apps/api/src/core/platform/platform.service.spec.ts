@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { resolveTenantFeatures } from "@app/shared";
 import { PlatformService } from "./platform.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ConfigService } from "@nestjs/config";
@@ -73,10 +74,12 @@ describe("PlatformService", () => {
       service.createTenant({
         name: "Bar Nuevo",
         slug: "la-33",
+        businessMode: "BAR_LOCAL",
         planType: "SMALL",
         status: "TRIAL",
         maxDevices: 3,
         maxStations: 1,
+        maxBranches: 1,
         ownerName: "Dueño Nuevo",
         ownerUsername: "dueno-nuevo",
         ownerPassword: "secreto123",
@@ -174,5 +177,122 @@ describe("PlatformService", () => {
     await service.updateTenant("tenant-1", { name: "La 33 Bar" });
 
     expect(realtime.disconnectTenant).not.toHaveBeenCalled();
+  });
+
+  it("resuelve módulos por plan y respeta sobrescrituras explícitas", () => {
+    const smallDefaults = resolveTenantFeatures("SMALL", null);
+    expect(smallDefaults).toEqual({
+      kds: true,
+      inventory: false,
+      nightclub: false,
+      printers: false,
+      telegram: false,
+      dian: false,
+      multiBranch: false,
+    });
+
+    const mediumWithDian = resolveTenantFeatures("MEDIUM", { telegram: false }, { dianEnabled: true });
+    expect(mediumWithDian.nightclub).toBe(true);
+    expect(mediumWithDian.inventory).toBe(true);
+    expect(mediumWithDian.telegram).toBe(false);
+    expect(mediumWithDian.dian).toBe(true);
+  });
+
+  it("crea un local modalidad NIGHTCLUB con ciudad, palcos VIP y módulos resueltos", async () => {
+    const { service, prisma } = buildService();
+    prisma.tenant.findUnique.mockResolvedValue(null);
+
+    const createdTables: { name: string; isVip?: boolean; minConsumptionCop?: number }[] = [];
+    const createdStations: { key: string; name: string }[] = [];
+    let branchPayload: Record<string, unknown> | null = null;
+    let tenantPayload: Record<string, unknown> | null = null;
+
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        tenant: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+            tenantPayload = data;
+            return { id: "tenant-vip", ...data };
+          }),
+        },
+        branch: {
+          create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+            branchPayload = data;
+            return { id: "branch-1", ...data };
+          }),
+        },
+        cashRegister: { create: vi.fn().mockResolvedValue({ id: "reg-1" }) },
+        station: {
+          create: vi.fn().mockImplementation(async ({ data }: { data: { key: string; name: string } }) => {
+            createdStations.push({ key: data.key, name: data.name });
+            return { id: `st-${data.key}`, ...data };
+          }),
+        },
+        user: {
+          create: vi.fn().mockResolvedValue({
+            id: "owner-1",
+            name: "Sofía",
+            username: "sofia-vip",
+            role: "OWNER",
+          }),
+        },
+        userBranch: { create: vi.fn().mockResolvedValue({ id: "ub-1" }) },
+        table: {
+          create: vi.fn().mockImplementation(async ({ data }: { data: { name: string; isVip?: boolean; minConsumptionCop?: number } }) => {
+            createdTables.push({
+              name: data.name,
+              isVip: data.isVip,
+              minConsumptionCop: data.minConsumptionCop,
+            });
+            return { id: `tbl-${createdTables.length}`, ...data };
+          }),
+        },
+        category: { create: vi.fn().mockResolvedValue({ id: "cat-1" }) },
+        product: { create: vi.fn().mockResolvedValue({ id: "prod-1" }) },
+        branchProduct: { create: vi.fn().mockResolvedValue({ id: "bp-1" }) },
+      };
+      return cb(tx);
+    });
+
+    await service.createTenant({
+      name: "Club Élite 93",
+      slug: "club-elite-93",
+      businessMode: "NIGHTCLUB",
+      planType: "MEDIUM",
+      status: "ACTIVE",
+      maxDevices: 12,
+      maxStations: 3,
+      maxBranches: 1,
+      branchName: "Sede Zona T",
+      branchCity: "Bogotá",
+      branchAddress: "Calle 93 #12-10",
+      ownerName: "Sofía",
+      ownerUsername: "sofia-vip",
+      ownerPassword: "clave-segura",
+      ownerPin: "4321",
+      seedTemplate: true,
+    });
+
+    expect(branchPayload).toEqual(
+      expect.objectContaining({
+        name: "Sede Zona T",
+        city: "Bogotá",
+        address: "Calle 93 #12-10",
+      }),
+    );
+    expect(tenantPayload).toEqual(
+      expect.objectContaining({
+        planType: "MEDIUM",
+        features: expect.objectContaining({
+          nightclub: true,
+          inventory: true,
+          kds: true,
+          multiBranch: false,
+        }),
+      }),
+    );
+    expect(createdStations.map((s) => s.key)).toEqual(["BAR", "VIP", "KITCHEN"]);
+    expect(createdTables.some((t) => t.isVip === true && t.minConsumptionCop === 1200000)).toBe(true);
   });
 });

@@ -141,7 +141,9 @@ const DATASET_OPTIONS: { value: ExportDataset; label: string }[] = [
 ];
 
 export default function ReportsPage() {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const inventoryEnabled = hasFeature("inventory");
+  const nightclubEnabled = hasFeature("nightclub");
   const { branches, activeBranchId, activeBranch, isMultiBranch } = useBranch();
   const initialRange = useMemo(() => computePresetRange("7d"), []);
   const [preset, setPreset] = useState<Preset>("7d");
@@ -279,7 +281,7 @@ export default function ReportsPage() {
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="text-xl font-bold font-display">
-              {user?.tenantName ?? "Bar Tomadero"} · Reporte Ejecutivo
+              {user?.tenantName ?? "NightFlow POS"} · Reporte Ejecutivo
             </div>
             <div className="text-xs text-slate-600 mt-0.5">
               {scopeBranchLabel}
@@ -317,7 +319,9 @@ export default function ReportsPage() {
             onChange={(e) => setExportDataset(e.target.value as ExportDataset)}
             className="w-full sm:w-auto px-3 py-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs outline-none min-h-10"
           >
-            {DATASET_OPTIONS.map((opt) => (
+            {DATASET_OPTIONS.filter(
+              (opt) => opt.value !== "promoters" || nightclubEnabled,
+            ).map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -624,13 +628,15 @@ export default function ReportsPage() {
         <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl w-fit">
           {(
             [
-              ["products", "Top Productos"],
-              ["staff", "Desempeño del Equipo"],
-              ["tips", "Propinas"],
-              ["purchases", "Compras y Proveedores"],
-              ["promoters", "Liquidación RRPP"],
-            ] as [ReportSubTab, string][]
-          ).map(([id, label]) => (
+              ["products", "Top Productos", true],
+              ["staff", "Desempeño del Equipo", true],
+              ["tips", "Propinas", true],
+              ["purchases", "Compras y Proveedores", inventoryEnabled],
+              ["promoters", "Liquidación RRPP", nightclubEnabled],
+            ] as [ReportSubTab, string, boolean][]
+          )
+            .filter(([, , visible]) => visible)
+            .map(([id, label]) => (
             <button
               key={id}
               type="button"

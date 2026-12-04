@@ -58,7 +58,7 @@ export default function PreCheckModal({
 
   useSocketEvent("printer:status", checkPrinters);
 
-  const tenantName = user?.tenantName ?? "Bar Tomadero";
+  const tenantName = user?.tenantName ?? "NightFlow POS";
   const branchSubtitle = isMultiBranch && activeBranch ? ` · ${activeBranch.name}` : "";
   const tableName = order.table?.name ?? (order.tableId ? "Mesa" : "Barra Rápida");
   const items = order.items.filter((i) => i.status !== "VOIDED");

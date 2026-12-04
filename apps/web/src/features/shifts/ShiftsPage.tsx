@@ -136,6 +136,8 @@ export default function ShiftsPage() {
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
   const isOwner = user?.role === "OWNER";
+  const { hasFeature } = useAuth();
+  const inventoryEnabled = hasFeature("inventory");
 
   const fetchActive = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -202,13 +204,17 @@ export default function ShiftsPage() {
   }, [fetchActive, fetchOpenOrders, fetchHistory]);
 
   const fetchBottleTargets = useCallback(async () => {
+    if (!inventoryEnabled) {
+      setBottleTargets([]);
+      return;
+    }
     try {
       const res = await api.get("/shifts/bottle-targets");
       setBottleTargets((res.data ?? []) as BottleTarget[]);
     } catch {
       setBottleTargets([]);
     }
-  }, []);
+  }, [inventoryEnabled]);
 
   useEffect(() => {
     fetchActive(true);
@@ -707,13 +713,13 @@ export default function ShiftsPage() {
               />
             </div>
 
-            {bottleTargets.length === 0 && isOwner && (
+            {inventoryEnabled && bottleTargets.length === 0 && isOwner && (
               <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400">
                 Tip antifraude: activa <strong>Conteo ciego de botellas</strong> en tus licores dentro de <button type="button" onClick={() => navigate("/catalog")} className="text-amber-600 dark:text-amber-400 font-medium underline">Menú e Inventario</button> para auditar stock físico al cerrar turno.
               </div>
             )}
 
-            {bottleTargets.length > 0 && (
+            {inventoryEnabled && bottleTargets.length > 0 && (
               <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
                 <div className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
                   Conteo Ciego de Botellas Clave
