@@ -1,11 +1,10 @@
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-  ConflictException,
-} from "@nestjs/common";
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import {
+  resolveEffectivePriceCop,
+  type EvaluablePriceRule,
+} from "../utils/price-rule.util";
 import {
   CreateProductDto,
   UpdateProductDto,
@@ -112,29 +111,42 @@ export class CatalogService {
   }
 
   async findAll(tenantId: string, branchId: string) {
-    const categories = await this.prisma.category.findMany({
-      where: { tenantId, isActive: true },
-      orderBy: { sortOrder: "asc" },
-      include: {
-        products: {
-          where: { isActive: true },
-          orderBy: { name: "asc" },
-          include: {
-            branchProducts: {
-              where: { branchId },
-              take: 1,
-            },
-            parentProduct: { select: { id: true, name: true, costCop: true } },
-            comboComponents: {
-              include: {
-                componentProduct: { select: { id: true, name: true, costCop: true } },
+    const [categories, activeRules] = await Promise.all([
+      this.prisma.category.findMany({
+        where: { tenantId, isActive: true },
+        orderBy: { sortOrder: "asc" },
+        include: {
+          products: {
+            where: { isActive: true },
+            orderBy: { name: "asc" },
+            include: {
+              branchProducts: {
+                where: { branchId },
+                take: 1,
+              },
+              parentProduct: { select: { id: true, name: true, costCop: true } },
+              comboComponents: {
+                include: {
+                  componentProduct: { select: { id: true, name: true, costCop: true } },
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+      typeof (this.prisma as unknown as { priceRule?: { findMany: unknown } })
+        .priceRule?.findMany === "function"
+        ? this.prisma.priceRule.findMany({
+            where: {
+              tenantId,
+              isActive: true,
+              OR: [{ branchId: null }, { branchId }],
+            },
+          })
+        : Promise.resolve([] as EvaluablePriceRule[]),
+    ]);
 
+    const now = new Date();
     return categories.map((cat) => ({
       id: cat.id,
       tenantId: cat.tenantId,
@@ -146,7 +158,21 @@ export class CatalogService {
           const bp = p.branchProducts[0];
           return bp ? bp.isActive : true;
         })
-        .map((p) => this.mapProductForBranch(p, false)),
+        .map((p) => {
+          const mapped = this.mapProductForBranch(p, false);
+          const pricing = resolveEffectivePriceCop(
+            mapped.priceCop,
+            { id: p.id, categoryId: p.categoryId },
+            activeRules,
+            now,
+          );
+          return {
+            ...mapped,
+            priceCop: pricing.priceCop,
+            regularPriceCop: pricing.regularPriceCop,
+            appliedRuleName: pricing.appliedRuleName,
+          };
+        }),
     }));
   }
 

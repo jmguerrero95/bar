@@ -118,3 +118,20 @@ export async function lockReservationRow(
   if (!reservationId || !canExecuteRaw(tx)) return;
   await tx.$executeRaw`SELECT id FROM "table_reservations" WHERE id = ${reservationId} FOR UPDATE`;
 }
+
+export async function lockStationStockRow(
+  tx: Prisma.TransactionClient,
+  stationId: string,
+  productId: string,
+): Promise<void> {
+  if (!stationId || !productId || !canExecuteRaw(tx)) return;
+  await tx.$executeRaw`SELECT id FROM "station_stocks" WHERE "stationId" = ${stationId} AND "productId" = ${productId} FOR UPDATE`;
+}
+
+export async function lockBottleKeepRow(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<void> {
+  if (!id || !canExecuteRaw(tx)) return;
+  await tx.$executeRaw`SELECT id FROM "bottle_keeps" WHERE id = ${id} FOR UPDATE`;
+}

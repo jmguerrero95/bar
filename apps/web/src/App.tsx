@@ -25,6 +25,7 @@ import BoxOfficePage from "./features/covers/BoxOfficePage";
 import PublicMenuPage from "./features/public/PublicMenuPage";
 import EventsPage from "./features/events/EventsPage";
 import ReservationsPage from "./features/reservations/ReservationsPage";
+import BottleKeepPage from "./features/bottle-keep/BottleKeepPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
@@ -178,6 +179,14 @@ export default function App() {
               element={
                 <RequireRoles roles={["OWNER", "CASHIER", "WAITER"]}>
                   <ReservationsPage />
+                </RequireRoles>
+              }
+            />
+            <Route
+              path="/bottle-keep"
+              element={
+                <RequireRoles roles={["OWNER", "CASHIER", "WAITER", "BARTENDER"]}>
+                  <BottleKeepPage />
                 </RequireRoles>
               }
             />

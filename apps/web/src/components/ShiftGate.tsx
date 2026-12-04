@@ -9,6 +9,7 @@ import { isNetworkError } from "../lib/offline/offlineSync";
 import { Button } from "./ui/Button";
 import { PageLoader } from "./ui/Skeleton";
 import {
+  Archive,
   BarChart3,
   BookmarkCheck,
   CalendarDays,
@@ -254,6 +255,16 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
                   <div>
                     <div className="text-sm font-semibold">Reservas y Palcos</div>
                     <div className="text-xs text-zinc-500">Agenda previa y abonos</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/bottle-keep"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <Archive className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Guarda de Botellas</div>
+                    <div className="text-xs text-zinc-500">Custodia VIP con código BK</div>
                   </div>
                 </Link>
               </div>

@@ -1,11 +1,34 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import {
+  CreatePublicTableCallSchema,
+  SOCKET_EVENTS,
+} from "@app/shared";
+import { createZodDto } from "nestjs-zod";
 import { PrismaService } from "../../core/prisma/prisma.service";
+import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
+import {
+  resolveEffectivePriceCop,
+  type EvaluablePriceRule,
+} from "../../core/utils/price-rule.util";
+
+export class CreatePublicTableCallDto extends createZodDto(
+  CreatePublicTableCallSchema,
+) {}
+
+const KIND_LABELS: Record<string, string> = {
+  WAITER: "Llama al mesero",
+  BILL: "Pide la cuenta",
+  ICE_GLASSES: "Pide hielo / vasos",
+};
 
 @Injectable()
 export class PublicMenuService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
-  async getMenu(tenantSlug: string, branchCode: string) {
+  private async resolveTenantAndBranch(tenantSlug: string, branchCode: string) {
     const slug = tenantSlug.trim().toLowerCase();
     const code = branchCode.trim().toLowerCase();
 
@@ -29,40 +52,67 @@ export class PublicMenuService {
       throw new NotFoundException("Sede no encontrada o inactiva");
     }
 
-    const categories = await this.prisma.category.findMany({
-      where: { tenantId: tenant.id, isActive: true },
-      orderBy: { sortOrder: "asc" },
-      include: {
-        products: {
-          where: { isActive: true },
-          orderBy: { name: "asc" },
-          include: {
-            branchProducts: { where: { branchId: branch.id }, take: 1 },
-            parentProduct: {
-              select: {
-                id: true,
-                trackInventory: true,
-                stock: true,
-                branchProducts: { where: { branchId: branch.id }, take: 1 },
+    return { tenant, branch };
+  }
+
+  async getMenu(tenantSlug: string, branchCode: string) {
+    const { tenant, branch } = await this.resolveTenantAndBranch(
+      tenantSlug,
+      branchCode,
+    );
+
+    const [categories, activeRules, tables] = await Promise.all([
+      this.prisma.category.findMany({
+        where: { tenantId: tenant.id, isActive: true },
+        orderBy: { sortOrder: "asc" },
+        include: {
+          products: {
+            where: { isActive: true },
+            orderBy: { name: "asc" },
+            include: {
+              branchProducts: { where: { branchId: branch.id }, take: 1 },
+              parentProduct: {
+                select: {
+                  id: true,
+                  trackInventory: true,
+                  stock: true,
+                  branchProducts: { where: { branchId: branch.id }, take: 1 },
+                },
               },
-            },
-            comboComponents: {
-              include: {
-                componentProduct: {
-                  select: {
-                    id: true,
-                    trackInventory: true,
-                    stock: true,
-                    branchProducts: { where: { branchId: branch.id }, take: 1 },
+              comboComponents: {
+                include: {
+                  componentProduct: {
+                    select: {
+                      id: true,
+                      trackInventory: true,
+                      stock: true,
+                      branchProducts: { where: { branchId: branch.id }, take: 1 },
+                    },
                   },
                 },
               },
             },
           },
         },
-      },
-    });
+      }),
+      typeof (this.prisma as unknown as { priceRule?: { findMany: unknown } })
+        .priceRule?.findMany === "function"
+        ? this.prisma.priceRule.findMany({
+            where: {
+              tenantId: tenant.id,
+              isActive: true,
+              OR: [{ branchId: null }, { branchId: branch.id }],
+            },
+          })
+        : Promise.resolve([] as EvaluablePriceRule[]),
+      this.prisma.table.findMany({
+        where: { tenantId: tenant.id, branchId: branch.id, isActive: true },
+        orderBy: { number: "asc" },
+        select: { number: true, name: true, zone: true },
+      }),
+    ]);
 
+    const now = new Date();
     const formattedCategories = categories
       .map((cat) => {
         const items = cat.products
@@ -72,7 +122,13 @@ export class PublicMenuService {
           })
           .map((p) => {
             const bp = p.branchProducts[0];
-            const effectivePrice = bp?.priceCopOverride ?? p.priceCop;
+            const basePrice = bp?.priceCopOverride ?? p.priceCop;
+            const pricing = resolveEffectivePriceCop(
+              basePrice,
+              { id: p.id, categoryId: p.categoryId },
+              activeRules,
+              now,
+            );
 
             let isAvailable = true;
             if (p.isCombo && p.comboComponents.length > 0) {
@@ -104,7 +160,9 @@ export class PublicMenuService {
             return {
               id: p.id,
               name: p.name,
-              priceCop: effectivePrice,
+              priceCop: pricing.priceCop,
+              regularPriceCop: pricing.regularPriceCop,
+              promoLabel: pricing.appliedRuleName,
               isAvailable,
               isCombo: p.isCombo,
               isPortion: p.isPortion,
@@ -129,7 +187,81 @@ export class PublicMenuService {
         address: branch.address,
         phone: branch.phone,
       },
+      tables,
       categories: formattedCategories,
+    };
+  }
+
+  async createTableCall(
+    tenantSlug: string,
+    branchCode: string,
+    dto: CreatePublicTableCallDto,
+  ) {
+    const { tenant, branch } = await this.resolveTenantAndBranch(
+      tenantSlug,
+      branchCode,
+    );
+
+    const table = await this.prisma.table.findFirst({
+      where: {
+        tenantId: tenant.id,
+        branchId: branch.id,
+        number: dto.tableNumber,
+        isActive: true,
+      },
+      select: { id: true, name: true, number: true },
+    });
+    if (!table) {
+      throw new BadRequestException(
+        `No encontramos la mesa #${dto.tableNumber} en esta sede`,
+      );
+    }
+
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+    const recentDuplicate = await this.prisma.tableCall.findFirst({
+      where: {
+        tenantId: tenant.id,
+        branchId: branch.id,
+        tableId: table.id,
+        kind: dto.kind,
+        status: "PENDING",
+        createdAt: { gte: twoMinutesAgo },
+      },
+    });
+    if (recentDuplicate) {
+      return {
+        id: recentDuplicate.id,
+        deduplicated: true,
+        message: "Tu solicitud ya fue enviada al equipo. En un momento te atendemos.",
+      };
+    }
+
+    const created = await this.prisma.tableCall.create({
+      data: {
+        tenantId: tenant.id,
+        branchId: branch.id,
+        tableId: table.id,
+        tableName: table.name,
+        kind: dto.kind,
+        note: dto.note?.trim() || null,
+        status: "PENDING",
+      },
+    });
+
+    this.realtime.emitToBranch(tenant.id, branch.id, SOCKET_EVENTS.TABLE_CALL_CREATED, {
+      id: created.id,
+      tableId: created.tableId,
+      tableName: created.tableName,
+      kind: created.kind,
+      label: KIND_LABELS[created.kind] ?? "Atención en mesa",
+      note: created.note,
+      createdAt: created.createdAt,
+    });
+
+    return {
+      id: created.id,
+      deduplicated: false,
+      message: `${KIND_LABELS[created.kind] ?? "Aviso"} enviado para ${table.name}`,
     };
   }
 }

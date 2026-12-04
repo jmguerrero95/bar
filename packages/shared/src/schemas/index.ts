@@ -19,3 +19,4 @@ export * from "./telegram";
 export * from "./sync";
 export * from "./events";
 export * from "./reservations";
+export * from "./operations";

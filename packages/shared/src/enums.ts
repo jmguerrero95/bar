@@ -120,6 +120,39 @@ export const ReservationStatusValues = [
 export const ReservationStatusSchema = z.enum(ReservationStatusValues);
 export type ReservationStatus = z.infer<typeof ReservationStatusSchema>;
 
+export const PriceRuleScopeValues = ["ALL", "CATEGORY", "PRODUCT"] as const;
+export const PriceRuleScopeSchema = z.enum(PriceRuleScopeValues);
+export type PriceRuleScope = z.infer<typeof PriceRuleScopeSchema>;
+
+export const PriceRuleModeValues = [
+  "PERCENT_DISCOUNT",
+  "FIXED_PRICE",
+  "FIXED_SURCHARGE",
+] as const;
+export const PriceRuleModeSchema = z.enum(PriceRuleModeValues);
+export type PriceRuleMode = z.infer<typeof PriceRuleModeSchema>;
+
+export const BottleKeepStatusValues = [
+  "STORED",
+  "RETRIEVED",
+  "EXPIRED",
+  "DISCARDED",
+] as const;
+export const BottleKeepStatusSchema = z.enum(BottleKeepStatusValues);
+export type BottleKeepStatus = z.infer<typeof BottleKeepStatusSchema>;
+
+export const TableCallKindValues = ["WAITER", "BILL", "ICE_GLASSES"] as const;
+export const TableCallKindSchema = z.enum(TableCallKindValues);
+export type TableCallKind = z.infer<typeof TableCallKindSchema>;
+
+export const TableCallStatusValues = [
+  "PENDING",
+  "ACKNOWLEDGED",
+  "RESOLVED",
+] as const;
+export const TableCallStatusSchema = z.enum(TableCallStatusValues);
+export type TableCallStatus = z.infer<typeof TableCallStatusSchema>;
+
 export const AuditActionValues = [
   "USER_CREATED",
   "USER_UPDATED",
@@ -160,6 +193,14 @@ export const AuditActionValues = [
   "RESERVATION_CREATED",
   "RESERVATION_UPDATED",
   "RESERVATION_CHECKED_IN",
+  "STOCK_TRANSFERRED",
+  "PRICE_RULE_CREATED",
+  "PRICE_RULE_UPDATED",
+  "TIP_CONFIG_UPDATED",
+  "BOTTLE_KEEP_STORED",
+  "BOTTLE_KEEP_RETRIEVED",
+  "BOTTLE_KEEP_UPDATED",
+  "TABLE_CALL_RESOLVED",
 ] as const;
 export const AuditActionSchema = z.enum(AuditActionValues);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
@@ -309,4 +350,35 @@ export const ReservationStatus = {
   SEATED: "SEATED",
   NO_SHOW: "NO_SHOW",
   CANCELLED: "CANCELLED",
+} as const;
+
+export const PriceRuleScope = {
+  ALL: "ALL",
+  CATEGORY: "CATEGORY",
+  PRODUCT: "PRODUCT",
+} as const;
+
+export const PriceRuleMode = {
+  PERCENT_DISCOUNT: "PERCENT_DISCOUNT",
+  FIXED_PRICE: "FIXED_PRICE",
+  FIXED_SURCHARGE: "FIXED_SURCHARGE",
+} as const;
+
+export const BottleKeepStatus = {
+  STORED: "STORED",
+  RETRIEVED: "RETRIEVED",
+  EXPIRED: "EXPIRED",
+  DISCARDED: "DISCARDED",
+} as const;
+
+export const TableCallKind = {
+  WAITER: "WAITER",
+  BILL: "BILL",
+  ICE_GLASSES: "ICE_GLASSES",
+} as const;
+
+export const TableCallStatus = {
+  PENDING: "PENDING",
+  ACKNOWLEDGED: "ACKNOWLEDGED",
+  RESOLVED: "RESOLVED",
 } as const;

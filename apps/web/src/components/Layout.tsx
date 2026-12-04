@@ -36,7 +36,10 @@ import {
   CheckCircle2,
   CalendarDays,
   BookmarkCheck,
+  Archive,
+  BellRing,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   discardFailedMutation,
   listFailedMutations,
@@ -66,6 +69,7 @@ const NAV: Record<string, NavItem[]> = {
     { label: "Mesas", to: "/", icon: Wine },
     { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
     { label: "Eventos", to: "/events", icon: CalendarDays },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
@@ -78,14 +82,19 @@ const NAV: Record<string, NavItem[]> = {
     { label: "Mesas", to: "/", icon: Wine },
     { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
     { label: "Eventos", to: "/events", icon: CalendarDays },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive },
     { label: "Taquilla", to: "/box-office", icon: Ticket, feature: "nightclub" },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
   WAITER: [
     { label: "Mesas", to: "/", icon: Wine },
     { label: "Reservas", to: "/reservations", icon: BookmarkCheck },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive },
   ],
-  BARTENDER: [{ label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" }],
+  BARTENDER: [
+    { label: "KDS", to: "/kds", icon: ChefHat, feature: "kds" },
+    { label: "Botellas", to: "/bottle-keep", icon: Archive },
+  ],
 };
 
 export default function Layout() {
@@ -108,6 +117,9 @@ export default function Layout() {
   const { theme, highContrast, toggle, toggleHighContrast } = useTheme();
   const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const [kdsBanner, setKdsBanner] = useState<{ tableName: string; roundNumber?: number } | null>(null);
+  const [tableCalls, setTableCalls] = useState<
+    { id: string; tableName: string; kind: string; note?: string | null }[]
+  >([]);
   const navigate = useNavigate();
   const location = useLocation();
   const items = useMemo(() => {
@@ -160,6 +172,16 @@ export default function Layout() {
         /* ignore */
       }
     }
+    if (canTables) {
+      try {
+        const tc = await api.get("/table-calls");
+        setTableCalls(
+          (tc.data ?? []) as { id: string; tableName: string; kind: string; note?: string | null }[],
+        );
+      } catch {
+        /* ignore */
+      }
+    }
   }, [user?.role, kdsEnabled]);
 
   useEffect(() => {
@@ -183,6 +205,28 @@ export default function Layout() {
     }
   });
   useSocketEvent("reconnect", () => fetchCounts());
+  useSocketEvent("table:call_created", (payload) => {
+    void fetchCounts();
+    if (user?.role === "BARTENDER") return;
+    const p = payload as { tableName?: string; label?: string } | null;
+    if (p?.tableName) {
+      triggerHaptic("kdsReady");
+      toast.info(`${p.tableName}: ${p.label ?? "Solicita atención"}`, {
+        duration: 6000,
+      });
+    }
+  });
+  useSocketEvent("table:call_resolved", () => void fetchCounts());
+
+  async function resolveTableCall(id: string) {
+    try {
+      await api.patch(`/table-calls/${id}/resolve`, {});
+      triggerHaptic("tap");
+      setTableCalls((prev) => prev.filter((c) => c.id !== id));
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     if (!kdsBanner) return;
@@ -493,6 +537,40 @@ export default function Layout() {
       </div>
 
       <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-6">
+        {tableCalls.length > 0 && (
+          <div className="no-print mb-3 space-y-2">
+            {tableCalls.slice(0, 3).map((tc) => {
+              const kindText =
+                tc.kind === "BILL"
+                  ? "Pide la cuenta"
+                  : tc.kind === "ICE_GLASSES"
+                    ? "Pide hielo / vasos"
+                    : "Llama al mesero";
+              return (
+                <div
+                  key={tc.id}
+                  role="alert"
+                  className="rounded-xl px-4 py-2.5 bg-amber-500 text-slate-950 font-bold flex items-center justify-between gap-3 shadow-md"
+                >
+                  <div className="flex items-center gap-2 text-xs sm:text-sm">
+                    <BellRing className="w-4 h-4 shrink-0 animate-bounce" />
+                    <span>
+                      {tc.tableName} · {kindText}
+                      {tc.note ? ` (${tc.note})` : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void resolveTableCall(tc.id)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-950 text-amber-400 text-xs font-semibold shrink-0"
+                  >
+                    Atendido
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {kdsBanner && (
           <div
             role="alert"

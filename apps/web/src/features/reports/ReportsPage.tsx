@@ -31,6 +31,7 @@ import { Badge } from "../../components/ui/Badge";
 import { PageLoader } from "../../components/ui/Skeleton";
 import { PurchasesTab } from "./components/PurchasesTab";
 import { PromotersReportTab } from "./components/PromotersReportTab";
+import { TipsSettlementTab } from "./components/TipsSettlementTab";
 
 type Preset = "today" | "yesterday" | "7d" | "month" | "lastMonth" | "custom";
 type ReportSubTab = "products" | "staff" | "tips" | "purchases" | "promoters";
@@ -776,38 +777,7 @@ export default function ReportsPage() {
         )}
 
         {subTab === "tips" && (
-          <div className="space-y-3">
-            <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3 flex items-center justify-between">
-              <span className="text-sm font-medium">Total propinas del periodo</span>
-              <span className="text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                {formatCop(kpis?.tipsCop ?? 0)}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-xs uppercase text-zinc-500 dark:text-zinc-400 border-b border-slate-200 dark:border-slate-800">
-                    <th className="text-left py-2 pr-2">Integrante</th>
-                    <th className="text-right py-2 px-2">Comandas</th>
-                    <th className="text-right py-2 pl-2">Propinas recaudadas</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {staff
-                    .filter((s) => s.tipsCop > 0 || s.ordersCount > 0)
-                    .map((s) => (
-                      <tr key={s.userId} className="border-t border-slate-100 dark:border-slate-800">
-                        <td className="py-2 pr-2 font-medium">{s.name}</td>
-                        <td className="py-2 px-2 text-right tabular-nums">{s.ordersCount}</td>
-                        <td className="py-2 pl-2 text-right font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                          {formatCop(s.tipsCop)}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <TipsSettlementTab from={from} to={to} />
         )}
 
         {subTab === "purchases" && <PurchasesTab branchId={branchFilter} />}

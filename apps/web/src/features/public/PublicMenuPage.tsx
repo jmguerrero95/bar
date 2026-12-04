@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   Beer,
+  BellRing,
+  CheckCircle2,
   Flame,
   MapPin,
+  Receipt,
   Search,
   Sparkles,
   Utensils,
@@ -17,10 +20,18 @@ interface PublicProduct {
   id: string;
   name: string;
   priceCop: number;
+  regularPriceCop?: number;
+  promoLabel?: string | null;
   isAvailable: boolean;
   isCombo: boolean;
   isPortion: boolean;
   presentation: string;
+}
+
+interface PublicTable {
+  number: number;
+  name: string;
+  zone: string;
 }
 
 interface PublicCategory {
@@ -38,6 +49,7 @@ interface PublicMenuResponse {
     address: string | null;
     phone: string | null;
   };
+  tables?: PublicTable[];
   categories: PublicCategory[];
 }
 
@@ -77,6 +89,48 @@ export default function PublicMenuPage() {
   const [error, setError] = useState<string | null>(null);
   const [activeCat, setActiveCat] = useState<string>("ALL");
   const [search, setSearch] = useState("");
+  const [selectedTableNum, setSelectedTableNum] = useState<number | "">(
+    mesaParam && Number(mesaParam) > 0 ? Number(mesaParam) : "",
+  );
+  const [calling, setCalling] = useState(false);
+  const [callFeedback, setCallFeedback] = useState<string | null>(null);
+  const [cooldownUntil, setCooldownUntil] = useState<number>(0);
+
+  async function sendCall(kind: "WAITER" | "BILL" | "ICE_GLASSES") {
+    const tableNum = Number(selectedTableNum);
+    if (!tableNum || tableNum <= 0) {
+      setCallFeedback("Selecciona tu número de mesa primero.");
+      return;
+    }
+    if (Date.now() < cooldownUntil) {
+      setCallFeedback("Ya enviamos tu aviso. Espera un momento.");
+      return;
+    }
+    setCalling(true);
+    setCallFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/public/menu/${encodeURIComponent(tenantSlug ?? "")}/${encodeURIComponent(branchCode ?? "")}/call`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tableNumber: tableNum, kind }),
+        },
+      );
+      const data = (await res.json()) as { message?: string };
+      if (!res.ok) {
+        throw new Error(data.message || "No se pudo enviar el aviso");
+      }
+      setCallFeedback(data.message ?? "¡Aviso enviado al mesero!");
+      setCooldownUntil(Date.now() + 25_000);
+    } catch (err) {
+      setCallFeedback(
+        err instanceof Error ? err.message : "Error enviando solicitud",
+      );
+    } finally {
+      setCalling(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -274,7 +328,10 @@ export default function PublicMenuPage() {
                           <span className="text-[11px] text-slate-400">
                             {presentation}
                           </span>
-                          {isFeatured && prod.isAvailable && (
+                          {prod.promoLabel && prod.isAvailable && (
+                            <Badge tone="success">{prod.promoLabel}</Badge>
+                          )}
+                          {isFeatured && prod.isAvailable && !prod.promoLabel && (
                             <Badge tone="warning">Destacado</Badge>
                           )}
                           {!prod.isAvailable && (
@@ -284,6 +341,12 @@ export default function PublicMenuPage() {
                       </div>
                     </div>
                     <div className="text-right shrink-0">
+                      {prod.regularPriceCop != null &&
+                        prod.regularPriceCop > prod.priceCop && (
+                          <div className="text-[11px] text-slate-500 line-through tabular-nums">
+                            {formatCop(prod.regularPriceCop)}
+                          </div>
+                        )}
                       <div className="font-bold text-base tabular-nums whitespace-nowrap text-amber-400">
                         {formatCop(prod.priceCop)}
                       </div>
@@ -295,10 +358,70 @@ export default function PublicMenuPage() {
           </section>
         ))}
 
-        <footer className="pt-4 text-center text-[11px] text-slate-500">
+        <footer className="pt-4 pb-28 text-center text-[11px] text-slate-500">
           Precios en pesos colombianos (COP) · Pide directamente con tu mesero o en barra.
         </footer>
       </main>
+
+      {/* Interactive Table Call Bar */}
+      {(menu.tables?.length ?? 0) > 0 && (
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-[#020617]/95 backdrop-blur border-t border-slate-800 px-3 py-2.5">
+          <div className="max-w-2xl mx-auto space-y-2">
+            {callFeedback && (
+              <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-400">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{callFeedback}</span>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Número de mesa"
+                value={selectedTableNum}
+                onChange={(e) =>
+                  setSelectedTableNum(e.target.value ? Number(e.target.value) : "")
+                }
+                className="min-h-11 px-2.5 rounded-xl bg-[#0B1120] border border-slate-700 text-xs font-semibold text-white outline-none max-w-[130px]"
+              >
+                <option value="">Tu Mesa...</option>
+                {(menu.tables ?? []).map((t) => (
+                  <option key={t.number} value={t.number}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                disabled={calling || !selectedTableNum}
+                onClick={() => void sendCall("WAITER")}
+                className="flex-1 min-h-11 px-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-45"
+              >
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+                <span>Mesero</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={calling || !selectedTableNum}
+                onClick={() => void sendCall("BILL")}
+                className="flex-1 min-h-11 px-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 disabled:opacity-45"
+              >
+                <Receipt className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span>Cuenta</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={calling || !selectedTableNum}
+                onClick={() => void sendCall("ICE_GLASSES")}
+                className="min-h-11 px-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1 disabled:opacity-45"
+              >
+                <span>Hielo</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

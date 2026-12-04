@@ -4,9 +4,14 @@ import { PrismaService } from "../../core/prisma/prisma.service";
 import {
   lockOrderRow,
   lockOrdersOrdered,
+  lockStationStockRow,
   lockTableRow,
   lockTablesOrdered,
 } from "../../core/prisma/tx-lock.util";
+import {
+  resolveEffectivePriceCop,
+  type EvaluablePriceRule,
+} from "../../core/utils/price-rule.util";
 import {
   PRODUCT_INVENTORY_INCLUDE,
   applyInventoryDeltaForSale,
@@ -394,7 +399,7 @@ export class OrdersService {
       });
       nextRound = (agg._max.roundNumber ?? 0) + 1;
 
-      const [fetchedProducts, branchStations] = await Promise.all([
+      const [fetchedProducts, branchStations, activeRules] = await Promise.all([
         tx.product.findMany({
           where: { tenantId, id: { in: dto.items.map((i) => i.productId) } },
           include: {
@@ -406,7 +411,18 @@ export class OrdersService {
           where: { tenantId, branchId, isActive: true },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
         }),
+        typeof (tx as unknown as { priceRule?: { findMany: unknown } }).priceRule
+          ?.findMany === "function"
+          ? tx.priceRule.findMany({
+              where: {
+                tenantId,
+                isActive: true,
+                OR: [{ branchId: null }, { branchId }],
+              },
+            })
+          : Promise.resolve([] as EvaluablePriceRule[]),
       ]);
+      const ruleNow = new Date();
 
       const productMap = new Map(fetchedProducts.map((p) => [p.id, p]));
       const stationByKey = new Map(branchStations.map((s) => [s.key, s]));
@@ -433,7 +449,13 @@ export class OrdersService {
           fallbackStation;
 
         const qty = input.quantity ?? 1;
-        const unitPriceCop = bp?.priceCopOverride ?? product.priceCop;
+        const baseUnitPriceCop = bp?.priceCopOverride ?? product.priceCop;
+        const unitPriceCop = resolveEffectivePriceCop(
+          baseUnitPriceCop,
+          { id: product.id, categoryId: product.categoryId },
+          activeRules,
+          ruleNow,
+        ).priceCop;
         const unitCostCop = resolveProductUnitCostCop(product);
         const totalPriceCop = qty * unitPriceCop;
         const item = await tx.orderItem.create({
@@ -468,14 +490,48 @@ export class OrdersService {
           roundNumber: nextRound,
         });
 
-        await applyInventoryDeltaForSale(
-          tx,
-          tenantId,
-          branchId,
-          product,
-          qty,
-          resolvedStation?.id ?? null,
-        );
+        let remainingWarehouseQty = qty;
+        if (
+          !product.isCombo &&
+          !product.isPortion &&
+          product.trackInventory &&
+          resolvedStation?.id &&
+          typeof (tx as unknown as { stationStock?: { findUnique: unknown } })
+            .stationStock?.findUnique === "function"
+        ) {
+          // EN: Bar-first inventory deduction: consume transferred stock at the assigned bar station
+          //     before drawing any remainder from central BranchProduct warehouse stock.
+          // ES: Descuento prioritario por barra: descuenta primero el stock trasladado a esa barra
+          //     y solo toma el remanente de bodega central (BranchProduct) si hace falta.
+          await lockStationStockRow(tx, resolvedStation.id, product.id);
+          const barStock = await tx.stationStock.findUnique({
+            where: {
+              stationId_productId: {
+                stationId: resolvedStation.id,
+                productId: product.id,
+              },
+            },
+          });
+          if (barStock && barStock.stock > 0) {
+            const fromBar = Math.min(barStock.stock, qty);
+            await tx.stationStock.update({
+              where: { id: barStock.id },
+              data: { stock: { decrement: fromBar } },
+            });
+            remainingWarehouseQty = qty - fromBar;
+          }
+        }
+
+        if (remainingWarehouseQty > 0) {
+          await applyInventoryDeltaForSale(
+            tx,
+            tenantId,
+            branchId,
+            product,
+            remainingWarehouseQty,
+            resolvedStation?.id ?? null,
+          );
+        }
       }
 
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });

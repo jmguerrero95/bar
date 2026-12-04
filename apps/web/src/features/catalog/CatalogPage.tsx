@@ -24,6 +24,8 @@ import type { Category, Product, StationOption } from "./components/types";
 import { CategoryModalForm } from "./components/CategoryModalForm";
 import { ProductModalForm } from "./components/ProductModalForm";
 import { StockQuickModal } from "./components/StockQuickModal";
+import { BarTransfersTab } from "./components/BarTransfersTab";
+import { PriceRulesTab } from "./components/PriceRulesTab";
 import { PurchasesTab } from "../reports/components/PurchasesTab";
 
 export default function CatalogPage() {
@@ -44,7 +46,9 @@ export default function CatalogPage() {
   const [showProductModal, setShowProductModal] = useState(false);
   const [newProductCat, setNewProductCat] = useState<string>("");
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
-  const [activeTab, setActiveTab] = useState<"menu" | "purchases">("menu");
+  const [activeTab, setActiveTab] = useState<
+    "menu" | "purchases" | "bars" | "happyhour"
+  >("menu");
 
   async function fetchCatalog() {
     try {
@@ -188,36 +192,68 @@ export default function CatalogPage() {
         )}
       </div>
 
-      {inventoryEnabled && (
-        <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl w-fit">
-          <button
-            type="button"
-            onClick={() => setActiveTab("menu")}
-            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-              activeTab === "menu"
-                ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-                : "text-zinc-600 dark:text-zinc-400"
-            }`}
-          >
-            Menú y Stock ({totalProducts})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("purchases")}
-            className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
-              activeTab === "purchases"
-                ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-                : "text-zinc-600 dark:text-zinc-400"
-            }`}
-          >
-            Compras a Proveedor
-          </button>
-        </div>
-      )}
+      <div className="flex flex-wrap gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveTab("menu")}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+            activeTab === "menu"
+              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+              : "text-zinc-600 dark:text-zinc-400"
+          }`}
+        >
+          Menú y Stock ({totalProducts})
+        </button>
+        {inventoryEnabled && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveTab("bars")}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                activeTab === "bars"
+                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                  : "text-zinc-600 dark:text-zinc-400"
+              }`}
+            >
+              Barras y Bodega
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("purchases")}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                activeTab === "purchases"
+                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+                  : "text-zinc-600 dark:text-zinc-400"
+              }`}
+            >
+              Compras a Proveedor
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => setActiveTab("happyhour")}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+            activeTab === "happyhour"
+              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+              : "text-zinc-600 dark:text-zinc-400"
+          }`}
+        >
+          Happy Hour / Precios
+        </button>
+      </div>
 
       {inventoryEnabled && activeTab === "purchases" ? (
         <Card className="p-4">
           <PurchasesTab branchId={activeBranchId ?? undefined} />
+        </Card>
+      ) : inventoryEnabled && activeTab === "bars" ? (
+        <Card className="p-4">
+          <BarTransfersTab />
+        </Card>
+      ) : activeTab === "happyhour" ? (
+        <Card className="p-4">
+          <PriceRulesTab categories={categories} />
         </Card>
       ) : (
         <>

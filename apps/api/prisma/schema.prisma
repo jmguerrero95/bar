@@ -150,6 +150,37 @@ enum ReservationStatus {
   CANCELLED
 }
 
+enum PriceRuleScope {
+  ALL
+  CATEGORY
+  PRODUCT
+}
+
+enum PriceRuleMode {
+  PERCENT_DISCOUNT
+  FIXED_PRICE
+  FIXED_SURCHARGE
+}
+
+enum BottleKeepStatus {
+  STORED
+  RETRIEVED
+  EXPIRED
+  DISCARDED
+}
+
+enum TableCallKind {
+  WAITER
+  BILL
+  ICE_GLASSES
+}
+
+enum TableCallStatus {
+  PENDING
+  ACKNOWLEDGED
+  RESOLVED
+}
+
 // ==========================================
 // CORE: TENANTS, BRANCHES & USERS
 // ==========================================
@@ -231,6 +262,11 @@ model Tenant {
   eventExpenses     EventExpense[]
   eventTicketTiers  EventTicketTier[]
   tableReservations TableReservation[]
+  stationStocks     StationStock[]
+  stockTransfers    StockTransfer[]
+  priceRules        PriceRule[]
+  bottleKeeps       BottleKeep[]
+  tableCalls        TableCall[]
 
   @@map("tenants")
 }
@@ -278,6 +314,13 @@ model Branch {
   maxCapacity      Int @default(0)
   currentOccupancy Int @default(0)
 
+  // V4.5: Tip Pool Distribution Settings per Branch
+  tipPoolEnabled  Boolean @default(false)
+  tipWaiterPct    Int     @default(70)
+  tipBartenderPct Int     @default(20)
+  tipCashierPct   Int     @default(10)
+  tipHousePct     Int     @default(0)
+
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -309,6 +352,11 @@ model Branch {
   eventExpenses     EventExpense[]
   eventTicketTiers  EventTicketTier[]
   tableReservations TableReservation[]
+  stationStocks     StationStock[]
+  stockTransfers    StockTransfer[]
+  priceRules        PriceRule[]
+  bottleKeeps       BottleKeep[]
+  tableCalls        TableCall[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -349,6 +397,10 @@ model User {
   managedTalent         TalentBooking[]    @relation("TalentManager")
   recordedEventExpenses EventExpense[]     @relation("EventExpenseRecordedBy")
   createdReservations   TableReservation[] @relation("ReservationCreatedBy")
+  stockTransfers        StockTransfer[]
+  storedBottles         BottleKeep[]       @relation("BottleStoredBy")
+  retrievedBottles      BottleKeep[]       @relation("BottleRetrievedBy")
+  acknowledgedCalls     TableCall[]        @relation("TableCallAckBy")
 
   @@unique([tenantId, username])
   @@index([tenantId])
@@ -384,8 +436,9 @@ model Category {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  products Product[]
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products   Product[]
+  priceRules PriceRule[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -423,6 +476,10 @@ model Product {
   orderItems        OrderItem[]
   purchaseItems     PurchaseItem[]
   shiftBottleCounts ShiftBottleCount[]
+  stationStocks     StationStock[]
+  stockTransfers    StockTransfer[]
+  priceRules        PriceRule[]
+  bottleKeeps       BottleKeep[]
 
   @@index([tenantId])
   @@index([tenantId, categoryId])
@@ -508,6 +565,9 @@ model Station {
   orderItems     OrderItem[]
   printers       Printer[]
   zones          Zone[]
+  stationStocks  StationStock[]
+  transfersFrom  StockTransfer[] @relation("TransferFromStation")
+  transfersTo    StockTransfer[] @relation("TransferToStation")
 
   @@unique([branchId, key])
   @@index([tenantId, branchId])
@@ -654,6 +714,7 @@ model Table {
   tableGroup   TableGroup?        @relation(fields: [tableGroupId], references: [id], onDelete: SetNull)
   orders       Order[]
   reservations TableReservation[]
+  tableCalls   TableCall[]
 
   @@unique([branchId, number])
   @@index([tenantId])
@@ -716,6 +777,7 @@ model Order {
   payments         Payment[]
   voidLogs         VoidLog[]
   coverRedemptions CoverRedemption[]
+  bottleKeeps      BottleKeep[]
 
   @@unique([tenantId, branchId, clientUuid])
   @@index([tenantId])
@@ -1256,4 +1318,135 @@ model TableReservation {
   @@index([tenantId, branchId, status])
   @@index([tenantId, branchId, eventId])
   @@map("table_reservations")
+}
+
+// ==========================================
+// V4.5: BARS STOCK TRANSFERS, HAPPY HOUR, BOTTLE KEEP & INTERACTIVE QR
+// ==========================================
+
+model StationStock {
+  id        String   @id @default(uuid())
+  tenantId  String
+  branchId  String
+  stationId String
+  productId String
+  stock     Int      @default(0)
+  minStock  Int      @default(2)
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([stationId, productId])
+  @@index([tenantId, branchId])
+  @@map("station_stocks")
+}
+
+model StockTransfer {
+  id            String   @id @default(uuid())
+  tenantId      String
+  branchId      String
+  fromStationId String? // Null = Bodega Central
+  toStationId   String? // Null = Bodega Central
+  productId     String
+  quantity      Int
+  notes         String?
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  fromStation Station? @relation("TransferFromStation", fields: [fromStationId], references: [id], onDelete: SetNull)
+  toStation   Station? @relation("TransferToStation", fields: [toStationId], references: [id], onDelete: SetNull)
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, branchId, createdAt])
+  @@map("stock_transfers")
+}
+
+model PriceRule {
+  id         String         @id @default(uuid())
+  tenantId   String
+  branchId   String? // Null = applies across all branches
+  name       String
+  scope      PriceRuleScope @default(CATEGORY)
+  categoryId String?
+  productId  String?
+  mode       PriceRuleMode  @default(PERCENT_DISCOUNT)
+  value      Int
+  daysOfWeek Int[]          @default([])
+  startTime  String // "HH:mm" in America/Bogota
+  endTime    String // "HH:mm" in America/Bogota
+  priority   Int            @default(0)
+  isActive   Boolean        @default(true)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch?   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive])
+  @@index([tenantId, branchId, isActive])
+  @@map("price_rules")
+}
+
+model BottleKeep {
+  id            String           @id @default(uuid())
+  tenantId      String
+  branchId      String
+  code          String
+  customerName  String
+  customerPhone String
+  customerDoc   String?
+  productId     String
+  orderId       String?
+  remainingPct  Int              @default(50)
+  remainingDesc String?
+  status        BottleKeepStatus @default(STORED)
+  storedById    String
+  retrievedById String?
+  expiresAt     DateTime
+  storedAt      DateTime         @default(now())
+  retrievedAt   DateTime?
+  notes         String?
+  updatedAt     DateTime         @updatedAt
+
+  tenant      Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  order       Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  storedBy    User    @relation("BottleStoredBy", fields: [storedById], references: [id], onDelete: Restrict)
+  retrievedBy User?   @relation("BottleRetrievedBy", fields: [retrievedById], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, code])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, branchId, customerPhone])
+  @@map("bottle_keeps")
+}
+
+model TableCall {
+  id               String          @id @default(uuid())
+  tenantId         String
+  branchId         String
+  tableId          String
+  tableName        String
+  kind             TableCallKind   @default(WAITER)
+  note             String?
+  status           TableCallStatus @default(PENDING)
+  acknowledgedById String?
+  createdAt        DateTime        @default(now())
+  resolvedAt       DateTime?
+
+  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch         Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table          Table  @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  acknowledgedBy User?  @relation("TableCallAckBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId, status, createdAt])
+  @@map("table_calls")
 }

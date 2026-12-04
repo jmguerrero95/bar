@@ -29,6 +29,7 @@ import { TelegramModule } from "./core/telegram/telegram.module";
 import { SyncModule } from "./core/sync/sync.module";
 import { EventsModule } from "./modules/events/events.module";
 import { ReservationsModule } from "./modules/reservations/reservations.module";
+import { OperationsModule } from "./modules/operations/operations.module";
 import { HealthController } from "./health/health.controller";
 
 @Module({
@@ -61,6 +62,7 @@ import { HealthController } from "./health/health.controller";
     HqModule,
     EventsModule,
     ReservationsModule,
+    OperationsModule,
     PlatformModule,
   ],
   controllers: [HealthController],
