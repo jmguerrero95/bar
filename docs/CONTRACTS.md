@@ -1,4 +1,4 @@
-# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v2.5.0)
+# CONTRACTS.md - API REST & Socket.io Contracts (Bar/Tomadero v3.0.0)
 
 All shared Zod schemas, TypeScript types, enums, and Socket.io event name constants live in `packages/shared` (`@app/shared`) and are imported by both `apps/api` and `apps/web`.
 
@@ -184,6 +184,14 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `GET` | `/api/reports/promoters` | `OWNER` | `?from=&to=&branchId=` | Returns per-promoter cover + VIP sales & calculated dual commissions. |
 | `GET` | `/api/public/menu/:tenantSlug/:branchCode` | Public (rate-limited) | — | Returns public active categories & products (no costs/stock exposed). |
 
+### 2.18. Offline Sync & Telegram Bot Alerts (`src/core/sync`, `src/core/telegram`) — v3.0.0
+| Method | Endpoint | Roles | Body / Query | Response / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/sync/batch` | `OWNER`, `CASHIER`, `WAITER` | `SyncBatchSchema` | Processes ordered offline mutations (`CREATE_ORDER`, `ADD_ITEMS`, `CANCEL_ORDER`, `RECORD_PAYMENT`) idempotently by `clientUuid`/`idempotencyKey`. Returns `{ processed, mappings, errors }`. |
+| `GET` | `/api/telegram/config` | `OWNER` | — | Returns Telegram Bot scope, masked token, chatId, alert toggles & thresholds. |
+| `PATCH` | `/api/telegram/config` | `OWNER` | `UpdateTelegramConfigSchema` | Encrypts Bot Token (AES-256-GCM) and updates Tenant/Branch alert settings; emits `telegram:status`. |
+| `POST` | `/api/telegram/test` | `OWNER` | `TestTelegramMessageSchema` | Sends diagnostic HTML message to Telegram with 4s timeout. |
+
 ---
 
 ## 3. Socket.io Real-Time Contracts
@@ -210,11 +218,12 @@ All shared Zod schemas, TypeScript types, enums, and Socket.io event name consta
 | `hq:alert` | Server $\rightarrow$ Client (HQ) | `{ type, branchId, ... }` | Void created, negative shift shortage, or `BOTTLE_SHORTAGE`. |
 | `dian:updated` | Server $\rightarrow$ Client (Branch) | `{ orderId, dianStatus, dianNumber, dianCude, dianQrCode, dianError }` | Asynchronous MATIAS DIAN issuance completes, retries, or fails. |
 | `cover:updated` | Server $\rightarrow$ Client (Branch) | `{ action, code?, count?, remainingBalanceCop?, status? }` | Cover tickets emitted in Taquilla or redeemed at order payment. |
+| `telegram:status` | Server $\rightarrow$ Client (Branch) | `{ enabled }` | Telegram bot alert configuration updated. |
 
 ---
 
 ## 4. `packages/shared` Mandatory Exports
 1. **Enums & Zod Schemas:** `UserRole`, `TableStatus`, `OrderType`, `OrderStatus`, `OrderItemStatus`, `PaymentMethod`, `CashShiftStatus`, `CashMovementType`, `TenantStatus`, `PlanType`, `PrinterType`, `PrinterRole`, `PrintJobKind`, `PrintJobStatus`, `DianEnvironment`, `DianStatus`, `DianTaxType`, `CustomerDocType`, `CoverStatus`.
-2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `covers`, `customers`, `dian`, `orders`, `payments`, `platform`, `printers`, `promoters`, `purchases`, `reports`, `shifts`, `tables`, `users`.
+2. **Zod Request Schemas & DTOs:** `auth`, `branches`, `catalog`, `covers`, `customers`, `dian`, `orders`, `payments`, `platform`, `printers`, `promoters`, `purchases`, `reports`, `shifts`, `sync`, `tables`, `telegram`, `users`.
 3. **Socket Constants:** `SOCKET_EVENTS` and `SocketEventName`.
 4. **Utilities & DTO Interfaces:** `formatCop(amount: number): string`, `KdsItemDto`, `TableSummaryDto`.

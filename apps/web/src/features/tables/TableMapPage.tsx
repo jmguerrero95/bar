@@ -1,8 +1,26 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../lib/auth";
+import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { TABLE_STATUS_LABELS } from "../../lib/labels";
 import { formatCop, formatElapsed, formatItemsCount } from "../../lib/utils";
+import {
+  idbGet,
+  idbGetAll,
+  idbPut,
+  type CachedTablesRecord,
+  type OfflineOrderEnvelope,
+  type OfflineOrderSummaryRecord,
+  type OfflineTableRecord,
+} from "../../lib/offline/offlineDb";
+import {
+  enqueueOfflineMutation,
+  generateClientUuid,
+  isBrowserOnline,
+  isNetworkError,
+  OFFLINE_SYNCED_EVENT,
+} from "../../lib/offline/offlineSync";
 import { Plus, Clock, Users, AlertTriangle, ChevronRight, Crown } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -27,6 +45,7 @@ interface Table {
   capacity: number;
   isVip?: boolean;
   minConsumptionCop?: number;
+  depositCop?: number;
   orderMinConsumptionCop?: number;
   netConsumptionCop?: number;
 }
@@ -45,6 +64,8 @@ const STATUS_BADGE: Record<string, "success" | "warning" | "info"> = {
 
 export default function TableMapPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { activeBranchId } = useBranch();
   const [tables, setTables] = useState<Table[]>([]);
   const [openOrders, setOpenOrders] = useState<{ id: string; type: string; status: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number; openedAt: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,23 +73,98 @@ export default function TableMapPage() {
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [tick, setTick] = useState(0);
 
+  const applyOfflineOverlay = useCallback(
+    async (
+      branchKey: string,
+      baseTables: OfflineTableRecord[],
+      baseOrders: OfflineOrderSummaryRecord[],
+    ) => {
+      const envs = await idbGetAll<OfflineOrderEnvelope>("offline_orders");
+      const branchEnvs = envs.filter(
+        (e) => e.branchId === branchKey && e.id.startsWith("offline:") && e.order.status === "OPEN",
+      );
+      const mergedTables = baseTables.map((t) => {
+        const off = branchEnvs.find((e) => e.order.tableId === t.id);
+        if (!off) return t;
+        const activeItems = (off.order.items ?? []).filter((i) => i.status !== "VOIDED");
+        return {
+          ...t,
+          status: "OCCUPIED" as const,
+          orderId: off.order.id,
+          openedAt: off.order.openedAt,
+          totalCop: off.order.totalCop,
+          paidCop: off.order.paidCop,
+          waiterName: off.order.waiter?.name ?? t.waiterName,
+          itemsCount: activeItems.reduce((s, i) => s + i.quantity, 0),
+        };
+      });
+      const offlineQuick = branchEnvs
+        .filter((e) => e.order.type === "QUICK_BAR")
+        .map((e) => ({
+          id: e.order.id,
+          type: "QUICK_BAR",
+          status: e.order.status,
+          orderNumber: e.order.orderNumber,
+          tableName: null,
+          totalCop: e.order.totalCop,
+          paidCop: e.order.paidCop,
+          openedAt: e.order.openedAt,
+        }));
+      return {
+        tables: mergedTables,
+        openOrders: [...baseOrders, ...offlineQuick],
+      };
+    },
+    [],
+  );
+
   const fetchTables = useCallback(async () => {
+    const branchKey = activeBranchId ?? "default";
     try {
+      if (!isBrowserOnline()) {
+        throw new Error("Error de red");
+      }
       const [tablesRes, ordersRes] = await Promise.all([
         api.get("/tables"),
         api.get("/orders/open"),
       ]);
-      setTables(tablesRes.data);
-      setOpenOrders(ordersRes.data);
-    } catch {
-      /* ignore */
+      const baseTables = tablesRes.data as OfflineTableRecord[];
+      const baseOrders = ordersRes.data as OfflineOrderSummaryRecord[];
+      await idbPut<CachedTablesRecord>("cached_tables", {
+        branchId: branchKey,
+        tables: baseTables,
+        openOrders: baseOrders,
+        updatedAt: new Date().toISOString(),
+      });
+      const overlaid = await applyOfflineOverlay(branchKey, baseTables, baseOrders);
+      setTables(overlaid.tables);
+      setOpenOrders(overlaid.openOrders);
+    } catch (e) {
+      if (isNetworkError(e)) {
+        const cached = await idbGet<CachedTablesRecord>("cached_tables", branchKey);
+        if (cached) {
+          const overlaid = await applyOfflineOverlay(
+            branchKey,
+            cached.tables,
+            cached.openOrders,
+          );
+          setTables(overlaid.tables);
+          setOpenOrders(overlaid.openOrders);
+        }
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeBranchId, applyOfflineOverlay]);
 
   useEffect(() => {
-    fetchTables();
+    void fetchTables();
+  }, [fetchTables]);
+
+  useEffect(() => {
+    const onSynced = () => void fetchTables();
+    window.addEventListener(OFFLINE_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, onSynced);
   }, [fetchTables]);
 
   useSocketEvent("table:updated", () => fetchTables());
@@ -80,20 +176,104 @@ export default function TableMapPage() {
     return () => clearInterval(id);
   }, []);
 
+  async function createOfflineOrder(type: "TABLE" | "QUICK_BAR", table?: Table) {
+    const branchKey = activeBranchId ?? "default";
+    const clientUuid = generateClientUuid();
+    const orderId = `offline:${clientUuid}`;
+    const minConsumptionCop =
+      table && table.isVip ? Math.max(0, table.minConsumptionCop ?? 0) : 0;
+    const depositCop =
+      table && table.isVip ? Math.max(0, table.depositCop ?? 0) : 0;
+
+    await idbPut<OfflineOrderEnvelope>("offline_orders", {
+      id: orderId,
+      branchId: branchKey,
+      updatedAt: new Date().toISOString(),
+      order: {
+        id: orderId,
+        clientUuid,
+        orderNumber: 0,
+        type,
+        tableId: table?.id ?? null,
+        table: table ? { name: table.name } : null,
+        tableName: table?.name,
+        status: "OPEN",
+        subtotalCop: 0,
+        discountCop: 0,
+        discountReason: null,
+        tipCop: 0,
+        totalCop: 0,
+        paidCop: depositCop,
+        minConsumptionCop,
+        items: [],
+        waiter: user ? { name: user.name } : null,
+        openedAt: new Date().toISOString(),
+        isOffline: true,
+      },
+    });
+
+    if (table) {
+      const cached = await idbGet<CachedTablesRecord>("cached_tables", branchKey);
+      if (cached) {
+        await idbPut<CachedTablesRecord>("cached_tables", {
+          ...cached,
+          tables: cached.tables.map((ct) =>
+            ct.id === table.id ? { ...ct, status: "OCCUPIED", orderId } : ct,
+          ),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    await enqueueOfflineMutation({
+      branchId: branchKey,
+      action: "CREATE_ORDER",
+      clientUuid,
+      payloadJson: {
+        type,
+        ...(table ? { tableId: table.id } : {}),
+        clientUuid,
+      },
+    });
+
+    toast.success(
+      table
+        ? `${table.name} abierta en modo offline (pendiente de subir)`
+        : "Venta rápida abierta en modo offline",
+    );
+    navigate(`/orders/${orderId}`);
+  }
+
   async function openTable(t: Table) {
+    if (!isBrowserOnline()) {
+      await createOfflineOrder("TABLE", t);
+      return;
+    }
     try {
       const res = await api.post("/orders", { type: "TABLE", tableId: t.id });
       navigate(`/orders/${res.data.id}`);
     } catch (e) {
+      if (isNetworkError(e)) {
+        await createOfflineOrder("TABLE", t);
+        return;
+      }
       toast.error(e instanceof Error ? e.message : "Error");
     }
   }
 
   async function quickBarSale() {
+    if (!isBrowserOnline()) {
+      await createOfflineOrder("QUICK_BAR");
+      return;
+    }
     try {
       const res = await api.post("/orders", { type: "QUICK_BAR" });
       navigate(`/orders/${res.data.id}`);
     } catch (e) {
+      if (isNetworkError(e)) {
+        await createOfflineOrder("QUICK_BAR");
+        return;
+      }
       toast.error(e instanceof Error ? e.message : "Error");
     }
   }

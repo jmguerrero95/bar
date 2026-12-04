@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, FileCheck2, Loader2, Printer, Search, Ticket, UserCheck, X } from "lucide-react";
+import { Camera, CheckCircle2, FileCheck2, Loader2, Printer, Search, Ticket, UserCheck, WifiOff, X } from "lucide-react";
 import api from "../../lib/api";
+import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { formatCop } from "../../lib/utils";
+import {
+  idbGet,
+  idbPut,
+  type CachedTablesRecord,
+  type OfflineOrderEnvelope,
+} from "../../lib/offline/offlineDb";
+import {
+  enqueueOfflineMutation,
+  generateClientUuid,
+  isBrowserOnline,
+  isNetworkError,
+} from "../../lib/offline/offlineSync";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
@@ -72,6 +85,9 @@ export default function PaymentModal({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { activeBranchId } = useBranch();
+  const branchKey = activeBranchId ?? "default";
+  const isOfflineOrder = order.id.startsWith("offline:") || !isBrowserOnline();
   const [totalCop, setTotalCop] = useState(order.totalCop);
   const [paidCopState, setPaidCopState] = useState(order.paidCop);
   const [tipCop, setTipCop] = useState(order.tipCop ?? 0);
@@ -274,7 +290,7 @@ export default function PaymentModal({
       let localNequi = nequiN;
       let localCard = cardN;
 
-      if (parsedTip !== tipCop) {
+      if (!isOfflineOrder && parsedTip !== tipCop) {
         const tipRes = await api.patch(`/orders/${order.id}/tip`, {
           tipCop: parsedTip,
         });
@@ -352,6 +368,66 @@ export default function PaymentModal({
         }
       }
 
+      if (isOfflineOrder) {
+        if (localCash <= 0 || localNequi > 0 || localCard > 0) {
+          setError("En modo offline solo se pueden registrar cobros en Efectivo");
+          return;
+        }
+        const existingEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", order.id);
+        const orderClientUuid = order.id.startsWith("offline:")
+          ? order.id.slice("offline:".length)
+          : existingEnv?.order.clientUuid;
+
+        await enqueueOfflineMutation({
+          branchId: branchKey,
+          action: "RECORD_PAYMENT",
+          clientUuid: generateClientUuid(),
+          payloadJson: {
+            orderId: order.id,
+            ...(orderClientUuid ? { orderClientUuid } : {}),
+            ...(openShifts.length >= 2 && cashRegisterId ? { cashRegisterId } : {}),
+            payments: [{ method: "CASH", amountCop: localCash }],
+          },
+        });
+
+        if (existingEnv) {
+          const nextPaid = existingEnv.order.paidCop + Math.min(localCash, remaining);
+          const isPaid = existingEnv.order.totalCop > 0 && nextPaid >= existingEnv.order.totalCop;
+          await idbPut<OfflineOrderEnvelope>("offline_orders", {
+            ...existingEnv,
+            updatedAt: new Date().toISOString(),
+            order: {
+              ...existingEnv.order,
+              paidCop: nextPaid,
+              status: isPaid ? "PAID" : existingEnv.order.status,
+            },
+          });
+          if (isPaid && existingEnv.order.tableId) {
+            const cachedTables = await idbGet<CachedTablesRecord>("cached_tables", branchKey);
+            if (cachedTables) {
+              await idbPut<CachedTablesRecord>("cached_tables", {
+                ...cachedTables,
+                tables: cachedTables.tables.map((t) =>
+                  t.id === existingEnv.order.tableId
+                    ? { ...t, status: "FREE", orderId: null }
+                    : t,
+                ),
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        }
+
+        const changeCop = Math.max(0, localCash - remaining);
+        toast.success(
+          changeCop > 0
+            ? `Cobro offline registrado · Vueltas: ${formatCop(changeCop)}`
+            : "Cobro en efectivo registrado en modo offline (pendiente de sincronizar)",
+        );
+        onDone();
+        return;
+      }
+
       const res = await api.post(`/orders/${order.id}/payments`, payload);
       const changeCop = res.data?.changeCop ?? 0;
       if (changeCop > 0) {
@@ -375,6 +451,25 @@ export default function PaymentModal({
       }
       onDone();
     } catch (e) {
+      if (isNetworkError(e) && cashN > 0 && nequiN === 0 && cardN === 0) {
+        const existingEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", order.id);
+        const orderClientUuid = order.id.startsWith("offline:")
+          ? order.id.slice("offline:".length)
+          : existingEnv?.order.clientUuid;
+        await enqueueOfflineMutation({
+          branchId: branchKey,
+          action: "RECORD_PAYMENT",
+          clientUuid: generateClientUuid(),
+          payloadJson: {
+            orderId: order.id,
+            ...(orderClientUuid ? { orderClientUuid } : {}),
+            payments: [{ method: "CASH", amountCop: cashN }],
+          },
+        });
+        toast.success("Sin señal: cobro en efectivo encolado en modo offline");
+        onDone();
+        return;
+      }
       setError(e instanceof Error ? e.message : "Error");
     } finally {
       setLoading(false);
@@ -571,6 +666,12 @@ export default function PaymentModal({
         </div>
 
         {error && <div className="text-sm text-rose-500">{error}</div>}
+        {isOfflineOrder && (
+          <div className="rounded-xl p-2.5 bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            <span>Modo local sin internet: confirma pagos en Efectivo para sincronizar luego.</span>
+          </div>
+        )}
 
         {openShifts.length >= 2 && (
           <div>

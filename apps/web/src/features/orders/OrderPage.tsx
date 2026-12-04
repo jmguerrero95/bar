@@ -1,9 +1,26 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
+import { useBranch } from "../../lib/branch";
 import { useSocketEvent } from "../../lib/socket";
 import { ORDER_ITEM_STATUS_LABELS } from "../../lib/labels";
 import { formatCop, formatElapsed } from "../../lib/utils";
+import {
+  idbDelete,
+  idbGet,
+  idbPut,
+  type CachedCatalogRecord,
+  type CachedTablesRecord,
+  type OfflineOrderEnvelope,
+  type OfflineOrderSnapshot,
+} from "../../lib/offline/offlineDb";
+import {
+  enqueueOfflineMutation,
+  generateClientUuid,
+  isBrowserOnline,
+  isNetworkError,
+  OFFLINE_SYNCED_EVENT,
+} from "../../lib/offline/offlineSync";
 import {
   Search,
   Plus,
@@ -51,6 +68,7 @@ interface OrderItem {
 
 interface Order {
   id: string;
+  clientUuid?: string;
   orderNumber: number;
   type: string;
   tableId: string | null;
@@ -69,6 +87,7 @@ interface Order {
   items: OrderItem[];
   waiter?: { name: string } | null;
   openedAt: string;
+  isOffline?: boolean;
 }
 
 interface PromoterOption {
@@ -82,10 +101,10 @@ interface Product {
   id: string;
   name: string;
   priceCop: number;
-  categoryId: string;
+  categoryId?: string;
   trackInventory: boolean;
   stock: number;
-  minStock: number;
+  minStock?: number;
 }
 
 interface Category {
@@ -110,6 +129,8 @@ export default function OrderPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { activeBranchId } = useBranch();
+  const branchKey = activeBranchId ?? "default";
   const canCharge = user?.role === "OWNER" || user?.role === "CASHIER";
   const [order, setOrder] = useState<Order | null>(null);
   const [catalog, setCatalog] = useState<Category[]>([]);
@@ -132,6 +153,19 @@ export default function OrderPage() {
   const [vipLoading, setVipLoading] = useState(false);
 
   async function fetchOrder() {
+    if (!id) return;
+    if (id.startsWith("offline:") || !isBrowserOnline()) {
+      const localEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", id);
+      if (localEnv) {
+        setOrder(localEnv.order);
+        return;
+      }
+      if (id.startsWith("offline:")) {
+        toast.error("Comanda offline no encontrada");
+        navigate("/");
+        return;
+      }
+    }
     try {
       const res = await api.get(`/orders/${id}`);
       const o = res.data;
@@ -142,7 +176,20 @@ export default function OrderPage() {
         }));
       }
       setOrder(o);
+      await idbPut<OfflineOrderEnvelope>("offline_orders", {
+        id: o.id,
+        branchId: branchKey,
+        order: o as OfflineOrderSnapshot,
+        updatedAt: new Date().toISOString(),
+      });
     } catch (e) {
+      if (isNetworkError(e)) {
+        const localEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", id);
+        if (localEnv) {
+          setOrder(localEnv.order);
+          return;
+        }
+      }
       toast.error(e instanceof Error ? e.message : "Error");
     }
   }
@@ -158,12 +205,43 @@ export default function OrderPage() {
   }
 
   async function fetchCatalog() {
+    if (!isBrowserOnline()) {
+      const cached = await idbGet<CachedCatalogRecord>("cached_catalog", branchKey);
+      if (cached) {
+        setCatalog(cached.categories as unknown as Category[]);
+        if (cached.categories.length) setActiveCat(cached.categories[0].id);
+        return;
+      }
+    }
     try {
       const res = await api.get("/catalog");
-      setCatalog(res.data);
-      if (res.data.length) setActiveCat(res.data[0].id);
-    } catch {
-      /* ignore */
+      const cats = res.data as Category[];
+      setCatalog(cats);
+      if (cats.length) setActiveCat(cats[0].id);
+      await idbPut<CachedCatalogRecord>("cached_catalog", {
+        branchId: branchKey,
+        categories: cats.map((c) => ({
+          id: c.id,
+          name: c.name,
+          products: c.products.map((p) => ({
+            id: p.id,
+            name: p.name,
+            priceCop: p.priceCop,
+            stock: p.stock,
+            trackInventory: p.trackInventory,
+            isActive: true,
+          })),
+        })),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      if (isNetworkError(e)) {
+        const cached = await idbGet<CachedCatalogRecord>("cached_catalog", branchKey);
+        if (cached) {
+          setCatalog(cached.categories as unknown as Category[]);
+          if (cached.categories.length) setActiveCat(cached.categories[0].id);
+        }
+      }
     }
   }
 
@@ -190,9 +268,26 @@ export default function OrderPage() {
   }
 
   useEffect(() => {
-    fetchOrder();
-    fetchCatalog();
-    fetchPromoters();
+    void fetchOrder();
+    void fetchCatalog();
+    void fetchPromoters();
+  }, [id, branchKey]);
+
+  useEffect(() => {
+    const onSynced = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ mappings?: { clientUuid: string; serverId: string }[] }>).detail;
+      if (id?.startsWith("offline:") && detail?.mappings) {
+        const localClientUuid = id.slice("offline:".length);
+        const mapped = detail.mappings.find((m) => m.clientUuid === localClientUuid);
+        if (mapped) {
+          navigate(`/orders/${mapped.serverId}`, { replace: true });
+          return;
+        }
+      }
+      void fetchOrder();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, onSynced);
   }, [id]);
 
   useSocketEvent("order:updated", () => fetchOrder());
@@ -219,6 +314,97 @@ export default function OrderPage() {
     });
   }
 
+  async function submitOfflineRound(
+    items: { productId: string; quantity: number; notes?: string }[],
+  ) {
+    if (!order) return;
+    const entries = Object.values(pending);
+    const maxRound = order.items.reduce(
+      (max, it) => Math.max(max, it.roundNumber),
+      0,
+    );
+    const nextRound = maxRound + 1;
+    const optimisticItems: OrderItem[] = entries.map((p, idx) => ({
+      id: `off-item-${Date.now()}-${idx}`,
+      productId: p.product.id,
+      productName: p.product.name,
+      quantity: p.qty,
+      unitPriceCop: p.product.priceCop,
+      totalPriceCop: p.product.priceCop * p.qty,
+      notes: p.notes || null,
+      status: "PENDING",
+      roundNumber: nextRound,
+      product: { name: p.product.name, sendToKds: true },
+    }));
+
+    const nextItems = [...order.items, ...optimisticItems];
+    const subtotalCop = nextItems
+      .filter((i) => i.status !== "VOIDED")
+      .reduce((s, i) => s + i.totalPriceCop, 0);
+    const totalCop =
+      Math.max(0, subtotalCop - order.discountCop) + order.tipCop;
+
+    const updatedOrder: Order = {
+      ...order,
+      items: nextItems,
+      subtotalCop,
+      totalCop,
+      isOffline: true,
+    };
+
+    setOrder(updatedOrder);
+    await idbPut<OfflineOrderEnvelope>("offline_orders", {
+      id: updatedOrder.id,
+      branchId: branchKey,
+      order: updatedOrder as OfflineOrderSnapshot,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const qtyByProduct = new Map<string, number>();
+    for (const p of entries) {
+      qtyByProduct.set(p.product.id, (qtyByProduct.get(p.product.id) ?? 0) + p.qty);
+    }
+    const nextCatalog = catalog.map((cat) => ({
+      ...cat,
+      products: cat.products.map((prod) => {
+        const used = qtyByProduct.get(prod.id) ?? 0;
+        if (!used || !prod.trackInventory) return prod;
+        return { ...prod, stock: Math.max(0, prod.stock - used) };
+      }),
+    }));
+    setCatalog(nextCatalog);
+    await idbPut<CachedCatalogRecord>("cached_catalog", {
+      branchId: branchKey,
+      categories: nextCatalog.map((c) => ({
+        id: c.id,
+        name: c.name,
+        products: c.products.map((p) => ({
+          id: p.id,
+          name: p.name,
+          priceCop: p.priceCop,
+          stock: p.stock,
+          trackInventory: p.trackInventory,
+          isActive: true,
+        })),
+      })),
+      updatedAt: new Date().toISOString(),
+    });
+
+    await enqueueOfflineMutation({
+      branchId: branchKey,
+      action: "ADD_ITEMS",
+      clientUuid: generateClientUuid(),
+      payloadJson: {
+        orderId: order.id,
+        ...(order.clientUuid ? { orderClientUuid: order.clientUuid } : {}),
+        items,
+      },
+    });
+
+    setPending({});
+    toast.success("Ronda guardada en modo offline (pendiente de subir)");
+  }
+
   async function submitRound() {
     const items = Object.values(pending).map((p) => ({
       productId: p.product.id,
@@ -228,11 +414,19 @@ export default function OrderPage() {
     if (items.length === 0) return;
     setSubmitting(true);
     try {
+      if (!isBrowserOnline() || id?.startsWith("offline:")) {
+        await submitOfflineRound(items);
+        return;
+      }
       await api.post(`/orders/${id}/items`, { items });
       setPending({});
       await fetchOrder();
       toast.success("Ronda enviada a barra");
     } catch (e) {
+      if (isNetworkError(e)) {
+        await submitOfflineRound(items);
+        return;
+      }
       toast.error(e instanceof Error ? e.message : "Error");
     } finally {
       setSubmitting(false);
@@ -240,6 +434,34 @@ export default function OrderPage() {
   }
 
   async function cancelOrder() {
+    if (!id) return;
+    if (!isBrowserOnline() || id.startsWith("offline:")) {
+      await enqueueOfflineMutation({
+        branchId: branchKey,
+        action: "CANCEL_ORDER",
+        clientUuid: generateClientUuid(),
+        payloadJson: {
+          orderId: id,
+          ...(order?.clientUuid ? { orderClientUuid: order.clientUuid } : {}),
+        },
+      });
+      await idbDelete("offline_orders", id);
+      if (order?.tableId) {
+        const cachedTables = await idbGet<CachedTablesRecord>("cached_tables", branchKey);
+        if (cachedTables) {
+          await idbPut<CachedTablesRecord>("cached_tables", {
+            ...cachedTables,
+            tables: cachedTables.tables.map((t) =>
+              t.id === order.tableId ? { ...t, status: "FREE", orderId: null } : t,
+            ),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+      toast.success("Mesa liberada en modo offline");
+      navigate("/");
+      return;
+    }
     try {
       await api.post(`/orders/${id}/cancel`);
       toast.success("Mesa liberada");
@@ -493,7 +715,7 @@ export default function OrderPage() {
             {(search ? filteredProducts ?? [] : catalog.find((c) => c.id === activeCat)?.products ?? []).map((p) => {
               const catIndex = search ? catalog.findIndex((c) => c.products.some((pp) => pp.id === p.id)) : catalog.findIndex((c) => c.id === activeCat);
               const pendingItem = pending[p.id];
-              const lowStock = p.trackInventory && p.stock <= p.minStock;
+              const lowStock = p.trackInventory && p.stock <= (p.minStock ?? 5);
               const outOfStock = p.trackInventory && p.stock <= 0;
               return (
                 <button

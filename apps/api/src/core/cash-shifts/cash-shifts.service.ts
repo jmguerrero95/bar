@@ -3,10 +3,12 @@ import {
   ConflictException,
   BadRequestException,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { TelegramService } from "../telegram/telegram.service";
 import { SOCKET_EVENTS } from "@app/shared";
 import {
   OpenShiftDto,
@@ -19,6 +21,7 @@ export class CashShiftsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    @Optional() private readonly telegram?: TelegramService,
   ) {}
 
   private stripSensitive<
@@ -274,6 +277,8 @@ export class CashShiftsService {
   ) {
     let bottleAlertDetails: {
       productName: string;
+      expected: number;
+      counted: number;
       discrepancyUnits: number;
       discrepancyCostCop: number;
       discrepancySaleCop: number;
@@ -413,6 +418,8 @@ export class CashShiftsService {
           if (discrepancyUnits < 0) {
             bottleAlertDetails.push({
               productName: prod.name,
+              expected: expectedStock,
+              counted: countItem.countedStock,
               discrepancyUnits,
               discrepancyCostCop,
               discrepancySaleCop,
@@ -467,6 +474,41 @@ export class CashShiftsService {
         discrepancyCop: totalDiscrepancy,
         createdAt: new Date().toISOString(),
       });
+      if (this.telegram) {
+        const expectedTotalCop =
+          (updated.expectedCashCop ?? 0) +
+          (updated.expectedNequiCop ?? 0) +
+          (updated.expectedCardCop ?? 0);
+        const countedTotalCop =
+          (updated.countedCashCop ?? 0) +
+          (updated.countedNequiCop ?? 0) +
+          (updated.countedCardCop ?? 0);
+        const updatedWithMeta = updated as unknown as {
+          cashRegister?: { name: string } | null;
+        };
+        const userClient = this.prisma as unknown as {
+          user?: {
+            findUnique: (args: {
+              where: { id: string };
+              select: { name: true };
+            }) => Promise<{ name: string } | null>;
+          };
+        };
+        const closer =
+          typeof userClient.user?.findUnique === "function"
+            ? await userClient.user.findUnique({
+                where: { id: userId },
+                select: { name: true },
+              })
+            : null;
+        this.telegram.notifyCashShortage(tenantId, branchId, {
+          registerName: updatedWithMeta.cashRegister?.name ?? "Caja",
+          cashierName: closer?.name ?? "Cajero",
+          expectedCop: expectedTotalCop,
+          countedCop: countedTotalCop,
+          differenceCop: totalDiscrepancy,
+        });
+      }
     }
 
     if (bottleAlertDetails.length > 0) {
@@ -491,6 +533,16 @@ export class CashShiftsService {
         totalLossSaleCop,
         details: bottleAlertDetails,
         createdAt: new Date().toISOString(),
+      });
+      this.telegram?.notifyBottleShortage(tenantId, branchId, {
+        shiftId: updated.id,
+        items: bottleAlertDetails.map((d) => ({
+          productName: d.productName,
+          expected: d.expected,
+          counted: d.counted,
+          lossCostCop: Math.abs(d.discrepancyCostCop),
+          lossSaleCop: Math.abs(d.discrepancySaleCop),
+        })),
       });
     }
 

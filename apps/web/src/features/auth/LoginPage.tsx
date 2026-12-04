@@ -125,7 +125,7 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
-        <div className="relative text-xs text-slate-500">Bar Tomadero · v2.5</div>
+        <div className="relative text-xs text-slate-500">Bar Tomadero · v3.0</div>
       </div>
 
       {/* Right panel */}

@@ -25,6 +25,8 @@ import { PurchasesModule } from "./core/purchases/purchases.module";
 import { CoversModule } from "./core/covers/covers.module";
 import { PromotersModule } from "./core/promoters/promoters.module";
 import { PublicMenuModule } from "./modules/public-menu/public-menu.module";
+import { TelegramModule } from "./core/telegram/telegram.module";
+import { SyncModule } from "./core/sync/sync.module";
 import { HealthController } from "./health/health.controller";
 
 @Module({
@@ -34,12 +36,14 @@ import { HealthController } from "./health/health.controller";
     PrismaModule,
     RealtimeModule,
     AuditModule,
+    TelegramModule,
     DianModule,
     CustomersModule,
     PurchasesModule,
     CoversModule,
     PromotersModule,
     PublicMenuModule,
+    SyncModule,
     BranchesModule,
     PrintingModule,
     AuthModule,

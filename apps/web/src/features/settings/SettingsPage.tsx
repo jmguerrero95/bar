@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bell,
   Building2,
   FileCheck2,
   History,
@@ -22,9 +23,19 @@ import { RegistersStationsTab } from "./components/RegistersStationsTab";
 import { PrintersTab } from "./components/PrintersTab";
 import { DianInvoicesTab } from "./components/DianInvoicesTab";
 import { PromotersTab } from "./components/PromotersTab";
+import { TelegramTab } from "./components/TelegramTab";
 import type { AuditEntry, ManagedTable, TeamMember } from "./components/types";
 
-type Tab = "team" | "tables" | "branches" | "registers" | "printers" | "promoters" | "dian" | "audit";
+type Tab =
+  | "team"
+  | "tables"
+  | "branches"
+  | "registers"
+  | "printers"
+  | "promoters"
+  | "dian"
+  | "telegram"
+  | "audit";
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -77,6 +88,7 @@ export default function SettingsPage() {
     { id: "printers", label: "Impresoras", icon: Printer, visible: true },
     { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: true },
     { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
+    { id: "telegram", label: "Notificaciones y Telegram", icon: Bell, visible: true },
     { id: "audit", label: "Auditoría", icon: History, visible: true },
   ];
 
@@ -139,6 +151,8 @@ export default function SettingsPage() {
       {tab === "promoters" && <PromotersTab onAuditRefresh={loadAudit} />}
 
       {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
+
+      {tab === "telegram" && <TelegramTab onAuditRefresh={loadAudit} />}
 
       {tab === "audit" && <AuditTab audit={audit} />}
     </div>

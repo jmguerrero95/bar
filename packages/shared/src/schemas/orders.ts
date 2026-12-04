@@ -6,6 +6,8 @@ export const CreateOrderSchema = z.object({
   tableId: z.string().min(1).optional(),
   notes: z.string().optional(),
   promoterId: z.string().min(1).optional().nullable(),
+  clientUuid: z.string().min(4).max(120).optional(),
+  offlineCreatedAt: z.string().optional(),
 });
 export type CreateOrderDto = z.infer<typeof CreateOrderSchema>;
 

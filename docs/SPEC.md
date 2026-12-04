@@ -1,4 +1,4 @@
-# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v2.5.0)
+# SPEC.md - Business Rules & Functional Specification (Bar/Tomadero v3.0.0)
 
 ## 1. Roles & Permissions Matrix
 
@@ -149,6 +149,18 @@ Accessible only by `OWNER`:
 - **Public Digital QR Menu (`/m/:tenantSlug/:branchCode`, `src/modules/public-menu`):**
   - Public read-only rate-limited endpoint (`GET /api/public/menu/:tenantSlug/:branchCode`) returning brand, active branch categories, public products (`branchPrice ?? productPrice`), combo component summaries, and `?mesa=N` context **without** leaking costs (`costCop`), stock (`stock`), or internal IDs.
   - Printable batch Table QR sheets in `/settings` -> `"Mesas y Zonas"` -> `"Descargar QRs de Mesas"`.
+
+### 2.13. Offline PWA Mode & Zero-Cost Telegram Alerts (v3.0.0)
+- **PWA Workbox Caching (`apps/web/vite.config.ts`):**
+  - Uses `NetworkFirst` (`networkTimeoutSeconds: 5`) for `/api/*` and `CacheFirst` for static bundle assets (`js`, `css`, `svg`, `png`, `ico`, `woff2`, audio).
+- **IndexedDB Local Resilience (`apps/web/src/lib/offline/`):**
+  - Stores `cached_catalog`, `cached_tables`, `cached_shift`, `offline_orders`, and `offline_queue` per active `branchId`.
+  - When internet drops (`navigator.onLine === false` or network errors), waiters and cashiers keep opening tables (`offline:<clientUuid>`), adding optimistic rounds (optimistically decrementing local stock), generating pre-checks, and registering cash payments.
+  - `ShiftGate` retains cached active shifts while offline; `Layout` displays a non-intrusive pending sync banner (`"Modo local sin internet · Comandando en memoria local"`).
+  - Automatically drains `offline_queue` in order to `POST /api/sync/batch` on `"online"` event, mapping `clientUuid -> serverId` idempotently across `Order.clientUuid` (`@@unique([tenantId, branchId, clientUuid])`) and `OrderItem.clientUuid`.
+- **Telegram Proactive Anti-Fraud Bot ($0 External Cost, `apps/api/src/core/telegram/`):**
+  - Supports Tenant-level config with optional per-Branch override (`GET/PATCH /api/telegram/config`, `POST /api/telegram/test`), storing Bot Tokens encrypted via AES-256-GCM.
+  - Dispatches non-blocking HTML alerts via `setImmediate` + strict 4s timeout for: blind cash shift shortage, blind bottle shortage, high PIN discounts/courtesies (`>= telegramDiscountThresholdPct`), high-value item voids (`>= telegramVoidThresholdCop`), and VIP minimum consumption waivers.
 
 ---
 

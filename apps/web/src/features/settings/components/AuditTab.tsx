@@ -33,6 +33,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   DIAN_CREDIT_NOTE_ISSUED: "Nota Crédito DIAN emitida",
   COVER_EMITTED: "Cover emitido en taquilla",
   COVER_REDEEMED: "Cover redimido en consumo",
+  TELEGRAM_CONFIG_UPDATED: "Configuración de Telegram actualizada",
   VIP_PENALTY_APPLIED: "Penalidad consumo mínimo aplicada",
   VIP_PENALTY_WAIVED: "Penalidad VIP exonerada",
   PROMOTER_CREATED: "Promotor RRPP creado",

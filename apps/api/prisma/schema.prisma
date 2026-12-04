@@ -138,6 +138,17 @@ model Tenant {
   dianTechnicalKey   String?
   dianNextNumber     Int       @default(1)
 
+  // V3.0: Notificaciones Proactivas Telegram Bot ($0 costo externo)
+  telegramEnabled              Boolean @default(false)
+  telegramBotToken             String?
+  telegramChatId               String?
+  telegramAlertOnShortage      Boolean @default(true)
+  telegramAlertOnDiscounts     Boolean @default(true)
+  telegramAlertOnVoids         Boolean @default(true)
+  telegramAlertOnVipWaive      Boolean @default(true)
+  telegramDiscountThresholdPct Int     @default(15)
+  telegramVoidThresholdCop     Int     @default(30000)
+
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
@@ -198,6 +209,17 @@ model Branch {
   dianRangeTo        Int?
   dianTechnicalKey   String?
   dianNextNumber     Int       @default(1)
+
+  // V3.0: Override opcional Telegram Bot por sede
+  telegramEnabled              Boolean @default(false)
+  telegramBotToken             String?
+  telegramChatId               String?
+  telegramAlertOnShortage      Boolean @default(true)
+  telegramAlertOnDiscounts     Boolean @default(true)
+  telegramAlertOnVoids         Boolean @default(true)
+  telegramAlertOnVipWaive      Boolean @default(true)
+  telegramDiscountThresholdPct Int     @default(15)
+  telegramVoidThresholdCop     Int     @default(30000)
 
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
@@ -523,6 +545,8 @@ model Order {
   dianRetryCount       Int         @default(0)
   dianCreditNoteNumber String?
   dianCreditNoteCude   String?
+  clientUuid           String?
+  offlineCreatedAt     DateTime?
   openedAt             DateTime    @default(now())
   closedAt             DateTime?
   updatedAt            DateTime    @updatedAt
@@ -539,6 +563,7 @@ model Order {
   voidLogs         VoidLog[]
   coverRedemptions CoverRedemption[]
 
+  @@unique([tenantId, branchId, clientUuid])
   @@index([tenantId])
   @@index([tenantId, status])
   @@index([tenantId, cashShiftId])
@@ -583,10 +608,12 @@ model OrderItem {
   totalPriceCop Int
   notes         String? // e.g. "Sin hielo", "Con limón"
   status        OrderItemStatus @default(PENDING)
-  sentToKdsAt   DateTime        @default(now())
-  readyAt       DateTime?
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  sentToKdsAt      DateTime        @default(now())
+  readyAt          DateTime?
+  clientUuid       String?
+  offlineCreatedAt DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch   Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -600,6 +627,7 @@ model OrderItem {
   @@index([tenantId, orderId])
   @@index([tenantId, status]) // Fast KDS queries
   @@index([tenantId, branchId, stationId, status])
+  @@index([tenantId, branchId, clientUuid])
   @@map("order_items")
 }
 
@@ -691,6 +719,7 @@ model CashMovement {
   type        CashMovementType @default(EXPENSE)
   amountCop   Int
   reason      String // e.g. "Compra de hielo", "Pago DJ"
+  clientUuid  String?
   createdAt   DateTime         @default(now())
 
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -701,6 +730,7 @@ model CashMovement {
   @@index([tenantId])
   @@index([tenantId, cashShiftId])
   @@index([tenantId, branchId])
+  @@index([tenantId, branchId, clientUuid])
   @@map("cash_movements")
 }
 

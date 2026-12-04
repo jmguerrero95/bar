@@ -4,6 +4,7 @@ import { PrismaService } from "../../core/prisma/prisma.service";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
 import { AuditService } from "../../core/audit/audit.service";
 import { PrintingService } from "../../core/printing/printing.service";
+import { TelegramService } from "../../core/telegram/telegram.service";
 import { SOCKET_EVENTS } from "@app/shared";
 import {
   CreateOrderDto,
@@ -27,6 +28,7 @@ export class OrdersService {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
     @Optional() private readonly printing?: PrintingService,
+    @Optional() private readonly telegram?: TelegramService,
   ) {}
 
   private computeTotals(subtotalCop: number, discountCop: number, tipCop: number) {
@@ -333,6 +335,13 @@ export class OrdersService {
     userId: string,
     dto: CreateOrderDto,
   ) {
+    if (dto.clientUuid) {
+      const existing = await this.prisma.order.findFirst({
+        where: { tenantId, branchId, clientUuid: dto.clientUuid },
+      });
+      if (existing) return existing;
+    }
+
     const shift = await this.getActiveShift(tenantId, branchId);
 
     const order = await this.prisma.$transaction(async (tx) => {
@@ -365,6 +374,11 @@ export class OrdersService {
       const depositCop =
         table && table.isVip ? Math.max(0, table.depositCop ?? 0) : 0;
 
+      const offlineCreatedAt =
+        dto.offlineCreatedAt && !Number.isNaN(Date.parse(dto.offlineCreatedAt))
+          ? new Date(dto.offlineCreatedAt)
+          : undefined;
+
       const o = await tx.order.create({
         data: {
           tenantId,
@@ -379,6 +393,8 @@ export class OrdersService {
           minConsumptionCop,
           paidCop: depositCop,
           notes: dto.notes,
+          ...(dto.clientUuid ? { clientUuid: dto.clientUuid } : {}),
+          ...(offlineCreatedAt ? { offlineCreatedAt } : {}),
         },
       });
 
@@ -423,7 +439,23 @@ export class OrdersService {
     userId: string,
     orderId: string,
     dto: AddOrderItemsDto,
+    syncMeta?: { clientUuid?: string; offlineCreatedAt?: Date },
   ) {
+    if (syncMeta?.clientUuid) {
+      const alreadySynced = await this.prisma.orderItem.findFirst({
+        where: {
+          tenantId,
+          branchId,
+          orderId,
+          clientUuid: syncMeta.clientUuid,
+        },
+        select: { id: true },
+      });
+      if (alreadySynced) {
+        return this.prisma.order.findUnique({ where: { id: orderId } });
+      }
+    }
+
     await this.getActiveShift(tenantId, branchId);
 
     let nextRound = 1;
@@ -537,6 +569,10 @@ export class OrdersService {
             totalPriceCop,
             notes: input.notes,
             status: "PENDING",
+            ...(syncMeta?.clientUuid ? { clientUuid: syncMeta.clientUuid } : {}),
+            ...(syncMeta?.offlineCreatedAt
+              ? { offlineCreatedAt: syncMeta.offlineCreatedAt }
+              : {}),
           },
         });
         createdItems.push({
@@ -972,6 +1008,15 @@ export class OrdersService {
       type: "VOID_CREATED",
       ...voidPayload,
     });
+    this.telegram?.notifyItemVoided(tenantId, branchId, {
+      orderNumber: order.orderNumber,
+      tableName: table?.name ?? "Barra",
+      productName: item.product.name,
+      quantity: item.quantity,
+      amountCop: item.totalPriceCop,
+      reason: dto.reason,
+      authorizedByName: authorized.name,
+    });
 
     this.emitOrderAndTable(tenantId, branchId, {
       orderId,
@@ -1144,6 +1189,19 @@ export class OrdersService {
         authorizedByName: authorized.name,
         requestedByName: requester?.name ?? "",
       },
+    });
+
+    const discountTable = result.order.tableId
+      ? await this.prisma.table.findUnique({ where: { id: result.order.tableId } })
+      : null;
+    this.telegram?.notifyDiscountApplied(tenantId, branchId, {
+      orderNumber: result.order.orderNumber,
+      tableName: discountTable?.name ?? "Barra",
+      waiterName: requester?.name ?? "",
+      authorizedByName: authorized.name,
+      discountCop: result.discountCop,
+      subtotalCop: result.order.subtotalCop,
+      reason: dto.reason,
     });
 
     this.emitOrderAndTable(tenantId, branchId, {
@@ -1548,6 +1606,18 @@ export class OrdersService {
         reason: dto.reason,
         authorizedByName: authorized.name,
       },
+    });
+
+    const vipTable = order.tableId
+      ? await this.prisma.table.findUnique({ where: { id: order.tableId } })
+      : null;
+    this.telegram?.notifyVipWaived(tenantId, branchId, {
+      orderNumber: order.orderNumber,
+      tableName: vipTable?.name ?? "Palco VIP",
+      previousMin,
+      adjustedMin,
+      reason: dto.reason,
+      authorizedByName: authorized.name,
     });
 
     this.emitOrderAndTable(tenantId, branchId, {

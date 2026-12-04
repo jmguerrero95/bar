@@ -25,7 +25,10 @@ import {
   Ticket,
   X,
   Download,
+  WifiOff,
+  RefreshCw,
 } from "lucide-react";
+import { useOfflineStatus } from "../lib/offline/offlineSync";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -68,6 +71,7 @@ export default function Layout() {
     canAccessHq,
   } = useBranch();
   const { connected } = useSocketContext();
+  const { isOnline, pendingCount, syncing, triggerSync } = useOfflineStatus();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -374,6 +378,43 @@ export default function Layout() {
       </div>
 
       <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-24 lg:pb-6">
+        {(!isOnline || pendingCount > 0) && (
+          <div
+            role="status"
+            className={`no-print mb-4 rounded-xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium ${
+              !isOnline
+                ? "bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300"
+                : "bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-300"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {!isOnline ? (
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-500" />
+              ) : (
+                <RefreshCw className={`w-4 h-4 shrink-0 ${syncing ? "animate-spin" : ""}`} />
+              )}
+              <span>
+                {!isOnline
+                  ? `⚠️ Modo local sin internet · Comandando en memoria local (${pendingCount} ${
+                      pendingCount === 1 ? "pendiente" : "pendientes"
+                    } de subir)`
+                  : `Sincronizando ${pendingCount} ${
+                      pendingCount === 1 ? "operación pendiente" : "operaciones pendientes"
+                    }...`}
+              </span>
+            </div>
+            {isOnline && pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void triggerSync()}
+                disabled={syncing}
+                className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs hover:bg-amber-400 disabled:opacity-60"
+              >
+                {syncing ? "Subiendo..." : "Sincronizar ahora"}
+              </button>
+            )}
+          </div>
+        )}
         <Outlet key={activeBranchId ?? "default"} />
       </main>
 

@@ -3,6 +3,8 @@ import { useAuth } from "../lib/auth";
 import { useBranch } from "../lib/branch";
 import { useSocketEvent } from "../lib/socket";
 import api from "../lib/api";
+import { idbGet, idbPut, type CachedShiftRecord } from "../lib/offline/offlineDb";
+import { isNetworkError } from "../lib/offline/offlineSync";
 import { Button } from "./ui/Button";
 import { PageLoader } from "./ui/Skeleton";
 import { Wallet } from "lucide-react";
@@ -35,6 +37,7 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
 
   async function fetchActive(showLoading = true) {
     if (showLoading) setLoading(true);
+    const branchKey = activeBranchId ?? "default";
     try {
       const res = await api.get("/shifts/active");
       const data = res.data as {
@@ -50,7 +53,23 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
           ? prev
           : nextRegisters[0]?.id ?? "",
       );
+      await idbPut<CachedShiftRecord>("cached_shift", {
+        branchId: branchKey,
+        shifts: nextShifts,
+        registers: nextRegisters,
+        updatedAt: new Date().toISOString(),
+      });
     } catch (e) {
+      if (isNetworkError(e)) {
+        const cached = await idbGet<CachedShiftRecord>("cached_shift", branchKey);
+        if (cached) {
+          setShifts(cached.shifts);
+          setRegisters(cached.registers);
+          setSelectedRegisterId(cached.registers[0]?.id ?? "");
+          setError(null);
+          return;
+        }
+      }
       setError(e instanceof Error ? e.message : "Error");
     } finally {
       if (showLoading) setLoading(false);
