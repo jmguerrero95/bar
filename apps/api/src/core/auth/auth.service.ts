@@ -1,15 +1,17 @@
-import { Injectable, UnauthorizedException, ForbiddenException } from "@nestjs/common";
+import { Injectable, UnauthorizedException, ForbiddenException, Optional } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { resolveTenantFeatures } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
 import * as bcrypt from "bcrypt";
-import { LoginDto, VerifyPinDto } from "./auth.dto";
+import { LoginDto, QuickSwitchPinDto, VerifyPinDto } from "./auth.dto";
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   private async getAccessibleBranches(
@@ -36,6 +38,23 @@ export class AuthService {
     return assigned.map((item) => item.branch);
   }
 
+  private async getAccessibleZones(
+    tenantId: string,
+    userId: string,
+    allZones: boolean,
+  ) {
+    if (allZones || typeof this.prisma.userZone?.findMany !== "function") {
+      return [];
+    }
+    const assigned = await this.prisma.userZone.findMany({
+      where: { tenantId, userId, zone: { isActive: true } },
+      include: {
+        zone: { select: { id: true, name: true, branchId: true, floorNumber: true } },
+      },
+    });
+    return assigned.map((item) => item.zone);
+  }
+
   private buildUserPayload(
     user: {
       id: string;
@@ -43,6 +62,8 @@ export class AuthService {
       username: string;
       role: string;
       allBranches: boolean;
+      allZones?: boolean;
+      quickPinHash?: string | null;
       tenantId: string;
     },
     tenant: {
@@ -58,6 +79,7 @@ export class AuthService {
       features: unknown;
     },
     branches: { id: string; name: string; code: string; city: string; isActive: boolean }[],
+    zones: { id: string; name: string; branchId: string; floorNumber: number }[] = [],
   ) {
     const tenantFeatures = resolveTenantFeatures(
       tenant.planType,
@@ -71,6 +93,8 @@ export class AuthService {
       username: user.username,
       role: user.role,
       allBranches: user.allBranches,
+      allZones: user.allZones ?? true,
+      hasQuickPin: Boolean(user.quickPinHash),
       tenantId: user.tenantId,
       tenantName: tenant.name,
       tenantSlug: tenant.slug,
@@ -84,6 +108,7 @@ export class AuthService {
       },
       tenantFeatures,
       branches,
+      zones,
       defaultBranchId: branches[0]?.id ?? null,
     };
   }
@@ -122,12 +147,18 @@ export class AuthService {
       throw new ForbiddenException("Usuario sin sede activa asignada");
     }
 
+    const zones = await this.getAccessibleZones(
+      user.tenantId,
+      user.id,
+      user.allZones ?? true,
+    );
+
     const payload = { sub: user.id, tenantId: user.tenantId, role: user.role };
     const accessToken = await this.jwt.signAsync(payload);
 
     return {
       accessToken,
-      user: this.buildUserPayload(user, tenant, branches),
+      user: this.buildUserPayload(user, tenant, branches, zones),
     };
   }
 
@@ -138,13 +169,86 @@ export class AuthService {
     });
     if (!user) throw new UnauthorizedException("Usuario inválido");
 
-    const branches = await this.getAccessibleBranches(
-      user.tenantId,
-      user.id,
-      user.allBranches,
-    );
+    const [branches, zones] = await Promise.all([
+      this.getAccessibleBranches(user.tenantId, user.id, user.allBranches),
+      this.getAccessibleZones(user.tenantId, user.id, user.allZones ?? true),
+    ]);
 
-    return this.buildUserPayload(user, user.tenant, branches);
+    return this.buildUserPayload(user, user.tenant, branches, zones);
+  }
+
+  async quickSwitch(
+    tenantId: string,
+    actorUserId: string,
+    dto: QuickSwitchPinDto,
+    branchId?: string,
+  ) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+    });
+    if (!tenant || tenant.status === "SUSPENDED") {
+      throw new ForbiddenException("Establecimiento suspendido. Contacta a soporte.");
+    }
+    if (
+      tenant.subscriptionEndsAt &&
+      tenant.subscriptionEndsAt.getTime() < Date.now()
+    ) {
+      throw new ForbiddenException(
+        "La suscripción del establecimiento ha vencido. Contacta a soporte.",
+      );
+    }
+
+    const candidates = await this.prisma.user.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        quickPinHash: { not: null },
+      },
+    });
+
+    let matched: (typeof candidates)[number] | null = null;
+    for (const candidate of candidates) {
+      if (candidate.quickPinHash && (await bcrypt.compare(dto.pin, candidate.quickPinHash))) {
+        matched = candidate;
+        break;
+      }
+    }
+    if (!matched) {
+      throw new UnauthorizedException("PIN rápido inválido");
+    }
+
+    const [branches, zones] = await Promise.all([
+      this.getAccessibleBranches(matched.tenantId, matched.id, matched.allBranches),
+      this.getAccessibleZones(matched.tenantId, matched.id, matched.allZones ?? true),
+    ]);
+    if (branches.length === 0) {
+      throw new ForbiddenException("Este integrante no tiene sede activa asignada");
+    }
+    if (branchId && !branches.some((b) => b.id === branchId)) {
+      throw new ForbiddenException("Este integrante no tiene acceso a esta sede");
+    }
+
+    const payload = { sub: matched.id, tenantId: matched.tenantId, role: matched.role };
+    const accessToken = await this.jwt.signAsync(payload);
+
+    await this.audit?.log({
+      tenantId,
+      branchId: branchId ?? branches[0]?.id,
+      userId: matched.id,
+      action: "AUTH_QUICK_SWITCH",
+      entity: "User",
+      entityId: matched.id,
+      metadata: {
+        previousUserId: actorUserId,
+        targetName: matched.name,
+        targetRole: matched.role,
+      },
+    });
+
+    return {
+      accessToken,
+      user: this.buildUserPayload(matched, tenant, branches, zones),
+    };
   }
 
   async verifyPin(tenantId: string, dto: VerifyPinDto, branchId?: string) {

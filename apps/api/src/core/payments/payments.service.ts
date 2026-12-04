@@ -10,6 +10,7 @@ import { lockCashShiftRow, lockOrderRow } from "../prisma/tx-lock.util";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { DianService } from "../dian/dian.service";
 import { PaymentMethod, SOCKET_EVENTS } from "@app/shared";
+import { releaseTableOrGroupIfIdle } from "../../modules/orders/orders-totals.helper";
 import { CreatePaymentsDto } from "./payments.dto";
 
 @Injectable()
@@ -215,21 +216,16 @@ export class PaymentsService {
           closedAt: close ? new Date() : null,
         },
       });
-      if (close && order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, close);
 
-      return { order, newPaid, close, changeCop, idempotent: false };
+      return { order, newPaid, close, changeCop, freedTableIds, idempotent: false };
     });
 
     if (result.idempotent) {
       return { ...result.order, changeCop: 0 };
     }
 
-    const { order, newPaid, close } = result;
+    const { order, newPaid, close, freedTableIds } = result;
 
     this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.ORDER_UPDATED, {
       orderId,
@@ -239,9 +235,9 @@ export class PaymentsService {
       status: close ? "PAID" : "OPEN",
     });
 
-    if (close && order.tableId) {
+    for (const freedId of freedTableIds ?? []) {
       this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
-        tableId: order.tableId,
+        tableId: freedId,
         status: "FREE",
         orderId: null,
         totalCop: 0,

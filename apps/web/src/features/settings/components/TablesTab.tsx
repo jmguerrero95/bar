@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Crown, MapPin, Pencil, Plus, Power, Printer, QrCode } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import type { TableShape } from "@app/shared";
+import { Crown, Map as MapIcon, MapPin, Pencil, Plus, Power, Printer, QrCode } from "lucide-react";
 import QRCode from "qrcode";
 import { toast } from "sonner";
 import api from "../../../lib/api";
@@ -10,7 +11,8 @@ import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { Modal } from "../../../components/ui/Modal";
-import { DEFAULT_ZONES, INPUT_CLASS, type ManagedTable } from "./types";
+import { FloorEditorModal } from "./FloorEditorModal";
+import { DEFAULT_ZONES, INPUT_CLASS, type ManagedTable, type ManagedZone } from "./types";
 
 interface TableQrCard {
   id: string;
@@ -31,6 +33,30 @@ export function TablesTab({
   const { user, hasFeature } = useAuth();
   const nightclubEnabled = hasFeature("nightclub");
   const { activeBranch } = useBranch();
+  const [zoneRecords, setZoneRecords] = useState<ManagedZone[]>([]);
+  const [floorEditorZone, setFloorEditorZone] = useState<ManagedZone | null>(null);
+  const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [editingZone, setEditingZone] = useState<ManagedZone | null>(null);
+  const [zoneForm, setZoneForm] = useState({
+    name: "",
+    floorNumber: "1",
+    color: "#F59E0B",
+  });
+  const [savingZone, setSavingZone] = useState(false);
+
+  const loadZones = useCallback(async () => {
+    try {
+      const res = await api.get("/zones?includeInactive=true");
+      setZoneRecords((res.data ?? []) as ManagedZone[]);
+    } catch {
+      /* optional on init */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadZones();
+  }, [loadZones, activeBranch?.id, tables.length]);
+
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<ManagedTable | null>(null);
   const [tableForm, setTableForm] = useState({
@@ -38,6 +64,8 @@ export function TablesTab({
     number: "",
     capacity: "4",
     zone: "Salón Principal",
+    zoneId: "" as string,
+    shape: "SQUARE" as TableShape,
     isVip: false,
     minConsumptionCop: "0",
     depositCop: "0",
@@ -61,11 +89,15 @@ export function TablesTab({
 
   function openCreateTable() {
     setEditingTable(null);
+    const defaultZoneName = zones[0] ?? "Salón Principal";
+    const matchedZone = zoneRecords.find((z) => z.name === defaultZoneName);
     setTableForm({
       name: `Mesa ${nextTableNumber}`,
       number: String(nextTableNumber),
       capacity: "4",
-      zone: zones[0] ?? "Salón Principal",
+      zone: defaultZoneName,
+      zoneId: matchedZone?.id ?? "",
+      shape: "SQUARE",
       isVip: false,
       minConsumptionCop: "0",
       depositCop: "0",
@@ -80,11 +112,62 @@ export function TablesTab({
       number: String(table.number),
       capacity: String(table.capacity),
       zone: table.zone,
+      zoneId: table.zoneId ?? "",
+      shape: table.shape ?? "SQUARE",
       isVip: Boolean(table.isVip),
       minConsumptionCop: String(table.minConsumptionCop ?? 0),
       depositCop: String(table.depositCop ?? 0),
     });
     setTableModalOpen(true);
+  }
+
+  function openCreateZone() {
+    setEditingZone(null);
+    setZoneForm({ name: "", floorNumber: "1", color: "#F59E0B" });
+    setZoneModalOpen(true);
+  }
+
+  function openEditZone(z: ManagedZone) {
+    setEditingZone(z);
+    setZoneForm({
+      name: z.name,
+      floorNumber: String(z.floorNumber),
+      color: z.color,
+    });
+    setZoneModalOpen(true);
+  }
+
+  async function saveZone() {
+    const cleanName = zoneForm.name.trim();
+    if (cleanName.length < 1) {
+      toast.error("El nombre de la zona o piso es obligatorio");
+      return;
+    }
+    const floorNumber = Math.max(1, Math.min(20, Math.trunc(Number(zoneForm.floorNumber) || 1)));
+    setSavingZone(true);
+    try {
+      if (editingZone) {
+        await api.patch(`/zones/${editingZone.id}`, {
+          name: cleanName,
+          floorNumber,
+          color: zoneForm.color,
+        });
+        toast.success("Zona actualizada");
+      } else {
+        await api.post("/zones", {
+          name: cleanName,
+          floorNumber,
+          color: zoneForm.color,
+        });
+        toast.success("Zona / piso creado");
+      }
+      setZoneModalOpen(false);
+      await Promise.all([loadZones(), onChanged()]);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo guardar la zona");
+    } finally {
+      setSavingZone(false);
+    }
   }
 
   async function saveTable() {
@@ -118,11 +201,14 @@ export function TablesTab({
 
     setSavingTable(true);
     try {
+      const matchedZone = zoneRecords.find((z) => z.name === zone);
       const payload = {
         name,
         number,
         capacity,
         zone,
+        zoneId: matchedZone?.id ?? (tableForm.zoneId || undefined),
+        shape: tableForm.shape,
         isVip: tableForm.isVip,
         minConsumptionCop,
         depositCop,
@@ -198,6 +284,10 @@ export function TablesTab({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={openCreateZone}>
+                <MapPin className="w-4 h-4" />
+                Nuevo piso / zona
+              </Button>
               <Button variant="secondary" onClick={openQrSheet} disabled={generatingQr}>
                 <QrCode className="w-4 h-4" />
                 {generatingQr ? "Generando..." : "Descargar QRs de Mesas"}
@@ -210,19 +300,57 @@ export function TablesTab({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {zones.map((zone) => {
-              const zoneTables = tables.filter((t) => t.zone === zone);
+            {(zoneRecords.length > 0
+              ? zoneRecords
+              : zones.map((z, idx) => ({
+                  id: `legacy-${idx}`,
+                  name: z,
+                  floorNumber: 1,
+                  color: "#F59E0B",
+                  sortOrder: idx,
+                  isActive: true,
+                }))
+            ).map((zr) => {
+              const zoneTables = tables.filter((t) =>
+                zr.id.startsWith("legacy-") ? t.zone === zr.name : (t.zoneId ? t.zoneId === zr.id : t.zone === zr.name),
+              );
               const activeCount = zoneTables.filter((t) => t.isActive).length;
+              const isRealZone = !zr.id.startsWith("legacy-");
               return (
                 <div
-                  key={zone}
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-xs"
+                  key={zr.id}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-xs"
                 >
-                  <MapPin className="w-3.5 h-3.5 text-amber-500" />
-                  <span className="font-medium">{zone}</span>
-                  <span className="text-zinc-500 dark:text-zinc-400">
-                    {activeCount}/{zoneTables.length} activas
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: zr.color }}
+                  />
+                  <span className="font-medium">
+                    P{zr.floorNumber} · {zr.name}
                   </span>
+                  <span className="text-zinc-500 dark:text-zinc-400">
+                    ({activeCount}/{zoneTables.length})
+                  </span>
+                  {isRealZone && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditZone(zr)}
+                        className="text-zinc-400 hover:text-amber-500 p-0.5"
+                        title="Editar zona / piso"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFloorEditorZone(zr)}
+                        className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold inline-flex items-center gap-1 hover:bg-amber-500/25"
+                      >
+                        <MapIcon className="w-3 h-3" />
+                        Plano 2D
+                      </button>
+                    </>
+                  )}
                 </div>
               );
             })}
@@ -344,11 +472,15 @@ export function TablesTab({
             </div>
           </div>
           <div>
-            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">Zona</label>
+            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">Zona / Piso</label>
             <input
               className={INPUT_CLASS}
               value={tableForm.zone}
-              onChange={(e) => setTableForm({ ...tableForm, zone: e.target.value })}
+              onChange={(e) => {
+                const nameVal = e.target.value;
+                const matched = zoneRecords.find((z) => z.name === nameVal);
+                setTableForm({ ...tableForm, zone: nameVal, zoneId: matched?.id ?? "" });
+              }}
               placeholder="Salón Principal"
             />
             <div className="flex flex-wrap gap-1.5 mt-2">
@@ -356,7 +488,10 @@ export function TablesTab({
                 <button
                   key={zone}
                   type="button"
-                  onClick={() => setTableForm({ ...tableForm, zone })}
+                  onClick={() => {
+                    const matched = zoneRecords.find((z) => z.name === zone);
+                    setTableForm({ ...tableForm, zone, zoneId: matched?.id ?? "" });
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-xs border transition ${
                     tableForm.zone === zone
                       ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
@@ -367,6 +502,22 @@ export function TablesTab({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">Forma en Plano 2D</label>
+            <select
+              className={INPUT_CLASS}
+              value={tableForm.shape}
+              onChange={(e) =>
+                setTableForm({ ...tableForm, shape: e.target.value as TableShape })
+              }
+            >
+              <option value="SQUARE">Cuadrada</option>
+              <option value="ROUND">Redonda</option>
+              <option value="RECT">Rectangular</option>
+              <option value="VIP_BOOTH">Palco VIP</option>
+            </select>
           </div>
 
           {nightclubEnabled && (
@@ -501,6 +652,70 @@ export function TablesTab({
           </div>
         )}
       </Modal>
+
+      <Modal
+        open={zoneModalOpen}
+        onClose={() => setZoneModalOpen(false)}
+        title={editingZone ? "Editar zona / piso" : "Nueva zona o piso"}
+      >
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-zinc-500 mb-1">Nombre</label>
+            <input
+              className={INPUT_CLASS}
+              value={zoneForm.name}
+              onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })}
+              placeholder="Ej. Piso 2 - Palcos VIP"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Número de piso</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                className={INPUT_CLASS}
+                value={zoneForm.floorNumber}
+                onChange={(e) => setZoneForm({ ...zoneForm, floorNumber: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Color identificador</label>
+              <input
+                type="color"
+                className="w-full h-10 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 p-1 cursor-pointer"
+                value={zoneForm.color}
+                onChange={(e) => setZoneForm({ ...zoneForm, color: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="flex gap-2 pt-2">
+            <Button
+              variant="secondary"
+              className="flex-1"
+              onClick={() => setZoneModalOpen(false)}
+              disabled={savingZone}
+            >
+              Cancelar
+            </Button>
+            <Button className="flex-1" onClick={saveZone} disabled={savingZone}>
+              {savingZone ? "Guardando..." : "Guardar"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {floorEditorZone && (
+        <FloorEditorModal
+          zone={floorEditorZone}
+          tables={tables}
+          onClose={() => setFloorEditorZone(null)}
+          onSaved={async () => {
+            await Promise.all([loadZones(), onChanged()]);
+          }}
+        />
+      )}
     </>
   );
 }

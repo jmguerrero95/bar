@@ -17,16 +17,23 @@ interface UserBranchRef {
   branch: { id: string; name: string; code: string; city: string };
 }
 
+interface UserZoneRef {
+  zone: { id: string; name: string; branchId: string; floorNumber: number };
+}
+
 interface UserRecord {
   id: string;
   name: string;
   username: string;
   role: string;
   allBranches: boolean;
+  allZones?: boolean;
   isActive: boolean;
   pinHash: string | null;
+  quickPinHash?: string | null;
   createdAt: Date;
   branches?: UserBranchRef[];
+  zones?: UserZoneRef[];
 }
 
 @Injectable()
@@ -44,11 +51,53 @@ export class UsersService {
       username: user.username,
       role: user.role,
       allBranches: user.allBranches,
+      allZones: user.allZones ?? true,
       branches: (user.branches ?? []).map((b) => b.branch),
+      zones: (user.zones ?? []).map((z) => z.zone),
       isActive: user.isActive,
       hasPin: Boolean(user.pinHash),
+      hasQuickPin: Boolean(user.quickPinHash),
       createdAt: user.createdAt,
     };
+  }
+
+  private async validateZoneIds(
+    tenantId: string,
+    zoneIds: string[],
+  ): Promise<{ id: string; branchId: string }[]> {
+    const unique = Array.from(new Set(zoneIds));
+    if (unique.length === 0) return [];
+    const found = await this.prisma.zone.findMany({
+      where: { tenantId, id: { in: unique } },
+      select: { id: true, branchId: true },
+    });
+    if (found.length !== unique.length) {
+      throw new BadRequestException("Una o más zonas no pertenecen a este local");
+    }
+    return found;
+  }
+
+  private async assertUniqueQuickPin(
+    tenantId: string,
+    quickPin: string,
+    excludeUserId?: string,
+  ): Promise<void> {
+    // EN: Enforce unique quick-switch PINs per tenant so kiosk PIN entry unambiguously identifies 1 staff member.
+    // ES: Garantiza PIN rápido único por local para que el cambio por PIN en barra identifique sin ambigüedad a un único integrante.
+    const candidates = await this.prisma.user.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        quickPinHash: { not: null },
+        ...(excludeUserId ? { id: { not: excludeUserId } } : {}),
+      },
+      select: { id: true, quickPinHash: true },
+    });
+    for (const candidate of candidates) {
+      if (candidate.quickPinHash && (await bcrypt.compare(quickPin, candidate.quickPinHash))) {
+        throw new ConflictException("Ese PIN rápido ya está asignado a otro integrante");
+      }
+    }
   }
 
   private async validateBranchIds(
@@ -95,6 +144,11 @@ export class UsersService {
         branches: {
           include: {
             branch: { select: { id: true, name: true, code: true, city: true } },
+          },
+        },
+        zones: {
+          include: {
+            zone: { select: { id: true, name: true, branchId: true, floorNumber: true } },
           },
         },
       },
@@ -156,6 +210,15 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const pinHash =
       dto.role === "OWNER" && dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
+    if (dto.quickPin) {
+      await this.assertUniqueQuickPin(tenantId, dto.quickPin);
+    }
+    const quickPinHash = dto.quickPin ? await bcrypt.hash(dto.quickPin, 10) : null;
+    const allZones = dto.allZones ?? true;
+    const validatedZones =
+      dto.zoneIds && dto.zoneIds.length > 0
+        ? await this.validateZoneIds(tenantId, dto.zoneIds)
+        : [];
 
     const user = await this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
@@ -165,8 +228,10 @@ export class UsersService {
           username: dto.username,
           passwordHash,
           pinHash,
+          quickPinHash,
           role: dto.role,
           allBranches,
+          allZones,
         },
       });
 
@@ -176,12 +241,25 @@ export class UsersService {
         });
       }
 
+      if (!allZones && validatedZones.length > 0 && typeof tx.userZone?.create === "function") {
+        for (const z of validatedZones) {
+          await tx.userZone.create({
+            data: { tenantId, branchId: z.branchId, userId: created.id, zoneId: z.id },
+          });
+        }
+      }
+
       return tx.user.findUniqueOrThrow({
         where: { id: created.id },
         include: {
           branches: {
             include: {
               branch: { select: { id: true, name: true, code: true, city: true } },
+            },
+          },
+          zones: {
+            include: {
+              zone: { select: { id: true, name: true, branchId: true, floorNumber: true } },
             },
           },
         },
@@ -284,15 +362,27 @@ export class UsersService {
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
     if (dto.allBranches !== undefined) data.allBranches = dto.allBranches;
+    if (dto.allZones !== undefined) data.allZones = dto.allZones;
     if (dto.password !== undefined) {
       data.passwordHash = await bcrypt.hash(dto.password, 10);
     }
     if (dto.pin !== undefined) {
       data.pinHash = dto.pin === null ? null : await bcrypt.hash(dto.pin, 10);
     }
+    if (dto.quickPin !== undefined) {
+      if (dto.quickPin === null) {
+        data.quickPinHash = null;
+      } else {
+        await this.assertUniqueQuickPin(tenantId, dto.quickPin, id);
+        data.quickPinHash = await bcrypt.hash(dto.quickPin, 10);
+      }
+    }
     if (nextRole !== "OWNER") {
       data.pinHash = null;
     }
+
+    const validatedZones =
+      dto.zoneIds !== undefined ? await this.validateZoneIds(tenantId, dto.zoneIds) : undefined;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data });
@@ -306,12 +396,28 @@ export class UsersService {
         }
       }
 
+      if (validatedZones !== undefined && typeof tx.userZone?.deleteMany === "function") {
+        await tx.userZone.deleteMany({ where: { tenantId, userId: id } });
+        if ((dto.allZones ?? existing.allZones) === false) {
+          for (const z of validatedZones) {
+            await tx.userZone.create({
+              data: { tenantId, branchId: z.branchId, userId: id, zoneId: z.id },
+            });
+          }
+        }
+      }
+
       return tx.user.findUniqueOrThrow({
         where: { id },
         include: {
           branches: {
             include: {
               branch: { select: { id: true, name: true, code: true, city: true } },
+            },
+          },
+          zones: {
+            include: {
+              zone: { select: { id: true, name: true, branchId: true, floorNumber: true } },
             },
           },
         },

@@ -6,6 +6,8 @@ const MAX_COP = 2_000_000_000;
 export const CreateOrderSchema = z.object({
   type: OrderTypeSchema,
   tableId: z.string().min(1).max(64).optional(),
+  isSubTab: z.boolean().optional(),
+  tabName: z.string().trim().min(1).max(50).optional(),
   notes: z.string().max(300).optional(),
   promoterId: z.string().min(1).max(64).optional().nullable(),
   clientUuid: z.string().min(4).max(120).optional(),
@@ -60,17 +62,36 @@ export const UpdateTipSchema = z.object({
 });
 export type UpdateTipDto = z.infer<typeof UpdateTipSchema>;
 
-export const SplitOrderSchema = z.object({
-  items: z
-    .array(
-      z.object({
-        orderItemId: z.string().min(1).max(64),
-        quantity: z.number().int().min(1).max(500),
-      }),
-    )
-    .min(1)
-    .max(200),
-});
+export const FractionalSplitItemSchema = z
+  .object({
+    orderItemId: z.string().min(1).max(64),
+    numerator: z.number().int().min(1).max(19),
+    denominator: z.number().int().min(2).max(20),
+  })
+  .refine((v) => v.numerator < v.denominator, {
+    message: "La fracción a separar debe ser menor al ítem completo",
+  });
+export type FractionalSplitItemDto = z.infer<typeof FractionalSplitItemSchema>;
+
+export const SplitOrderSchema = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          orderItemId: z.string().min(1).max(64),
+          quantity: z.number().int().min(1).max(500),
+        }),
+      )
+      .max(200)
+      .optional()
+      .default([]),
+    fractionalItems: z.array(FractionalSplitItemSchema).max(50).optional().default([]),
+    keepOnTable: z.boolean().optional().default(false),
+    tabName: z.string().trim().min(1).max(50).optional(),
+  })
+  .refine((v) => v.items.length > 0 || v.fractionalItems.length > 0, {
+    message: "Selecciona al menos un producto o fracción para separar",
+  });
 export type SplitOrderDto = z.infer<typeof SplitOrderSchema>;
 
 export const WaiveVipPenaltySchema = z.object({

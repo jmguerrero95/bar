@@ -274,7 +274,11 @@ export default function PaymentModal({
   }
 
   function splitEqual(n: number) {
-    const part = Math.ceil(remaining / n);
+    if (!Number.isFinite(n) || n < 2) return;
+    const part = Math.min(remaining, Math.ceil(remaining / Math.trunc(n)));
+    if (activeMethod !== "CASH") setCash("0");
+    if (activeMethod !== "NEQUI") setNequi("0");
+    if (activeMethod !== "CARD") setCard("0");
     setMethodAmount(activeMethod, String(part));
   }
 
@@ -886,55 +890,61 @@ export default function PaymentModal({
           />
         </div>
 
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] text-zinc-500 mr-1">Dividir saldo:</span>
+          {[2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => splitEqual(n)}
+              className="min-h-10 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 tabular-nums"
+            >
+              ÷{n} ({formatCop(Math.min(remaining, Math.ceil(remaining / n)))})
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              const others =
+                (activeMethod === "CASH" ? 0 : cashN) +
+                (activeMethod === "NEQUI" ? 0 : nequiN) +
+                (activeMethod === "CARD" ? 0 : cardN);
+              setMethodAmount(activeMethod, String(Math.max(0, remaining - others)));
+            }}
+            className="min-h-10 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+          >
+            Restante
+          </button>
+        </div>
+
         {activeMethod === "CASH" && (
-          <div className="space-y-2">
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const others = nequiN + cardN;
+                setCash(String(Math.max(0, remaining - others)));
+              }}
+              className="min-h-11 px-2 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            >
+              Exacto
+            </button>
+            {quickCash.map((q) => (
               <button
-                onClick={() => {
-                  const others = nequiN + cardN;
-                  setCash(String(Math.max(0, remaining - others)));
-                }}
-                className="min-h-11 px-2 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                key={q}
+                type="button"
+                onClick={() => addCash(q)}
+                className="min-h-11 px-2 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 tabular-nums"
               >
-                Exacto
+                +{formatCop(q)}
               </button>
-              {quickCash.map((q) => (
-                <button
-                  key={q}
-                  onClick={() => addCash(q)}
-                  className="min-h-11 px-2 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 tabular-nums"
-                >
-                  +{formatCop(q)}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              {[2, 3, 4].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => splitEqual(n)}
-                  className="min-h-11 flex-1 py-2 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
-                >
-                  ÷{n}
-                </button>
-              ))}
-              <button
-                onClick={() =>
-                  setMethodAmount(
-                    activeMethod,
-                    String(Math.max(0, remaining - nequiN - cardN)),
-                  )
-                }
-                className="min-h-11 flex-1 py-2 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700"
-              >
-                Restante
-              </button>
-            </div>
+            ))}
           </div>
         )}
 
         {(activeMethod === "NEQUI" || activeMethod === "CARD") && (
           <button
+            type="button"
             onClick={() => {
               const current = activeMethod === "NEQUI" ? nequiN : cardN;
               const others = totalIngresado - current;

@@ -10,7 +10,7 @@ import {
 } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { AuthService } from "./auth.service";
-import { LoginDto, VerifyPinDto } from "./auth.dto";
+import { LoginDto, QuickSwitchPinDto, VerifyPinDto } from "./auth.dto";
 import { JwtAuthGuard } from "./jwt-auth.guard";
 import { CurrentUser } from "./current-user.decorator";
 
@@ -42,6 +42,23 @@ export class AuthController {
   ) {
     return this.auth.verifyPin(
       user.tenantId,
+      dto,
+      branchId?.trim() || undefined,
+    );
+  }
+
+  @Post("quick-switch")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @UseGuards(JwtAuthGuard)
+  quickSwitch(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @Body() dto: QuickSwitchPinDto,
+    @Headers("x-branch-id") branchId?: string,
+  ) {
+    return this.auth.quickSwitch(
+      user.tenantId,
+      user.id,
       dto,
       branchId?.trim() || undefined,
     );

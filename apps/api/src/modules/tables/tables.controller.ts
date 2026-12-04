@@ -1,9 +1,11 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards } from "@nestjs/common";
+import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards } from "@nestjs/common";
 import { TablesService } from "./tables.service";
 import {
   CreateTableDto,
   UpdateTableDto,
   UpdateTableStatusDto,
+  JoinTablesGroupDto,
+  DetachTableFromGroupDto,
 } from "./tables.dto";
 import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
 import { RolesGuard } from "../../core/auth/roles.guard";
@@ -21,10 +23,37 @@ export class TablesController {
   @Get()
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   findAll(
-    @CurrentUser() user: { tenantId: string },
+    @CurrentUser() user: { id: string; tenantId: string; role: string; allZones?: boolean },
     @CurrentBranch() branch: BranchContext,
+    @Query("includeAll") includeAll?: string,
   ) {
-    return this.service.findAll(user.tenantId, branch.id);
+    return this.service.findAll(
+      user.tenantId,
+      branch.id,
+      user,
+      includeAll === "true",
+    );
+  }
+
+  @Post("groups")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  joinGroup(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentBranch() branch: BranchContext,
+    @Body() dto: JoinTablesGroupDto,
+  ) {
+    return this.service.joinGroup(user.tenantId, branch.id, user.id, dto);
+  }
+
+  @Post("groups/:groupId/detach")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  detachFromGroup(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentBranch() branch: BranchContext,
+    @Param("groupId") groupId: string,
+    @Body() dto: DetachTableFromGroupDto,
+  ) {
+    return this.service.detachFromGroup(user.tenantId, branch.id, user.id, groupId, dto);
   }
 
   @Get("manage")

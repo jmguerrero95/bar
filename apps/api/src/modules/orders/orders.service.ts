@@ -14,8 +14,8 @@ import {
 } from "./orders-inventory.helper";
 import {
   computeOrderTotals,
-  freeTableIfAutoClosed,
   lockAndLoadOpenOrder,
+  releaseTableOrGroupIfIdle,
   sumActiveOrderItemsCop,
 } from "./orders-totals.helper";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
@@ -80,6 +80,7 @@ export class OrdersService {
       paidCop: number;
       status: string;
       tableStatus?: "FREE" | "OCCUPIED" | "PAYING";
+      freedTableIds?: string[];
     },
   ): void {
     this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.ORDER_UPDATED, {
@@ -89,11 +90,22 @@ export class OrdersService {
       paidCop: params.paidCop,
       status: params.status,
     });
+    if (params.freedTableIds && params.freedTableIds.length > 0) {
+      for (const tid of params.freedTableIds) {
+        this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
+          tableId: tid,
+          status: "FREE",
+          orderId: null,
+          totalCop: 0,
+        });
+      }
+      return;
+    }
     if (params.tableId) {
       const freed =
         params.tableStatus === "FREE" ||
-        params.status === "PAID" ||
-        params.status === "CANCELLED";
+        ((params.status === "PAID" || params.status === "CANCELLED") &&
+          params.tableStatus !== "OCCUPIED");
       this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
         tableId: params.tableId,
         status: params.tableStatus ?? (freed ? "FREE" : "OCCUPIED"),
@@ -124,6 +136,9 @@ export class OrdersService {
       type: o.type,
       tableId: o.tableId,
       tableName: o.table?.name ?? null,
+      tableGroupId: o.tableGroupId,
+      tabName: o.tabName,
+      isSubTab: o.isSubTab,
       status: o.status,
       totalCop: o.totalCop,
       paidCop: o.paidCop,
@@ -137,6 +152,14 @@ export class OrdersService {
       where: { id, tenantId, branchId },
       include: {
         table: true,
+        tableGroup: {
+          include: {
+            tables: {
+              select: { id: true, name: true, number: true, isVip: true },
+              orderBy: { number: "asc" },
+            },
+          },
+        },
         waiter: true,
         promoter: { select: { id: true, name: true } },
         items: { include: { product: true, addedBy: true, station: true } },
@@ -147,7 +170,29 @@ export class OrdersService {
       },
     });
     if (!order) throw new NotFoundException("Comanda no encontrada");
-    return order;
+
+    const siblingScope = order.tableGroupId
+      ? { tableGroupId: order.tableGroupId }
+      : order.tableId
+        ? { tableId: order.tableId }
+        : null;
+
+    const siblingTabs = siblingScope
+      ? await this.prisma.order.findMany({
+          where: { tenantId, branchId, status: "OPEN", ...siblingScope },
+          select: {
+            id: true,
+            orderNumber: true,
+            tabName: true,
+            isSubTab: true,
+            totalCop: true,
+            paidCop: true,
+          },
+          orderBy: [{ isSubTab: "asc" }, { openedAt: "asc" }],
+        })
+      : [];
+
+    return { ...order, siblingTabs };
   }
 
   async create(
@@ -169,6 +214,7 @@ export class OrdersService {
     try {
       order = await this.prisma.$transaction(async (tx) => {
         let table = null;
+        let effectiveSubTab = false;
         if (dto.type === "TABLE") {
           if (!dto.tableId) throw new BadRequestException("tableId requerido");
           await lockTableRow(tx, dto.tableId);
@@ -177,67 +223,79 @@ export class OrdersService {
           });
           if (!table) throw new NotFoundException("Mesa no encontrada");
           if (!table.isActive) throw new BadRequestException("La mesa está desactivada");
-          if (table.status !== "FREE") throw new ConflictException("La mesa no está libre");
+          if (table.status !== "FREE" && !dto.isSubTab) {
+            throw new ConflictException("La mesa no está libre");
+          }
+          effectiveSubTab = Boolean(dto.isSubTab && table.status !== "FREE");
         }
 
-      if (dto.promoterId) {
-        const promo = await tx.promoter.findFirst({
-          where: { id: dto.promoterId, tenantId, isActive: true },
-          select: { id: true },
+        if (dto.promoterId) {
+          const promo = await tx.promoter.findFirst({
+            where: { id: dto.promoterId, tenantId, isActive: true },
+            select: { id: true },
+          });
+          if (!promo) throw new BadRequestException("Promotor RRPP inválido");
+        }
+
+        const count = await tx.order.count({
+          where: { tenantId, branchId, cashShiftId: shift.id },
         });
-        if (!promo) throw new BadRequestException("Promotor RRPP inválido");
-      }
+        const orderNumber = count + 1;
 
-      const count = await tx.order.count({
-        where: { tenantId, branchId, cashShiftId: shift.id },
-      });
-      const orderNumber = count + 1;
+        // EN: Personal sub-tabs inherit the physical table/group without re-charging VIP minimums or deposits.
+        // ES: Las sub-cuentas personales comparten la mesa/grupo sin duplicar el consumo mínimo ni el abono VIP.
+        const minConsumptionCop =
+          !effectiveSubTab && table && table.isVip
+            ? Math.max(0, table.minConsumptionCop ?? 0)
+            : 0;
+        const depositCop =
+          !effectiveSubTab && table && table.isVip
+            ? Math.max(0, table.depositCop ?? 0)
+            : 0;
 
-      const minConsumptionCop =
-        table && table.isVip ? Math.max(0, table.minConsumptionCop ?? 0) : 0;
-      const depositCop =
-        table && table.isVip ? Math.max(0, table.depositCop ?? 0) : 0;
+        const offlineCreatedAt =
+          dto.offlineCreatedAt && !Number.isNaN(Date.parse(dto.offlineCreatedAt))
+            ? new Date(dto.offlineCreatedAt)
+            : undefined;
 
-      const offlineCreatedAt =
-        dto.offlineCreatedAt && !Number.isNaN(Date.parse(dto.offlineCreatedAt))
-          ? new Date(dto.offlineCreatedAt)
-          : undefined;
-
-      const o = await tx.order.create({
-        data: {
-          tenantId,
-          branchId,
-          tableId: dto.type === "TABLE" ? dto.tableId : null,
-          cashShiftId: shift.id,
-          waiterId: userId,
-          promoterId: dto.promoterId ?? null,
-          orderNumber,
-          type: dto.type,
-          status: "OPEN",
-          minConsumptionCop,
-          paidCop: depositCop,
-          notes: dto.notes,
-          ...(dto.clientUuid ? { clientUuid: dto.clientUuid } : {}),
-          ...(offlineCreatedAt ? { offlineCreatedAt } : {}),
-        },
-      });
-
-      if (depositCop > 0) {
-        await tx.payment.create({
+        const o = await tx.order.create({
           data: {
             tenantId,
             branchId,
-            orderId: o.id,
+            tableId: dto.type === "TABLE" ? dto.tableId : null,
+            tableGroupId: table?.tableGroupId ?? null,
             cashShiftId: shift.id,
-            receivedById: userId,
-            method: "OTHER",
-            amountCop: depositCop,
-            reference: "Abono Reserva Palco",
+            waiterId: userId,
+            promoterId: dto.promoterId ?? null,
+            orderNumber,
+            type: dto.type,
+            status: "OPEN",
+            isSubTab: effectiveSubTab,
+            tabName: effectiveSubTab ? (dto.tabName?.trim() || "Personal") : dto.tabName?.trim() || null,
+            minConsumptionCop,
+            paidCop: depositCop,
+            notes: dto.notes,
+            ...(dto.clientUuid ? { clientUuid: dto.clientUuid } : {}),
+            ...(offlineCreatedAt ? { offlineCreatedAt } : {}),
           },
         });
-      }
 
-        if (table) {
+        if (depositCop > 0) {
+          await tx.payment.create({
+            data: {
+              tenantId,
+              branchId,
+              orderId: o.id,
+              cashShiftId: shift.id,
+              receivedById: userId,
+              method: "OTHER",
+              amountCop: depositCop,
+              reference: "Abono Reserva Palco",
+            },
+          });
+        }
+
+        if (table && table.status === "FREE") {
           await tx.table.update({
             where: { id: table.id },
             data: { status: "OCCUPIED" },
@@ -493,6 +551,42 @@ export class OrdersService {
     return { orderId, roundNumber: nextRound, items: createdItems };
   }
 
+  async repeatLastRound(
+    tenantId: string,
+    branchId: string,
+    userId: string,
+    orderId: string,
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, tenantId, branchId, status: "OPEN" },
+      include: {
+        items: {
+          where: { status: { not: "VOIDED" } },
+          include: { product: { select: { name: true, isActive: true } } },
+        },
+      },
+    });
+    if (!order) throw new BadRequestException("La comanda no está disponible");
+
+    const eligible = order.items.filter(
+      (i) => i.product.name !== "Consumo Mínimo No Alcanzado" && i.product.isActive,
+    );
+    if (eligible.length === 0) {
+      throw new BadRequestException("No hay rondas previas disponibles para repetir");
+    }
+
+    const lastRound = eligible.reduce((max, i) => Math.max(max, i.roundNumber), 0);
+    const items = eligible
+      .filter((i) => i.roundNumber === lastRound)
+      .map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+        ...(i.notes ? { notes: i.notes } : {}),
+      }));
+
+    return this.addItems(tenantId, branchId, userId, orderId, { items });
+  }
+
   async move(
     tenantId: string,
     branchId: string,
@@ -508,6 +602,11 @@ export class OrdersService {
         "Comanda no disponible",
       );
       const sourceTableId = order.tableId;
+      if (order.tableGroupId) {
+        throw new ConflictException(
+          "Separa primero la mesa del grupo físico antes de mover la cuenta",
+        );
+      }
       if (sourceTableId && sourceTableId === dto.targetTableId) {
         throw new ConflictException("La comanda ya se encuentra en esta mesa");
       }
@@ -522,22 +621,22 @@ export class OrdersService {
         throw new ConflictException("Mesa destino no disponible");
       }
 
-      await tx.order.update({ where: { id: orderId }, data: { tableId: target.id } });
+      await tx.order.update({
+        where: { id: orderId },
+        data: { tableId: target.id, isSubTab: false },
+      });
       await tx.table.update({ where: { id: target.id }, data: { status: "OCCUPIED" } });
-      if (sourceTableId) {
-        await tx.table.update({
-          where: { id: sourceTableId },
-          data: { status: "FREE" },
-        });
-      }
-      return { order, target, sourceTableId };
+      const freedSourceIds = sourceTableId
+        ? await releaseTableOrGroupIfIdle(tx, tenantId, order, true)
+        : [];
+      return { order, target, freedSourceIds };
     });
 
-    const { order, target, sourceTableId } = result;
+    const { order, target, freedSourceIds } = result;
 
-    if (sourceTableId) {
+    for (const sid of freedSourceIds) {
       this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
-        tableId: sourceTableId,
+        tableId: sid,
         status: "FREE",
         orderId: null,
         totalCop: 0,
@@ -629,17 +728,17 @@ export class OrdersService {
         where: { id: source.id },
         data: { status: "CANCELLED", closedAt: new Date() },
       });
-      await freeTableIfAutoClosed(tx, source.tableId, true);
-      await freeTableIfAutoClosed(tx, target.tableId, autoClose);
+      const freedSourceIds = await releaseTableOrGroupIfIdle(tx, tenantId, source, true);
+      const freedTargetIds = await releaseTableOrGroupIfIdle(tx, tenantId, target, autoClose);
 
-      return { source, target, autoClose };
+      return { source, target, autoClose, freedSourceIds, freedTargetIds };
     });
 
-    const { source, target, autoClose } = result;
+    const { source, target, autoClose, freedSourceIds, freedTargetIds } = result;
 
-    if (source.tableId) {
+    for (const tid of freedSourceIds) {
       this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
-        tableId: source.tableId,
+        tableId: tid,
         status: "FREE",
         orderId: null,
         totalCop: 0,
@@ -652,7 +751,12 @@ export class OrdersService {
       totalCop: updatedTarget?.totalCop ?? 0,
       paidCop: updatedTarget?.paidCop ?? 0,
       status: autoClose ? "PAID" : (updatedTarget?.status ?? "OPEN"),
-      tableStatus: target.tableId ? (autoClose ? "FREE" : "OCCUPIED") : undefined,
+      tableStatus: target.tableId
+        ? freedTargetIds.length > 0
+          ? "FREE"
+          : "OCCUPIED"
+        : undefined,
+      freedTableIds: freedTargetIds,
     });
     return updatedTarget;
   }
@@ -762,12 +866,12 @@ export class OrdersService {
         },
       });
 
-      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, autoClose);
 
-      return { item, order, voidLogId: voidLog.id, newTotal, paidCop, autoClose };
+      return { item, order, voidLogId: voidLog.id, newTotal, paidCop, autoClose, freedTableIds };
     });
 
-    const { item, order, voidLogId, newTotal, paidCop, autoClose } = result;
+    const { item, order, voidLogId, newTotal, paidCop, autoClose, freedTableIds } = result;
     const table = order.tableId
       ? await this.prisma.table.findUnique({ where: { id: order.tableId } })
       : null;
@@ -805,7 +909,12 @@ export class OrdersService {
       totalCop: newTotal,
       paidCop,
       status: autoClose ? "PAID" : order.status,
-      tableStatus: order.tableId ? (autoClose ? "FREE" : "OCCUPIED") : undefined,
+      tableStatus: order.tableId
+        ? freedTableIds.length > 0
+          ? "FREE"
+          : "OCCUPIED"
+        : undefined,
+      freedTableIds,
     });
 
     return { success: true };
@@ -845,25 +954,26 @@ export class OrdersService {
         },
       });
 
-      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, autoClose);
 
-      return updatedOrder;
+      return { updatedOrder, freedTableIds };
     });
 
     this.emitOrderAndTable(tenantId, branchId, {
       orderId,
-      tableId: updated.tableId,
-      totalCop: updated.totalCop,
-      paidCop: updated.paidCop,
-      status: updated.status,
-      tableStatus: updated.tableId
-        ? updated.status === "PAID"
+      tableId: updated.updatedOrder.tableId,
+      totalCop: updated.updatedOrder.totalCop,
+      paidCop: updated.updatedOrder.paidCop,
+      status: updated.updatedOrder.status,
+      tableStatus: updated.updatedOrder.tableId
+        ? updated.freedTableIds.length > 0
           ? "FREE"
           : "OCCUPIED"
         : undefined,
+      freedTableIds: updated.freedTableIds,
     });
 
-    return updated;
+    return updated.updatedOrder;
   }
 
   async applyDiscount(
@@ -929,9 +1039,9 @@ export class OrdersService {
         },
       });
 
-      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, autoClose);
 
-      return { order, updated, discountCop, newTotal, autoClose };
+      return { order, updated, discountCop, newTotal, autoClose, freedTableIds };
     });
 
     await this.audit.log({
@@ -970,10 +1080,11 @@ export class OrdersService {
       paidCop: result.updated.paidCop,
       status: result.updated.status,
       tableStatus: result.order.tableId
-        ? result.autoClose
+        ? result.freedTableIds.length > 0
           ? "FREE"
           : "OCCUPIED"
         : undefined,
+      freedTableIds: result.freedTableIds,
     });
 
     return result.updated;
@@ -1006,11 +1117,24 @@ export class OrdersService {
       });
 
       const requested = new Map<string, number>();
-      for (const req of dto.items) {
+      for (const req of dto.items ?? []) {
         requested.set(
           req.orderItemId,
           (requested.get(req.orderItemId) ?? 0) + req.quantity,
         );
+      }
+
+      const fractionalMap = new Map<string, { numerator: number; denominator: number }>();
+      for (const frac of dto.fractionalItems ?? []) {
+        if (requested.has(frac.orderItemId) || fractionalMap.has(frac.orderItemId)) {
+          throw new BadRequestException(
+            "No puedes combinar separación completa y fraccionada sobre el mismo ítem",
+          );
+        }
+        fractionalMap.set(frac.orderItemId, {
+          numerator: frac.numerator,
+          denominator: frac.denominator,
+        });
       }
 
       for (const [itemId, qty] of requested.entries()) {
@@ -1027,11 +1151,23 @@ export class OrdersService {
         }
       }
 
+      for (const itemId of fractionalMap.keys()) {
+        const item = items.find((i) => i.id === itemId);
+        if (!item) {
+          throw new BadRequestException(
+            "El ítem fraccionado no pertenece a la comanda",
+          );
+        }
+        if (item.totalPriceCop <= 0) {
+          throw new BadRequestException("No se puede fraccionar un ítem en $0");
+        }
+      }
+
       const remainingUnits = items.reduce(
         (sum, item) => sum + item.quantity - (requested.get(item.id) ?? 0),
         0,
       );
-      if (remainingUnits <= 0) {
+      if (remainingUnits <= 0 && fractionalMap.size === 0) {
         throw new BadRequestException(
           "No puedes separar todos los productos; cobra la comanda completa",
         );
@@ -1041,15 +1177,19 @@ export class OrdersService {
         where: { tenantId, branchId, cashShiftId: source.cashShiftId },
       });
 
+      const keepOnTable = Boolean(dto.keepOnTable && source.tableId);
       const splitOrder = await tx.order.create({
         data: {
           tenantId,
           branchId,
-          tableId: null,
+          tableId: keepOnTable ? source.tableId : null,
+          tableGroupId: keepOnTable ? source.tableGroupId : null,
           cashShiftId: source.cashShiftId,
           waiterId: source.waiterId,
           orderNumber: orderCount + 1,
-          type: "QUICK_BAR",
+          type: keepOnTable ? "TABLE" : "QUICK_BAR",
+          isSubTab: keepOnTable,
+          tabName: keepOnTable ? (dto.tabName?.trim() || "Personal") : null,
           status: "OPEN",
           notes:
             "División de " + (source.table?.name ?? "Comanda #" + source.orderNumber),
@@ -1058,6 +1198,45 @@ export class OrdersService {
 
       for (const item of items) {
         const qty = requested.get(item.id) ?? 0;
+        const frac = fractionalMap.get(item.id);
+        if (frac) {
+          // EN: Split monetary value cleanly (split + remain === original) without touching bottle stock.
+          // ES: Divide el valor exacto en COP (separado + restante === original) sin alterar inventario de botella.
+          const splitTotal = Math.round((item.totalPriceCop * frac.numerator) / frac.denominator);
+          const remainTotal = item.totalPriceCop - splitTotal;
+          const remainTag = `(${frac.denominator - frac.numerator}/${frac.denominator})`;
+          const splitTag = `(${frac.numerator}/${frac.denominator})`;
+
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: {
+              unitPriceCop: Math.round(remainTotal / Math.max(1, item.quantity)),
+              totalPriceCop: remainTotal,
+              notes: item.notes ? `${item.notes} ${remainTag}` : remainTag,
+            },
+          });
+          await tx.orderItem.create({
+            data: {
+              tenantId,
+              branchId,
+              orderId: splitOrder.id,
+              productId: item.productId,
+              stationId: item.stationId,
+              addedById: item.addedById,
+              roundNumber: item.roundNumber,
+              quantity: item.quantity,
+              unitPriceCop: Math.round(splitTotal / Math.max(1, item.quantity)),
+              unitCostCop: Math.round((item.unitCostCop * frac.numerator) / frac.denominator),
+              totalPriceCop: splitTotal,
+              notes: item.notes ? `${item.notes} ${splitTag}` : splitTag,
+              status: item.status,
+              sentToKdsAt: item.sentToKdsAt,
+              readyAt: item.readyAt,
+            },
+          });
+          continue;
+        }
+
         if (qty <= 0) continue;
 
         if (qty === item.quantity) {
@@ -1120,7 +1299,9 @@ export class OrdersService {
         },
       });
 
-      await freeTableIfAutoClosed(tx, source.tableId, sourceAutoClose);
+      const freedSourceIds = keepOnTable
+        ? []
+        : await releaseTableOrGroupIfIdle(tx, tenantId, source, sourceAutoClose);
 
       const splitItems = await tx.orderItem.findMany({
         where: { tenantId, orderId: splitOrder.id },
@@ -1138,6 +1319,7 @@ export class OrdersService {
         source: updatedSource ?? source,
         splitOrder: updatedSplit,
         sourceAutoClose,
+        freedSourceIds,
       };
     });
 
@@ -1148,17 +1330,19 @@ export class OrdersService {
       paidCop: result.source.paidCop,
       status: result.source.status,
       tableStatus: result.source.tableId
-        ? result.sourceAutoClose
+        ? result.freedSourceIds.length > 0
           ? "FREE"
           : "OCCUPIED"
         : undefined,
+      freedTableIds: result.freedSourceIds,
     });
     this.emitOrderAndTable(tenantId, branchId, {
       orderId: result.splitOrder.id,
-      tableId: null,
+      tableId: result.splitOrder.tableId,
       totalCop: result.splitOrder.totalCop,
       paidCop: result.splitOrder.paidCop,
       status: result.splitOrder.status,
+      tableStatus: result.splitOrder.tableId ? "OCCUPIED" : undefined,
     });
 
     return { sourceOrder: result.source, splitOrder: result.splitOrder };
@@ -1180,17 +1364,22 @@ export class OrdersService {
         where: { id: orderId },
         data: { status: "CANCELLED", closedAt: new Date() },
       });
-      await freeTableIfAutoClosed(tx, order.tableId, true);
-      return order;
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, true);
+      return { order, freedTableIds };
     });
 
     this.emitOrderAndTable(tenantId, branchId, {
       orderId,
-      tableId: result.tableId,
+      tableId: result.order.tableId,
       totalCop: 0,
       paidCop: 0,
       status: "CANCELLED",
-      tableStatus: result.tableId ? "FREE" : undefined,
+      tableStatus: result.order.tableId
+        ? result.freedTableIds.length > 0
+          ? "FREE"
+          : "OCCUPIED"
+        : undefined,
+      freedTableIds: result.freedTableIds,
     });
     return { success: true };
   }

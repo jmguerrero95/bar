@@ -18,6 +18,13 @@ export interface UserBranchSummary {
   isActive: boolean;
 }
 
+export interface UserZoneSummary {
+  id: string;
+  name: string;
+  branchId: string;
+  floorNumber: number;
+}
+
 export interface TenantLimits {
   maxBranches: number;
   maxDevices: number;
@@ -30,6 +37,8 @@ export interface AuthUser {
   username: string;
   role: string;
   allBranches: boolean;
+  allZones?: boolean;
+  hasQuickPin?: boolean;
   tenantId: string;
   tenantName: string;
   tenantSlug?: string;
@@ -39,6 +48,7 @@ export interface AuthUser {
   tenantLimits: TenantLimits;
   tenantFeatures: TenantFeatures;
   branches: UserBranchSummary[];
+  zones?: UserZoneSummary[];
   defaultBranchId: string | null;
 }
 
@@ -46,6 +56,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   login: (token: string, user: AuthUser) => void;
+  applySession: (token: string, user: AuthUser) => void;
   logout: () => void;
   refreshMe: () => Promise<void>;
   hasFeature: (key: TenantFeatureKey) => boolean;
@@ -79,6 +90,8 @@ function normalizeUser(raw: Partial<AuthUser>): AuthUser {
     username: raw.username ?? "",
     role: raw.role ?? "WAITER",
     allBranches: Boolean(raw.allBranches),
+    allZones: raw.allZones ?? true,
+    hasQuickPin: Boolean(raw.hasQuickPin),
     tenantId: raw.tenantId ?? "",
     tenantName: raw.tenantName ?? "",
     tenantSlug: raw.tenantSlug ?? undefined,
@@ -88,6 +101,7 @@ function normalizeUser(raw: Partial<AuthUser>): AuthUser {
     tenantLimits: limits,
     tenantFeatures,
     branches,
+    zones: Array.isArray(raw.zones) ? raw.zones : [],
     defaultBranchId: raw.defaultBranchId ?? null,
   };
 }
@@ -133,6 +147,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const initialBranchId =
       validSaved ?? normalized.defaultBranchId ?? normalized.branches[0]?.id ?? null;
     setApiBranchId(initialBranchId);
+    setToken(t);
+    setUser(normalized);
+  }, []);
+
+  const applySession = useCallback((t: string, u: AuthUser) => {
+    const normalized = normalizeUser(u);
     setToken(t);
     setUser(normalized);
   }, []);
@@ -184,7 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, refreshMe, hasFeature }}>
+    <AuthContext.Provider value={{ user, token, login, applySession, logout, refreshMe, hasFeature }}>
       {children}
     </AuthContext.Provider>
   );

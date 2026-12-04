@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { useBranch } from "../lib/branch";
 import { useSocketEvent } from "../lib/socket";
@@ -7,7 +8,7 @@ import { idbGet, idbPut, type CachedShiftRecord } from "../lib/offline/offlineDb
 import { isNetworkError } from "../lib/offline/offlineSync";
 import { Button } from "./ui/Button";
 import { PageLoader } from "./ui/Skeleton";
-import { Wallet } from "lucide-react";
+import { BarChart3, LayoutDashboard, Package, Settings, Wallet } from "lucide-react";
 
 interface Shift {
   id: string;
@@ -114,6 +115,126 @@ export default function ShiftGate({ children }: { children: React.ReactNode }) {
         </div>
       );
     }
+
+    const isOwner = user?.role === "OWNER";
+
+    if (isOwner) {
+      return (
+        <div className="max-w-4xl mx-auto py-4 space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                  <Wallet className="w-5 h-5 text-amber-500" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-semibold">Abrir Turno de Servicio</h2>
+                  <p className="text-xs text-zinc-500">
+                    Para tomar comandas o cobrar en {activeBranch?.name ?? "esta sede"}
+                  </p>
+                </div>
+              </div>
+              {error && <div className="text-sm text-rose-500">{error}</div>}
+              {registers.length > 1 && (
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1.5">Caja</label>
+                  <select
+                    value={selectedRegisterId}
+                    onChange={(e) => setSelectedRegisterId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
+                  >
+                    {registers.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs text-zinc-500 mb-1.5">Efectivo base (COP)</label>
+                <input
+                  type="number"
+                  className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
+                  value={baseCash}
+                  onChange={(e) => setBaseCash(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {["0", "100000", "200000", "500000"].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setBaseCash(v)}
+                    className="py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 tabular-nums"
+                  >
+                    ${Number(v).toLocaleString("es-CO")}
+                  </button>
+                ))}
+              </div>
+              <Button onClick={handleOpen} disabled={opening} className="w-full" size="lg">
+                {opening ? "Abriendo..." : "Abrir Turno"}
+              </Button>
+            </div>
+
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+              <div>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  Modo Alistamiento / Fuera de Horario
+                </span>
+                <h2 className="text-lg font-semibold mt-2">Gestión sin abrir caja</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Administra inventario, compras a proveedor, mesas y personal sin iniciar turno POS.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <Link
+                  to="/catalog"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <Package className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Menú y Compras</div>
+                    <div className="text-xs text-zinc-500">Stock, precios y facturas</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/settings"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <Settings className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Mesas, Plano y Equipo</div>
+                    <div className="text-xs text-zinc-500">Zonas, pisos y PIN rápido</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/dashboard"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <LayoutDashboard className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Resumen Gerencial</div>
+                    <div className="text-xs text-zinc-500">Indicadores y alertas</div>
+                  </div>
+                </Link>
+                <Link
+                  to="/reports"
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-amber-500/60 transition flex items-start gap-3"
+                >
+                  <BarChart3 className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold">Reportes y Turnos</div>
+                    <div className="text-xs text-zinc-500">Exportar Excel y auditorías</div>
+                  </div>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 w-full max-w-sm space-y-4 shadow-xl">

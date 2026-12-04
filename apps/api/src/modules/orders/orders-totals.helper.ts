@@ -33,6 +33,79 @@ export async function freeTableIfAutoClosed(
   });
 }
 
+/**
+ * EN: Releases a table or an entire physical TableGroup ONLY when zero other OPEN orders (personal
+ *     sub-tabs or sibling group tabs) remain linked to it, avoiding premature FREE transitions.
+ * ES: Libera una mesa o un grupo físico (TableGroup) SOLO cuando no quedan otras cuentas OPEN
+ *     (sub-cuentas personales o del grupo) asociadas, evitando liberar mesas aún ocupadas.
+ */
+export async function releaseTableOrGroupIfIdle(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  order: { id: string; tableId?: string | null; tableGroupId?: string | null },
+  shouldRelease = true,
+): Promise<string[]> {
+  if (!shouldRelease) return [];
+
+  if (order.tableGroupId && typeof tx.order?.findMany === "function") {
+    const siblingsInGroup = await tx.order.findMany({
+      where: {
+        tenantId,
+        tableGroupId: order.tableGroupId,
+        status: "OPEN",
+        id: { not: order.id },
+      },
+      select: { id: true },
+    });
+    if (siblingsInGroup.some((s) => s.id !== order.id)) return [];
+
+    const groupTables =
+      typeof tx.table?.findMany === "function"
+        ? await tx.table.findMany({
+            where: { tenantId, tableGroupId: order.tableGroupId },
+            select: { id: true },
+          })
+        : [];
+    const tableIds = groupTables.map((t) => t.id);
+
+    if (typeof tx.table?.updateMany === "function") {
+      await tx.table.updateMany({
+        where: { tenantId, tableGroupId: order.tableGroupId },
+        data: { status: "FREE", tableGroupId: null },
+      });
+    }
+    if (typeof tx.tableGroup?.update === "function") {
+      await tx.tableGroup.update({
+        where: { id: order.tableGroupId },
+        data: { status: "CLOSED", closedAt: new Date() },
+      });
+    }
+    if (tableIds.length > 0) return tableIds;
+    return order.tableId ? [order.tableId] : [];
+  }
+
+  if (!order.tableId) return [];
+
+  if (typeof tx.order?.findMany === "function") {
+    const siblingsOnTable = await tx.order.findMany({
+      where: {
+        tenantId,
+        tableId: order.tableId,
+        status: "OPEN",
+        id: { not: order.id },
+      },
+      select: { id: true },
+    });
+    if (siblingsOnTable.some((s) => s.id !== order.id)) return [];
+  }
+
+  await tx.table.update({
+    where: { id: order.tableId },
+    data: { status: "FREE" },
+  });
+  return [order.tableId];
+}
+
 export async function lockAndLoadOpenOrder(
   tx: Prisma.TransactionClient,
   tenantId: string,

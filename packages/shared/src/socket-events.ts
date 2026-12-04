@@ -1,5 +1,6 @@
 export const SOCKET_EVENTS = {
   TABLE_UPDATED: "table:updated",
+  ZONE_UPDATED: "zone:updated",
   ORDER_UPDATED: "order:updated",
   KDS_ROUND_CREATED: "kds:round_created",
   KDS_ITEM_READY: "kds:item_ready",

@@ -1,4 +1,4 @@
-import type { UserRole } from "@app/shared";
+import type { TableShape, UserRole } from "@app/shared";
 
 export interface TeamBranchRef {
   id: string;
@@ -7,16 +7,44 @@ export interface TeamBranchRef {
   city: string;
 }
 
+export interface TeamZoneRef {
+  id: string;
+  name: string;
+  branchId: string;
+  floorNumber: number;
+}
+
 export interface TeamMember {
   id: string;
   name: string;
   username: string;
   role: string;
   allBranches: boolean;
+  allZones?: boolean;
   branches?: TeamBranchRef[];
+  zones?: TeamZoneRef[];
   isActive: boolean;
   hasPin: boolean;
+  hasQuickPin?: boolean;
   createdAt: string;
+}
+
+export interface ManagedZone {
+  id: string;
+  name: string;
+  floorNumber: number;
+  color: string;
+  sortOrder: number;
+  isActive: boolean;
+  landmarks?: {
+    id: string;
+    kind: "BAR" | "DJ" | "STAGE" | "ENTRANCE" | "RESTROOMS";
+    label: string;
+    posX: number;
+    posY: number;
+    width: number;
+    height: number;
+  }[];
 }
 
 export interface ManagedTable {
@@ -25,6 +53,13 @@ export interface ManagedTable {
   number: number;
   capacity: number;
   zone: string;
+  zoneId?: string | null;
+  floorNumber?: number;
+  posX?: number | null;
+  posY?: number | null;
+  width?: number;
+  height?: number;
+  shape?: TableShape;
   isVip?: boolean;
   minConsumptionCop?: number;
   depositCop?: number;
@@ -52,8 +87,11 @@ export interface CreateUserPayload {
   password: string;
   role: UserRole;
   pin?: string;
+  quickPin?: string | null;
   allBranches?: boolean;
   branchIds?: string[];
+  allZones?: boolean;
+  zoneIds?: string[];
 }
 
 export interface UpdateUserPayload {
@@ -62,8 +100,11 @@ export interface UpdateUserPayload {
   isActive?: boolean;
   password?: string;
   pin?: string | null;
+  quickPin?: string | null;
   allBranches?: boolean;
   branchIds?: string[];
+  allZones?: boolean;
+  zoneIds?: string[];
 }
 
 export const DEFAULT_ZONES = ["Salón Principal", "Barra", "Terraza", "VIP"];

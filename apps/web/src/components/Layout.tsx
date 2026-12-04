@@ -31,6 +31,9 @@ import {
   AlertTriangle,
   RotateCcw,
   Trash2,
+  KeyRound,
+  Contrast,
+  CheckCircle2,
 } from "lucide-react";
 import {
   discardFailedMutation,
@@ -39,6 +42,8 @@ import {
   useOfflineStatus,
 } from "../lib/offline/offlineSync";
 import type { OfflineQueueItem } from "../lib/offline/offlineDb";
+import { triggerHaptic } from "../lib/haptics";
+import { QuickSwitchModal } from "./QuickSwitchModal";
 import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
 
@@ -91,7 +96,9 @@ export default function Layout() {
   const loadFailedItems = useCallback(async () => {
     setFailedItems(await listFailedMutations());
   }, []);
-  const { theme, toggle } = useTheme();
+  const { theme, highContrast, toggle, toggleHighContrast } = useTheme();
+  const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
+  const [kdsBanner, setKdsBanner] = useState<{ tableName: string; roundNumber?: number } | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const items = useMemo(() => {
@@ -157,8 +164,22 @@ export default function Layout() {
   useSocketEvent("table:updated", () => fetchCounts());
   useSocketEvent("order:updated", () => fetchCounts());
   useSocketEvent("kds:round_created", () => fetchCounts());
-  useSocketEvent("kds:item_ready", () => fetchCounts());
+  useSocketEvent("kds:item_ready", (payload) => {
+    void fetchCounts();
+    const p = payload as { tableName?: string; roundNumber?: number; waiterId?: string } | null;
+    if (user?.role === "BARTENDER") return;
+    if (user?.role === "WAITER" && p?.waiterId && p.waiterId !== user.id) return;
+    if (p?.tableName) {
+      setKdsBanner({ tableName: p.tableName, roundNumber: p.roundNumber });
+    }
+  });
   useSocketEvent("reconnect", () => fetchCounts());
+
+  useEffect(() => {
+    if (!kdsBanner) return;
+    const t = window.setTimeout(() => setKdsBanner(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [kdsBanner]);
 
   function handleLogout() {
     logout();
@@ -335,12 +356,37 @@ export default function Layout() {
             </button>
           )}
           <button
-            onClick={toggle}
-            className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 w-full"
+            type="button"
+            onClick={() => setQuickSwitchOpen(true)}
+            className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 hover:opacity-80 font-medium w-full"
           >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            {theme === "dark" ? "Modo día" : "Modo noche"}
+            <KeyRound className="w-4 h-4" />
+            Cambio rápido PIN
           </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={toggle}
+              className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === "dark" ? "Modo día" : "Modo noche"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleHighContrast}
+              title="Alto contraste discoteca (OLED)"
+              className={cn(
+                "px-2 py-1 rounded-md text-[11px] font-medium border flex items-center gap-1 transition",
+                highContrast && theme === "dark"
+                  ? "border-amber-500 bg-amber-500/20 text-amber-400"
+                  : "border-slate-200 dark:border-zinc-700 text-slate-500 dark:text-slate-400",
+              )}
+            >
+              <Contrast className="w-3.5 h-3.5" />
+              OLED
+            </button>
+          </div>
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center text-xs font-bold shrink-0">
               {initials}
@@ -399,6 +445,27 @@ export default function Layout() {
           />
           <button
             type="button"
+            onClick={() => setQuickSwitchOpen(true)}
+            className="p-2 min-h-12 min-w-12 flex items-center justify-center rounded-lg text-amber-600 dark:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Cambio rápido por PIN"
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleHighContrast}
+            className={cn(
+              "p-2 min-h-12 min-w-12 flex items-center justify-center rounded-lg transition",
+              highContrast && theme === "dark"
+                ? "text-amber-400 bg-amber-500/15"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800",
+            )}
+            aria-label="Alto contraste nocturno OLED"
+          >
+            <Contrast className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             onClick={toggle}
             className="p-2 min-h-12 min-w-12 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
@@ -417,6 +484,29 @@ export default function Layout() {
       </div>
 
       <main className="flex-1 min-w-0 p-4 lg:p-6 pt-16 lg:pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-6">
+        {kdsBanner && (
+          <div
+            role="alert"
+            className="no-print mb-4 rounded-xl px-4 py-3 bg-emerald-500 text-slate-950 font-bold flex items-center justify-between gap-3 shadow-lg animate-pulse"
+          >
+            <div className="flex items-center gap-2 text-sm sm:text-base">
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+              <span>
+                ¡RONDA {kdsBanner.roundNumber ?? ""} LISTA EN BARRA · {kdsBanner.tableName}!
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("tap");
+                setKdsBanner(null);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-slate-950 text-emerald-400 text-xs font-semibold shrink-0"
+            >
+              Recogido
+            </button>
+          </div>
+        )}
         {(!isOnline || pendingCount > 0 || failedCount > 0) && (
           <div
             role="status"
@@ -671,6 +761,14 @@ export default function Layout() {
         )}
         </div>
       </nav>
+      <QuickSwitchModal
+        open={quickSwitchOpen}
+        onClose={() => setQuickSwitchOpen(false)}
+        onSwitched={(nextUser) => {
+          if (nextUser.role === "BARTENDER") navigate("/kds");
+          else if (location.pathname === "/kds" && nextUser.role === "WAITER") navigate("/");
+        }}
+      />
     </div>
   );
 }

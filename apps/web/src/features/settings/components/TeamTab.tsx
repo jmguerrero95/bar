@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Pencil, Plus, Power, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import type { UserRole } from "@app/shared";
@@ -13,6 +13,7 @@ import { Modal } from "../../../components/ui/Modal";
 import {
   INPUT_CLASS,
   type CreateUserPayload,
+  type ManagedZone,
   type TeamMember,
   type UpdateUserPayload,
 } from "./types";
@@ -27,6 +28,7 @@ export function TeamTab({
   const { user } = useAuth();
   const { branches, isMultiBranch, activeBranchId } = useBranch();
   const canAssignAllBranches = Boolean(user?.allBranches);
+  const [branchZones, setBranchZones] = useState<ManagedZone[]>([]);
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
   const [userForm, setUserForm] = useState({
@@ -35,11 +37,28 @@ export function TeamTab({
     password: "",
     role: "WAITER" as UserRole,
     pin: "",
+    quickPin: "",
     allBranches: false,
     branchIds: [] as string[],
+    allZones: true,
+    zoneIds: [] as string[],
   });
   const [clearPin, setClearPin] = useState(false);
+  const [clearQuickPin, setClearQuickPin] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
+
+  const loadZones = useCallback(async () => {
+    try {
+      const res = await api.get("/zones");
+      setBranchZones((res.data ?? []) as ManagedZone[]);
+    } catch {
+      /* optional */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadZones();
+  }, [loadZones, activeBranchId]);
 
   function openCreateUser() {
     setEditingUser(null);
@@ -49,10 +68,14 @@ export function TeamTab({
       password: "",
       role: "WAITER",
       pin: "",
+      quickPin: "",
       allBranches: false,
       branchIds: activeBranchId ? [activeBranchId] : branches[0] ? [branches[0].id] : [],
+      allZones: true,
+      zoneIds: [],
     });
     setClearPin(false);
+    setClearQuickPin(false);
     setUserModalOpen(true);
   }
 
@@ -64,11 +87,27 @@ export function TeamTab({
       password: "",
       role: member.role as UserRole,
       pin: "",
+      quickPin: "",
       allBranches: member.allBranches,
       branchIds: (member.branches ?? []).map((b) => b.id),
+      allZones: member.allZones ?? true,
+      zoneIds: (member.zones ?? []).map((z) => z.id),
     });
     setClearPin(false);
+    setClearQuickPin(false);
     setUserModalOpen(true);
+  }
+
+  function toggleZoneSelection(zoneId: string) {
+    setUserForm((prev) => {
+      const exists = prev.zoneIds.includes(zoneId);
+      return {
+        ...prev,
+        zoneIds: exists
+          ? prev.zoneIds.filter((id) => id !== zoneId)
+          : [...prev.zoneIds, zoneId],
+      };
+    });
   }
 
   function toggleBranchSelection(branchId: string) {
@@ -108,6 +147,11 @@ export function TeamTab({
       toast.error("El PIN debe tener entre 4 y 6 dígitos");
       return;
     }
+    const quickPin = userForm.quickPin.trim();
+    if (!clearQuickPin && quickPin !== "" && !/^\d{4,6}$/.test(quickPin)) {
+      toast.error("El PIN rápido debe tener entre 4 y 6 dígitos");
+      return;
+    }
     if (isMultiBranch && !userForm.allBranches && userForm.branchIds.length === 0) {
       toast.error("Asigna al menos una sede al integrante");
       return;
@@ -116,10 +160,17 @@ export function TeamTab({
     setSavingUser(true);
     try {
       if (editingUser) {
-        const payload: UpdateUserPayload = { name, role: userForm.role };
+        const payload: UpdateUserPayload = {
+          name,
+          role: userForm.role,
+          allZones: userForm.allZones,
+          zoneIds: userForm.allZones ? [] : userForm.zoneIds,
+        };
         if (userForm.password !== "") payload.password = userForm.password;
         if (clearPin) payload.pin = null;
         else if (userForm.role === "OWNER" && pin !== "") payload.pin = pin;
+        if (clearQuickPin) payload.quickPin = null;
+        else if (quickPin !== "") payload.quickPin = quickPin;
         if (isMultiBranch || !canAssignAllBranches) {
           payload.allBranches = canAssignAllBranches ? userForm.allBranches : false;
           payload.branchIds = payload.allBranches ? [] : userForm.branchIds;
@@ -133,6 +184,8 @@ export function TeamTab({
           username,
           password: userForm.password,
           role: userForm.role,
+          allZones: userForm.allZones,
+          zoneIds: userForm.allZones ? [] : userForm.zoneIds,
           ...(isMultiBranch || !canAssignAllBranches
             ? {
                 allBranches: effectiveAllBranches,
@@ -141,6 +194,7 @@ export function TeamTab({
             : {}),
         };
         if (userForm.role === "OWNER" && pin !== "") payload.pin = pin;
+        if (quickPin !== "") payload.quickPin = quickPin;
         await api.post("/users", payload);
         toast.success("Integrante creado");
       }
@@ -411,6 +465,71 @@ export function TeamTab({
               onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
               placeholder={editingUser ? "Dejar vacío para no cambiar" : "Mínimo 6 caracteres"}
             />
+          </div>
+
+          {branchZones.length > 0 && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={userForm.allZones}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({ ...prev, allZones: e.target.checked }))
+                  }
+                />
+                Acceso a todos los pisos y zonas
+              </label>
+              {!userForm.allZones && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {branchZones.map((z) => (
+                    <label
+                      key={z.id}
+                      className="flex items-center gap-2 text-xs p-2 rounded-lg border border-slate-200 dark:border-zinc-700 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={userForm.zoneIds.includes(z.id)}
+                        onChange={() => toggleZoneSelection(z.id)}
+                      />
+                      <span className="truncate">
+                        P{z.floorNumber} · {z.name}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+              PIN rápido de cambio en barra/salón (4 a 6 dígitos · opcional)
+            </label>
+            <input
+              className={INPUT_CLASS}
+              value={userForm.quickPin}
+              onChange={(e) => setUserForm({ ...userForm, quickPin: e.target.value })}
+              placeholder={
+                editingUser?.hasQuickPin
+                  ? "Dejar vacío para conservar actual"
+                  : "Ej. 4589 (único en el local)"
+              }
+              inputMode="numeric"
+              disabled={clearQuickPin}
+            />
+            {editingUser?.hasQuickPin && (
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={clearQuickPin}
+                  onChange={(e) => {
+                    setClearQuickPin(e.target.checked);
+                    if (e.target.checked) setUserForm({ ...userForm, quickPin: "" });
+                  }}
+                />
+                Quitar PIN rápido
+              </label>
+            )}
           </div>
 
           {userForm.role === "OWNER" && (

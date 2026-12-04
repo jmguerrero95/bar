@@ -67,6 +67,16 @@ export class OrdersController {
     return this.service.addItems(user.tenantId, branch.id, user.id, id, dto);
   }
 
+  @Post(":id/repeat-last-round")
+  @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  repeatLastRound(
+    @CurrentUser() user: { tenantId: string; id: string },
+    @CurrentBranch() branch: BranchContext,
+    @Param("id") id: string,
+  ) {
+    return this.service.repeatLastRound(user.tenantId, branch.id, user.id, id);
+  }
+
   @Post(":id/move")
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
   move(

@@ -21,7 +21,10 @@ import {
   isNetworkError,
   OFFLINE_SYNCED_EVENT,
 } from "../../lib/offline/offlineSync";
-import { Plus, Clock, Users, AlertTriangle, ChevronRight, Crown } from "lucide-react";
+import { Plus, Clock, Users, AlertTriangle, ChevronRight, Crown, Layers, LayoutGrid, Map as MapIcon } from "lucide-react";
+import { triggerHaptic } from "../../lib/haptics";
+import { FloorPlanView, type FloorTableNode, type FloorZoneInfo } from "./FloorPlanView";
+import { JoinTablesModal } from "./JoinTablesModal";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
@@ -29,26 +32,7 @@ import { PageLoader } from "../../components/ui/Skeleton";
 import api from "../../lib/api";
 import { toast } from "sonner";
 
-interface Table {
-  id: string;
-  name: string;
-  number: number;
-  status: "FREE" | "OCCUPIED" | "PAYING";
-  orderId: string | null;
-  openedAt: string | null;
-  totalCop: number;
-  paidCop: number;
-  waiterName: string | null;
-  itemsCount: number;
-  pendingKdsCount: number;
-  zone: string;
-  capacity: number;
-  isVip?: boolean;
-  minConsumptionCop?: number;
-  depositCop?: number;
-  orderMinConsumptionCop?: number;
-  netConsumptionCop?: number;
-}
+type Table = FloorTableNode;
 
 const STATUS_STRIPE: Record<string, string> = {
   FREE: "bg-emerald-500",
@@ -67,11 +51,19 @@ export default function TableMapPage() {
   const { user } = useAuth();
   const { activeBranchId } = useBranch();
   const [tables, setTables] = useState<Table[]>([]);
+  const [zoneRecords, setZoneRecords] = useState<FloorZoneInfo[]>([]);
   const [openOrders, setOpenOrders] = useState<{ id: string; type: string; status: string; orderNumber: number; tableName: string | null; totalCop: number; paidCop: number; openedAt: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"ALL" | "FREE" | "OCCUPIED">("ALL");
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
+  const [viewMode, setViewMode] = useState<"cards" | "floor">(() =>
+    localStorage.getItem("tableViewMode") === "floor" ? "floor" : "cards",
+  );
+  const [includeAllZones, setIncludeAllZones] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
   const [tick, setTick] = useState(0);
+
+  const isZoneRestrictedWaiter = user?.role === "WAITER" && user?.allZones === false;
 
   const applyOfflineOverlay = useCallback(
     async (
@@ -124,12 +116,14 @@ export default function TableMapPage() {
       if (!isBrowserOnline()) {
         throw new Error("Error de red");
       }
-      const [tablesRes, ordersRes] = await Promise.all([
-        api.get("/tables"),
+      const [tablesRes, ordersRes, zonesRes] = await Promise.all([
+        api.get(`/tables${includeAllZones ? "?includeAll=true" : ""}`),
         api.get("/orders/open"),
+        api.get("/zones").catch(() => ({ data: [] })),
       ]);
       const baseTables = tablesRes.data as OfflineTableRecord[];
       const baseOrders = ordersRes.data as OfflineOrderSummaryRecord[];
+      setZoneRecords((zonesRes.data ?? []) as FloorZoneInfo[]);
       await idbPut<CachedTablesRecord>("cached_tables", {
         branchId: branchKey,
         tables: baseTables,
@@ -137,7 +131,7 @@ export default function TableMapPage() {
         updatedAt: new Date().toISOString(),
       });
       const overlaid = await applyOfflineOverlay(branchKey, baseTables, baseOrders);
-      setTables(overlaid.tables);
+      setTables(overlaid.tables as Table[]);
       setOpenOrders(overlaid.openOrders);
     } catch (e) {
       if (isNetworkError(e)) {
@@ -148,14 +142,14 @@ export default function TableMapPage() {
             cached.tables,
             cached.openOrders,
           );
-          setTables(overlaid.tables);
+          setTables(overlaid.tables as Table[]);
           setOpenOrders(overlaid.openOrders);
         }
       }
     } finally {
       setLoading(false);
     }
-  }, [activeBranchId, applyOfflineOverlay]);
+  }, [activeBranchId, applyOfflineOverlay, includeAllZones]);
 
   useEffect(() => {
     void fetchTables();
@@ -168,6 +162,7 @@ export default function TableMapPage() {
   }, [fetchTables]);
 
   useSocketEvent("table:updated", () => fetchTables());
+  useSocketEvent("zone:updated", () => fetchTables());
   useSocketEvent("order:updated", () => fetchTables());
   useSocketEvent("reconnect", () => fetchTables());
 
@@ -307,6 +302,18 @@ export default function TableMapPage() {
     .filter((t) => t.status !== "FREE" && t.orderId)
     .sort((a, b) => Math.max(0, b.totalCop - b.paidCop) - Math.max(0, a.totalCop - a.paidCop));
 
+  function handleSelectTable(t: Table) {
+    triggerHaptic("tap");
+    if (t.status === "FREE") void openTable(t);
+    else if (t.orderId) navigate(`/orders/${t.orderId}`);
+  }
+
+  function switchViewMode(mode: "cards" | "floor") {
+    triggerHaptic("tap");
+    setViewMode(mode);
+    localStorage.setItem("tableViewMode", mode);
+  }
+
   function renderTable(t: Table) {
     const creditAvailable = Math.max(0, t.paidCop - t.totalCop);
     const pendingDue = Math.max(0, t.totalCop - t.paidCop);
@@ -314,14 +321,16 @@ export default function TableMapPage() {
     const vipGoal = t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0;
     const vipNet = t.netConsumptionCop ?? 0;
     const vipPct = vipGoal > 0 ? Math.min(100, Math.round((vipNet / vipGoal) * 100)) : 0;
+    const staleRef = t.lastItemAddedAt ?? t.openedAt;
+    const isStale =
+      t.status !== "FREE" &&
+      Boolean(staleRef) &&
+      Date.now() - new Date(staleRef!).getTime() >= 25 * 60 * 1000;
 
     return (
       <Card
         key={t.id}
-        onClick={() => {
-          if (t.status === "FREE") openTable(t);
-          else if (t.orderId) navigate(`/orders/${t.orderId}`);
-        }}
+        onClick={() => handleSelectTable(t)}
         className={`p-3.5 sm:p-4 cursor-pointer hover:shadow-md transition-all relative overflow-hidden min-h-[148px] flex flex-col justify-between ${t.status === "FREE" ? "bg-white/80 dark:bg-[#111827]/60 border-dashed border-slate-300 dark:border-slate-700/80" : ""}`}
       >
         <div className={`absolute top-0 left-0 right-0 h-1 ${STATUS_STRIPE[t.status]}`} />
@@ -330,7 +339,8 @@ export default function TableMapPage() {
             {t.isVip && <Crown className="w-4 h-4 text-amber-500 shrink-0" />}
             <span className="break-words">{t.name}</span>
           </span>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+            {t.tableGroupName && <Badge tone="info">{t.tableGroupName}</Badge>}
             {t.isVip && <Badge tone="warning">VIP</Badge>}
             <Badge tone={STATUS_BADGE[t.status]}>{TABLE_STATUS_LABELS[t.status]}</Badge>
           </div>
@@ -382,6 +392,12 @@ export default function TableMapPage() {
                 {formatElapsed(t.openedAt)}
               </span>
               <span>· {formatItemsCount(t.itemsCount)}</span>
+              {(t.openTabsCount ?? 0) > 1 && (
+                <Badge tone="info">{t.openTabsCount} cuentas</Badge>
+              )}
+              {isStale && (
+                <Badge tone="warning">+25m sin pedir</Badge>
+              )}
               {t.pendingKdsCount > 0 && (
                 <Badge tone="info">{t.pendingKdsCount} barra</Badge>
               )}
@@ -422,13 +438,35 @@ export default function TableMapPage() {
               {new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" })}
             </p>
           </div>
-          <Button onClick={quickBarSale} size="lg" className="shrink-0">
-            <Plus className="w-4 h-4" />
-            Venta Rápida Barra
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isZoneRestrictedWaiter && (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => setIncludeAllZones((v) => !v)}
+              >
+                {includeAllZones ? "Solo mis zonas" : "Ver todas las zonas"}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                triggerHaptic("tap");
+                setJoinOpen(true);
+              }}
+            >
+              <Layers className="w-4 h-4" />
+              Unir Mesas
+            </Button>
+            <Button onClick={quickBarSale} size="lg" className="shrink-0">
+              <Plus className="w-4 h-4" />
+              Venta Rápida Barra
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             {(["ALL", "FREE", "OCCUPIED"] as const).map((f) => {
               const count =
@@ -448,8 +486,40 @@ export default function TableMapPage() {
               );
             })}
           </div>
-          <div className="flex flex-wrap gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
-            {["ALL", ...zones].map((z) => (
+          <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => switchViewMode("cards")}
+              className={`min-h-9 px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                viewMode === "cards"
+                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Tarjetas
+            </button>
+            <button
+              type="button"
+              onClick={() => switchViewMode("floor")}
+              className={`min-h-9 px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                viewMode === "floor"
+                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              Plano 2D
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
+          {["ALL", ...zones].map((z) => {
+            const meta = zoneRecords.find((zr) => zr.name === z);
+            const zTables = z === "ALL" ? tables : tables.filter((t) => t.zone === z);
+            const zOcc = zTables.filter((t) => t.status !== "FREE").length;
+            return (
               <button
                 key={z}
                 onClick={() => setZoneFilter(z)}
@@ -459,27 +529,54 @@ export default function TableMapPage() {
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
-                {z === "ALL" ? "Todas las zonas" : z}
+                {z === "ALL"
+                  ? `Todas las zonas (${zOcc}/${zTables.length})`
+                  : `${meta && meta.floorNumber > 1 ? `P${meta.floorNumber} · ` : ""}${z} (${zOcc}/${zTables.length})`}
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
 
         {zoneFilter === "ALL" ? (
           <div className="space-y-5">
             {tablesByZone
               .filter((group) => group.tables.length > 0)
-              .map((group) => (
-                <section key={group.zone}>
-                  <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3">
-                    {group.zone}
-                  </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-                    {group.tables.map(renderTable)}
-                  </div>
-                </section>
-              ))}
+              .map((group) => {
+                const zMeta = zoneRecords.find((zr) => zr.name === group.zone) ?? null;
+                return (
+                  <section key={group.zone}>
+                    <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3 flex items-center gap-2">
+                      {zMeta && (
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block"
+                          style={{ backgroundColor: zMeta.color }}
+                        />
+                      )}
+                      {zMeta ? `Piso ${zMeta.floorNumber} · ${group.zone}` : group.zone}
+                    </h2>
+                    {viewMode === "floor" ? (
+                      <FloorPlanView
+                        zone={zMeta}
+                        tables={group.tables}
+                        onSelectTable={handleSelectTable}
+                        renderFallbackCard={renderTable}
+                      />
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+                        {group.tables.map(renderTable)}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
           </div>
+        ) : viewMode === "floor" ? (
+          <FloorPlanView
+            zone={zoneRecords.find((zr) => zr.name === zoneFilter) ?? null}
+            tables={filtered}
+            onSelectTable={handleSelectTable}
+            renderFallbackCard={renderTable}
+          />
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
             {filtered.map(renderTable)}
@@ -593,6 +690,15 @@ export default function TableMapPage() {
         </Card>
       </aside>
       <span className="hidden">{tick}</span>
+      <JoinTablesModal
+        open={joinOpen}
+        tables={tables}
+        onClose={() => setJoinOpen(false)}
+        onJoined={(orderId) => {
+          setJoinOpen(false);
+          navigate(`/orders/${orderId}`);
+        }}
+      />
     </div>
   );
 }

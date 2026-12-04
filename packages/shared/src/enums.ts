@@ -8,6 +8,10 @@ export const TableStatusValues = ["FREE", "OCCUPIED", "PAYING"] as const;
 export const TableStatusSchema = z.enum(TableStatusValues);
 export type TableStatus = z.infer<typeof TableStatusSchema>;
 
+export const TableShapeValues = ["SQUARE", "ROUND", "RECT", "VIP_BOOTH"] as const;
+export const TableShapeSchema = z.enum(TableShapeValues);
+export type TableShape = z.infer<typeof TableShapeSchema>;
+
 export const OrderTypeValues = ["TABLE", "QUICK_BAR"] as const;
 export const OrderTypeSchema = z.enum(OrderTypeValues);
 export type OrderType = z.infer<typeof OrderTypeSchema>;
@@ -91,6 +95,12 @@ export const AuditActionValues = [
   "VIP_PENALTY_WAIVED",
   "PROMOTER_CREATED",
   "PROMOTER_UPDATED",
+  "ZONE_CREATED",
+  "ZONE_UPDATED",
+  "FLOOR_LAYOUT_SAVED",
+  "TABLE_GROUP_JOINED",
+  "TABLE_GROUP_DETACHED",
+  "AUTH_QUICK_SWITCH",
 ] as const;
 export const AuditActionSchema = z.enum(AuditActionValues);
 export type AuditAction = z.infer<typeof AuditActionSchema>;

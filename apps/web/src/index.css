@@ -40,6 +40,18 @@ body {
   @apply bg-[#0B1120] text-slate-100;
 }
 
+/* OLED High-Contrast Nightclub mode for very dark venues */
+.dark.night-high-contrast body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+.dark.night-high-contrast [class*="dark:bg-slate-900"],
+.dark.night-high-contrast [class*="dark:bg-[#0B1120]"] {
+  background-color: #050505 !important;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

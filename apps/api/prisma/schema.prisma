@@ -36,6 +36,13 @@ enum TableStatus {
   PAYING
 }
 
+enum TableShape {
+  SQUARE
+  ROUND
+  RECT
+  VIP_BOOTH
+}
+
 enum OrderType {
   TABLE
   QUICK_BAR
@@ -178,6 +185,9 @@ model Tenant {
   payments          Payment[]
   voidLogs          VoidLog[]
   auditLogs         AuditLog[]
+  zones             Zone[]
+  userZones         UserZone[]
+  tableGroups       TableGroup[]
 
   @@map("tenants")
 }
@@ -244,6 +254,9 @@ model Branch {
   promoters         Promoter[]
   coverTickets      CoverTicket[]
   coverRedemptions  CoverRedemption[]
+  zones             Zone[]
+  userZones         UserZone[]
+  tableGroups       TableGroup[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -257,14 +270,17 @@ model User {
   username     String
   passwordHash String
   pinHash      String? // Required for OWNER / Admin PIN authorizations (voids/discounts)
+  quickPinHash String? // Fast floor kiosk PIN switch for any staff member
   role         UserRole @default(WAITER)
   allBranches  Boolean  @default(false)
+  allZones     Boolean  @default(true)
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branches         UserBranch[]
+  zones            UserZone[]
   openedShifts     CashShift[]    @relation("ShiftOpenedBy")
   closedShifts     CashShift[]    @relation("ShiftClosedBy")
   cashMovements    CashMovement[]
@@ -435,6 +451,7 @@ model Station {
   branchProducts BranchProduct[]
   orderItems     OrderItem[]
   printers       Printer[]
+  zones          Zone[]
 
   @@unique([branchId, key])
   @@index([tenantId, branchId])
@@ -487,8 +504,70 @@ model PrintJob {
 }
 
 // ==========================================
-// BAR VERTICAL: TABLES, ORDERS & KDS
+// BAR VERTICAL: ZONES, TABLES, TABLE GROUPS, ORDERS & KDS
 // ==========================================
+
+model Zone {
+  id               String   @id @default(cuid())
+  tenantId         String
+  branchId         String
+  name             String
+  floorNumber      Int      @default(1)
+  color            String   @default("#F59E0B")
+  sortOrder        Int      @default(0)
+  defaultStationId String?
+  landmarks        Json     @default("[]")
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant         Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch         Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  defaultStation Station?   @relation(fields: [defaultStationId], references: [id], onDelete: SetNull)
+  tables         Table[]
+  userZones      UserZone[]
+
+  @@unique([branchId, name])
+  @@index([tenantId, branchId])
+  @@map("zones")
+}
+
+model UserZone {
+  id        String   @id @default(cuid())
+  tenantId  String
+  branchId  String
+  userId    String
+  zoneId    String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone   Zone   @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, zoneId])
+  @@index([tenantId, branchId])
+  @@map("user_zones")
+}
+
+model TableGroup {
+  id             String    @id @default(cuid())
+  tenantId       String
+  branchId       String
+  name           String
+  primaryTableId String
+  status         String    @default("ACTIVE") // "ACTIVE" | "CLOSED"
+  createdAt      DateTime  @default(now())
+  closedAt       DateTime?
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  tables Table[]
+  orders Order[]
+
+  @@index([tenantId, branchId, status])
+  @@map("table_groups")
+}
 
 model Table {
   id                String      @id @default(cuid())
@@ -498,6 +577,13 @@ model Table {
   number            Int
   capacity          Int         @default(4)
   zone              String      @default("Salón Principal")
+  zoneId            String?
+  posX              Int?
+  posY              Int?
+  width             Int         @default(1)
+  height            Int         @default(1)
+  shape             TableShape  @default(SQUARE)
+  tableGroupId      String?
   status            TableStatus @default(FREE)
   isVip             Boolean     @default(false)
   minConsumptionCop Int         @default(0)
@@ -506,13 +592,17 @@ model Table {
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
-  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  orders Order[]
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  zoneRef    Zone?       @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  tableGroup TableGroup? @relation(fields: [tableGroupId], references: [id], onDelete: SetNull)
+  orders     Order[]
 
   @@unique([branchId, number])
   @@index([tenantId])
   @@index([tenantId, branchId])
+  @@index([zoneId])
+  @@index([tableGroupId])
   @@map("tables")
 }
 
@@ -521,6 +611,7 @@ model Order {
   tenantId             String
   branchId             String
   tableId              String? // Null for QUICK_BAR sales
+  tableGroupId         String?
   cashShiftId          String
   waiterId             String
   customerId           String?
@@ -528,6 +619,8 @@ model Order {
   orderNumber          Int // Sequential per shift/day or branch
   type                 OrderType   @default(TABLE)
   status               OrderStatus @default(OPEN)
+  tabName              String?
+  isSubTab             Boolean     @default(false)
   minConsumptionCop    Int         @default(0)
   subtotalCop          Int         @default(0)
   discountCop          Int         @default(0)
@@ -554,6 +647,7 @@ model Order {
   tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch           Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   table            Table?            @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  tableGroup       TableGroup?       @relation(fields: [tableGroupId], references: [id], onDelete: SetNull)
   cashShift        CashShift         @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   waiter           User              @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: Restrict)
   customer         Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
@@ -568,6 +662,8 @@ model Order {
   @@index([tenantId, status])
   @@index([tenantId, cashShiftId])
   @@index([tenantId, branchId, status])
+  @@index([tenantId, branchId, tableId, status])
+  @@index([tableGroupId])
   @@index([tenantId, dianStatus])
   @@index([tenantId, branchId, promoterId])
   @@map("orders")

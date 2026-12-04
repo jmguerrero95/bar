@@ -13,6 +13,7 @@ import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
 import { PrintingService } from "../printing/printing.service";
 import { DianService } from "../dian/dian.service";
+import { releaseTableOrGroupIfIdle } from "../../modules/orders/orders-totals.helper";
 import { CreateCoverDto, RedeemCoverDto } from "./covers.dto";
 
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -406,12 +407,7 @@ export class CoversService {
         },
       });
 
-      if (closeOrder && order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      const freedTableIds = await releaseTableOrGroupIfIdle(tx, tenantId, order, closeOrder);
 
       return {
         expired: false as const,
@@ -420,6 +416,7 @@ export class CoversService {
         redemption,
         updatedOrder,
         closeOrder,
+        freedTableIds,
       };
     });
 
@@ -455,9 +452,9 @@ export class CoversService {
       paidCop: result.updatedOrder.paidCop,
       status: result.updatedOrder.status,
     });
-    if (result.closeOrder && result.updatedOrder.tableId) {
+    for (const freedId of result.freedTableIds) {
       this.realtime.emitToBranch(tenantId, branchId, SOCKET_EVENTS.TABLE_UPDATED, {
-        tableId: result.updatedOrder.tableId,
+        tableId: freedId,
         status: "FREE",
         orderId: null,
         totalCop: 0,

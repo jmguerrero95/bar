@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./lib/auth";
 import { useBranch } from "./lib/branch";
 import { SocketProvider, useSocketEvent } from "./lib/socket";
+import { triggerHaptic } from "./lib/haptics";
 import { toast } from "sonner";
 import LoginPage from "./features/auth/LoginPage";
 import Layout from "./components/Layout";
@@ -25,9 +26,12 @@ import PublicMenuPage from "./features/public/PublicMenuPage";
 
 function SocketBridge() {
   useSocketEvent("kds:item_ready", (payload) => {
-    const p = payload as { tableName?: string } | null;
-    toast.info(`Mesa ${p?.tableName ?? ""} lista en barra`);
-    if (navigator.vibrate) navigator.vibrate(200);
+    const p = payload as { tableName?: string; roundNumber?: number } | null;
+    toast.success(
+      `¡Ronda ${p?.roundNumber ?? ""} lista en barra! · ${p?.tableName ?? "Mesa"}`,
+      { duration: 6000 },
+    );
+    triggerHaptic("kdsReady");
   });
   return null;
 }
