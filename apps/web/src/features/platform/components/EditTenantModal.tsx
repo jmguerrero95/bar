@@ -94,6 +94,7 @@ export function EditTenantModal({
     String(dc?.dianNextNumber ?? 1),
   );
   const [dianTechnicalKey, setDianTechnicalKey] = useState("");
+  const [dianDirty, setDianDirty] = useState(false);
   const [testingDian, setTestingDian] = useState(false);
   const [dianTestFeedback, setDianTestFeedback] = useState<{
     ok: boolean;
@@ -182,7 +183,7 @@ export function EditTenantModal({
     try {
       await platformApi.patch(`/tenants/${tenant.id}`, payload);
       if (
-        tab === "dian" ||
+        dianDirty ||
         dianEnabled !== Boolean(dc?.dianEnabled) ||
         Boolean(dianApiKey.trim()) ||
         Boolean(dianTechnicalKey.trim())
@@ -395,6 +396,7 @@ export function EditTenantModal({
                       setFeatures((current) => ({ ...current, [feat.key]: value }));
                       if (isDian) {
                         setDianEnabled(value);
+                        setDianDirty(true);
                       }
                     }}
                   />
@@ -413,6 +415,7 @@ export function EditTenantModal({
               onChange={(value) => {
                 setDianEnabled(value);
                 setFeatures((current) => ({ ...current, dian: value }));
+                setDianDirty(true);
               }}
             />
 
@@ -422,11 +425,12 @@ export function EditTenantModal({
                 <select
                   className={INPUT_CLASS}
                   value={dianEnvironment}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setDianEnvironment(
                       e.target.value === "PRODUCTION" ? "PRODUCTION" : "SANDBOX",
-                    )
-                  }
+                    );
+                    setDianDirty(true);
+                  }}
                 >
                   <option value="SANDBOX">Pruebas (Sandbox)</option>
                   <option value="PRODUCTION">Producción</option>
@@ -441,6 +445,7 @@ export function EditTenantModal({
                     const next = e.target.value as "ICO" | "IVA" | "EXEMPT";
                     setDianTaxType(next);
                     setDianTaxRate(next === "IVA" ? "19" : next === "ICO" ? "8" : "0");
+                    setDianDirty(true);
                   }}
                 >
                   <option value="ICO">Impoconsumo (ICO 8%)</option>
@@ -453,7 +458,10 @@ export function EditTenantModal({
                 <input
                   className={INPUT_CLASS}
                   value={dianLegalName}
-                  onChange={(e) => setDianLegalName(e.target.value)}
+                  onChange={(e) => {
+                    setDianLegalName(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder="Ej. Bar La Rockola S.A.S."
                 />
               </div>
@@ -462,7 +470,10 @@ export function EditTenantModal({
                 <input
                   className={INPUT_CLASS}
                   value={dianNit}
-                  onChange={(e) => setDianNit(e.target.value)}
+                  onChange={(e) => {
+                    setDianNit(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder="Ej. 901234567-1"
                 />
               </div>
@@ -479,7 +490,10 @@ export function EditTenantModal({
                   type="password"
                   className={INPUT_CLASS}
                   value={dianApiKey}
-                  onChange={(e) => setDianApiKey(e.target.value)}
+                  onChange={(e) => {
+                    setDianApiKey(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder={
                     dc?.hasApiKey
                       ? "Dejar vacío para conservar el token actual"
@@ -494,7 +508,10 @@ export function EditTenantModal({
                 <input
                   className={INPUT_CLASS}
                   value={dianCompanyId}
-                  onChange={(e) => setDianCompanyId(e.target.value)}
+                  onChange={(e) => {
+                    setDianCompanyId(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder="UUID de sub-cliente en tu cuenta Casa de Software"
                 />
               </div>
@@ -503,7 +520,10 @@ export function EditTenantModal({
                 <input
                   className={INPUT_CLASS}
                   value={dianPrefix}
-                  onChange={(e) => setDianPrefix(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setDianPrefix(e.target.value.toUpperCase());
+                    setDianDirty(true);
+                  }}
                   placeholder="POS"
                 />
               </div>
@@ -512,7 +532,10 @@ export function EditTenantModal({
                 <input
                   className={INPUT_CLASS}
                   value={dianResolution}
-                  onChange={(e) => setDianResolution(e.target.value)}
+                  onChange={(e) => {
+                    setDianResolution(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder="Ej. 18764000001234"
                 />
               </div>
@@ -523,7 +546,10 @@ export function EditTenantModal({
                   min={1}
                   className={INPUT_CLASS}
                   value={dianRangeFrom}
-                  onChange={(e) => setDianRangeFrom(e.target.value)}
+                  onChange={(e) => {
+                    setDianRangeFrom(e.target.value);
+                    setDianDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -533,7 +559,10 @@ export function EditTenantModal({
                   min={1}
                   className={INPUT_CLASS}
                   value={dianRangeTo}
-                  onChange={(e) => setDianRangeTo(e.target.value)}
+                  onChange={(e) => {
+                    setDianRangeTo(e.target.value);
+                    setDianDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -543,7 +572,10 @@ export function EditTenantModal({
                   min={1}
                   className={INPUT_CLASS}
                   value={dianNextNumber}
-                  onChange={(e) => setDianNextNumber(e.target.value)}
+                  onChange={(e) => {
+                    setDianNextNumber(e.target.value);
+                    setDianDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -554,7 +586,10 @@ export function EditTenantModal({
                   type="password"
                   className={INPUT_CLASS}
                   value={dianTechnicalKey}
-                  onChange={(e) => setDianTechnicalKey(e.target.value)}
+                  onChange={(e) => {
+                    setDianTechnicalKey(e.target.value);
+                    setDianDirty(true);
+                  }}
                   placeholder={dc?.hasTechnicalKey ? "Conservar actual" : "Clave técnica"}
                 />
               </div>

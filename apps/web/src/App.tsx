@@ -133,7 +133,7 @@ export default function App() {
               path="/hq"
               element={
                 <RequireRoles roles={["OWNER"]} requireAllBranches>
-                  <RequireFeature feature="multiBranch" allowIfMultiBranch>
+                  <RequireFeature feature="multiBranch">
                     <HqPage />
                   </RequireFeature>
                 </RequireRoles>

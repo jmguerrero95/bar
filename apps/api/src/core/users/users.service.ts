@@ -154,7 +154,8 @@ export class UsersService {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
+    const pinHash =
+      dto.role === "OWNER" && dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
 
     const user = await this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({

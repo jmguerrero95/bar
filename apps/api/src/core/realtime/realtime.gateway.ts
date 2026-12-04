@@ -188,10 +188,6 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return { ok: true, branchId: nextBranchId };
   }
 
-  emitToTenant(tenantId: string, event: string, payload: unknown) {
-    this.server?.to(`tenant:${tenantId}`).emit(event, payload);
-  }
-
   emitToBranch(tenantId: string, branchId: string, event: string, payload: unknown) {
     this.server?.to(`tenant:${tenantId}:branch:${branchId}`).emit(event, payload);
   }

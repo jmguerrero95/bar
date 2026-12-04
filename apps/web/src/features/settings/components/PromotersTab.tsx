@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Power, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
+import { useAuth } from "../../../lib/auth";
 import { useBranch } from "../../../lib/branch";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
@@ -23,7 +24,8 @@ interface PromoterRow {
 }
 
 export function PromotersTab({ onAuditRefresh }: { onAuditRefresh?: () => void }) {
-  const { branches, isMultiBranch } = useBranch();
+  const { user } = useAuth();
+  const { branches, isMultiBranch, activeBranchId } = useBranch();
   const [promoters, setPromoters] = useState<PromoterRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -51,14 +53,14 @@ export function PromotersTab({ onAuditRefresh }: { onAuditRefresh?: () => void }
 
   useEffect(() => {
     void loadPromoters();
-  }, [loadPromoters]);
+  }, [loadPromoters, activeBranchId]);
 
   function openCreate() {
     setEditing(null);
     setName("");
     setPhone("");
     setDocNumber("");
-    setBranchId("");
+    setBranchId(user?.allBranches ? "" : (activeBranchId ?? branches[0]?.id ?? ""));
     setCommissionCoverPct("10");
     setCommissionVipPct("5");
     setModalOpen(true);
@@ -301,17 +303,17 @@ export function PromotersTab({ onAuditRefresh }: { onAuditRefresh?: () => void }
               />
             </div>
           </div>
-          {isMultiBranch && (
+          {(isMultiBranch || !user?.allBranches) && (
             <div>
               <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-                Sede asignada (vacío = global)
+                {user?.allBranches ? "Sede asignada (vacío = global)" : "Sede asignada"}
               </label>
               <select
                 className={INPUT_CLASS}
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
               >
-                <option value="">Todas las sedes (Global)</option>
+                {user?.allBranches && <option value="">Todas las sedes (Global)</option>}
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}

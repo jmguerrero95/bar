@@ -3,6 +3,7 @@ import { Copy, FileCheck2, FileX2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
+import { useBranch } from "../../../lib/branch";
 import { useSocketEvent } from "../../../lib/socket";
 import { formatCop } from "../../../lib/utils";
 import { Badge } from "../../../components/ui/Badge";
@@ -58,6 +59,7 @@ const STATUS_BADGE: Record<
 
 export function DianInvoicesTab({ onAuditRefresh }: { onAuditRefresh?: () => void }) {
   const { user } = useAuth();
+  const { activeBranchId } = useBranch();
   const isOwner = user?.role === "OWNER";
   const [statusInfo, setStatusInfo] = useState<DianStatusSummary | null>(null);
   const [orders, setOrders] = useState<DianOrderRow[]>([]);
@@ -86,7 +88,7 @@ export function DianInvoicesTab({ onAuditRefresh }: { onAuditRefresh?: () => voi
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, activeBranchId]);
 
   useSocketEvent("dian:updated", () => {
     void loadData();

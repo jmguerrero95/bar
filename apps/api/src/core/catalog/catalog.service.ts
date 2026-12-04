@@ -15,12 +15,83 @@ import {
   UpdateCategoryDto,
 } from "./catalog.dto";
 
+interface RawCatalogProduct {
+  id: string;
+  tenantId: string;
+  categoryId: string;
+  name: string;
+  priceCop: number;
+  costCop: number;
+  trackInventory: boolean;
+  stock: number;
+  minStock: number;
+  sendToKds: boolean;
+  stationKey: string;
+  isCombo: boolean;
+  isPortion: boolean;
+  parentProductId: string | null;
+  portionsPerBottle: number | null;
+  trackBottleCount: boolean;
+  isActive: boolean;
+  branchProducts: {
+    priceCopOverride: number | null;
+    stock: number;
+    openPortions: number;
+    minStock: number;
+    stationId: string | null;
+    isActive: boolean;
+  }[];
+  parentProduct: { id: string; name: string; costCop: number } | null;
+  comboComponents: {
+    id: string;
+    componentProductId: string;
+    quantity: number;
+    componentProduct: { id: string; name: string; costCop: number };
+  }[];
+}
+
 @Injectable()
 export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
   ) {}
+
+  private mapProductForBranch(p: RawCatalogProduct, manageMode: boolean) {
+    const bp = p.branchProducts[0];
+    return {
+      id: p.id,
+      tenantId: p.tenantId,
+      categoryId: p.categoryId,
+      name: p.name,
+      priceCop: bp?.priceCopOverride ?? p.priceCop,
+      basePriceCop: p.priceCop,
+      priceCopOverride: bp?.priceCopOverride ?? null,
+      costCop: p.costCop,
+      trackInventory: p.trackInventory,
+      stock: bp?.stock ?? p.stock,
+      openPortions: bp?.openPortions ?? 0,
+      minStock: bp?.minStock ?? p.minStock,
+      sendToKds: p.sendToKds,
+      stationKey: p.stationKey,
+      stationId: bp?.stationId ?? null,
+      isCombo: p.isCombo,
+      isPortion: p.isPortion,
+      parentProductId: p.parentProductId,
+      parentProductName: p.parentProduct?.name ?? null,
+      portionsPerBottle: p.portionsPerBottle,
+      trackBottleCount: p.trackBottleCount,
+      comboComponents: p.comboComponents.map((c) => ({
+        id: c.id,
+        componentProductId: c.componentProductId,
+        componentName: c.componentProduct.name,
+        quantity: c.quantity,
+        unitCostCop: c.componentProduct.costCop,
+      })),
+      isActive: manageMode ? p.isActive : true,
+      ...(manageMode ? { branchIsActive: bp?.isActive ?? true } : {}),
+    };
+  }
 
   private async resolveStationId(
     tenantId: string,
@@ -75,40 +146,7 @@ export class CatalogService {
           const bp = p.branchProducts[0];
           return bp ? bp.isActive : true;
         })
-        .map((p) => {
-          const bp = p.branchProducts[0];
-          return {
-            id: p.id,
-            tenantId: p.tenantId,
-            categoryId: p.categoryId,
-            name: p.name,
-            priceCop: bp?.priceCopOverride ?? p.priceCop,
-            basePriceCop: p.priceCop,
-            priceCopOverride: bp?.priceCopOverride ?? null,
-            costCop: p.costCop,
-            trackInventory: p.trackInventory,
-            stock: bp?.stock ?? p.stock,
-            openPortions: bp?.openPortions ?? 0,
-            minStock: bp?.minStock ?? p.minStock,
-            sendToKds: p.sendToKds,
-            stationKey: p.stationKey,
-            stationId: bp?.stationId ?? null,
-            isCombo: p.isCombo,
-            isPortion: p.isPortion,
-            parentProductId: p.parentProductId,
-            parentProductName: p.parentProduct?.name ?? null,
-            portionsPerBottle: p.portionsPerBottle,
-            trackBottleCount: p.trackBottleCount,
-            comboComponents: p.comboComponents.map((c) => ({
-              id: c.id,
-              componentProductId: c.componentProductId,
-              componentName: c.componentProduct.name,
-              quantity: c.quantity,
-              unitCostCop: c.componentProduct.costCop,
-            })),
-            isActive: true,
-          };
-        }),
+        .map((p) => this.mapProductForBranch(p, false)),
     }));
   }
 
@@ -149,41 +187,7 @@ export class CatalogService {
       sortOrder: cat.sortOrder,
       isActive: cat.isActive,
       stations,
-      products: cat.products.map((p) => {
-        const bp = p.branchProducts[0];
-        return {
-          id: p.id,
-          tenantId: p.tenantId,
-          categoryId: p.categoryId,
-          name: p.name,
-          priceCop: bp?.priceCopOverride ?? p.priceCop,
-          basePriceCop: p.priceCop,
-          priceCopOverride: bp?.priceCopOverride ?? null,
-          costCop: p.costCop,
-          trackInventory: p.trackInventory,
-          stock: bp?.stock ?? p.stock,
-          openPortions: bp?.openPortions ?? 0,
-          minStock: bp?.minStock ?? p.minStock,
-          sendToKds: p.sendToKds,
-          stationKey: p.stationKey,
-          stationId: bp?.stationId ?? null,
-          isCombo: p.isCombo,
-          isPortion: p.isPortion,
-          parentProductId: p.parentProductId,
-          parentProductName: p.parentProduct?.name ?? null,
-          portionsPerBottle: p.portionsPerBottle,
-          trackBottleCount: p.trackBottleCount,
-          comboComponents: p.comboComponents.map((c) => ({
-            id: c.id,
-            componentProductId: c.componentProductId,
-            componentName: c.componentProduct.name,
-            quantity: c.quantity,
-            unitCostCop: c.componentProduct.costCop,
-          })),
-          isActive: p.isActive,
-          branchIsActive: bp?.isActive ?? true,
-        };
-      }),
+      products: cat.products.map((p) => this.mapProductForBranch(p, true)),
     }));
   }
 

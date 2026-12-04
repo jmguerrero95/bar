@@ -31,6 +31,12 @@ export class SyncService {
     return typeof val === "number" && Number.isFinite(val) ? val : undefined;
   }
 
+  /**
+   * EN: Resolves an offline order reference in 3 tiers: real server UUID -> in-batch clientMap (for
+   *     CREATE_ORDER + ADD_ITEMS queued in the same offline sync) -> persisted Order.clientUuid lookup.
+   * ES: Resuelve referencias de comandas offline en 3 niveles: UUID real -> mapa local del lote (cuando
+   *     CREATE_ORDER + ADD_ITEMS viajan en la misma sincronización) -> consulta en DB por clientUuid.
+   */
   private async resolveOrderId(
     tenantId: string,
     branchId: string,

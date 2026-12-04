@@ -4,13 +4,16 @@ import { MarkRoundReadyDto } from "./kds.dto";
 import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
 import { RolesGuard } from "../../core/auth/roles.guard";
 import { Roles } from "../../core/auth/roles.decorator";
+import { FeatureGuard } from "../../core/auth/feature.guard";
+import { RequireFeature } from "../../core/auth/require-feature.decorator";
 import { CurrentUser } from "../../core/auth/current-user.decorator";
 import { BranchGuard } from "../../core/branches/branch.guard";
 import { CurrentBranch, type BranchContext } from "../../core/branches/current-branch.decorator";
 import { UserRole } from "@app/shared";
 
 @Controller("kds")
-@UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard, BranchGuard)
+@RequireFeature("kds")
 export class KdsController {
   constructor(private readonly service: KdsService) {}
 

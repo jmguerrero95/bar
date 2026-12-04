@@ -145,6 +145,12 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /**
+   * EN: Distributes global order discounts across DIAN lines proportionally and assigns the rounding
+   *     remainder to the last item so line totals match order.totalCop - order.tipCop to the peso.
+   * ES: Prorratea el descuento global de la comanda entre las líneas DIAN asignando el residuo de redondeo
+   *     al último ítem para que la suma fiscal cuadre al peso exacto con el subtotal neto.
+   */
   private buildAllocatedLines(order: {
     discountCop: number;
     items: {
@@ -299,7 +305,10 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     } else {
-      // Anti-duplication check before re-submitting existing consecutive
+      // EN: Query MATIAS with the already-assigned consecutive before retrying so network-timed-out
+      //     invoices that actually succeeded remotely are reconciled instead of rejected as duplicates.
+      // ES: Consulta MATIAS con el consecutivo ya reservado antes de reintentar, reconciliando facturas
+      //     cuya respuesta expiró por red pero sí quedaron emitidas remotamente.
       const existingStatus = await this.matias.getDocumentStatus(
         ctx.config,
         ctx.prefix,
@@ -540,6 +549,8 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException("Configuración DIAN incompleta en esta sede");
     }
 
+    // EN: Atomic "PENDING" sentinel prevents concurrent duplicate Credit Notes to MATIAS on double-click.
+    // ES: El centinela atómico "PENDING" evita emitir Notas Crédito duplicadas ante MATIAS por doble clic concurrente.
     const lockGuard = await this.prisma.order.updateMany({
       where: {
         id: order.id,
@@ -597,6 +608,7 @@ export class DianService implements OnModuleInit, OnModuleDestroy {
         dianCreditNoteCude: result.cude ?? result.message,
       },
     });
+    this.emitDianUpdate(updated);
 
     await this.audit.log({
       tenantId,

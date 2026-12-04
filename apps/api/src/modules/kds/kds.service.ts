@@ -94,6 +94,8 @@ export class KdsService {
       return { success: true };
     }
 
+    // EN: Conditional updateMany guarantees KDS never resurrects a concurrently VOIDED item or closed order.
+    // ES: updateMany condicional garantiza que el KDS jamás reactive un ítem anulado o una comanda ya cerrada.
     const updated = await this.prisma.orderItem.updateMany({
       where: {
         id: itemId,
@@ -141,6 +143,8 @@ export class KdsService {
     if (ids.length === 0) {
       return { success: true, itemIds: [] };
     }
+    // EN: Conditional updateMany guarantees KDS never resurrects a concurrently VOIDED item or closed order.
+    // ES: updateMany condicional garantiza que el KDS jamás reactive un ítem anulado o una comanda ya cerrada.
     const updated = await this.prisma.orderItem.updateMany({
       where: {
         id: { in: ids },

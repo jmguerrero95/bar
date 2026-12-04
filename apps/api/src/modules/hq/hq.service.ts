@@ -1,35 +1,26 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-} from "@nestjs/common";
+import { ForbiddenException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
+import {
+  resolveBogotaDateRange,
+  sumShiftDiscrepancyCop,
+} from "../../core/utils/bogota-date.util";
+
+function groupByBranchId<T extends { branchId: string }>(rows: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    let list = map.get(row.branchId);
+    if (!list) {
+      list = [];
+      map.set(row.branchId, list);
+    }
+    list.push(row);
+  }
+  return map;
+}
 
 @Injectable()
 export class HqService {
   constructor(private readonly prisma: PrismaService) {}
-
-  private todayBogota(): string {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-    }).format(new Date());
-  }
-
-  private resolveDateRange(from?: string, to?: string) {
-    const today = this.todayBogota();
-    const fromStr = from ?? today;
-    const toStr = to ?? fromStr;
-    const start = new Date(`${fromStr}T00:00:00.000-05:00`);
-    const end = new Date(`${toStr}T23:59:59.999-05:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
-      throw new BadRequestException("Rango de fechas inválido");
-    }
-    const diffDays = (end.getTime() - start.getTime()) / 86400000;
-    if (diffDays > 366) {
-      throw new BadRequestException("El rango máximo permitido es de 366 días");
-    }
-    return { fromStr, toStr, start, end };
-  }
 
   async overview(
     tenantId: string,
@@ -42,7 +33,7 @@ export class HqService {
       throw new ForbiddenException("Acceso exclusivo para administración nacional");
     }
 
-    const { fromStr, toStr, start, end } = this.resolveDateRange(from, to);
+    const { fromStr, toStr, start, end } = resolveBogotaDateRange(from, to);
 
     const allActiveBranches = await this.prisma.branch.findMany({
       where: { tenantId, isActive: true },
@@ -147,14 +138,22 @@ export class HqService {
       }),
     ]);
 
+    const paymentsByBranch = groupByBranchId(payments);
+    const paidByBranch = groupByBranchId(paidOrders);
+    const openByBranch = groupByBranchId(openOrders);
+    const tablesByBranch = groupByBranchId(tables);
+    const openShiftsByBranch = groupByBranchId(openShifts);
+    const closedShiftsByBranch = groupByBranchId(closedShifts);
+    const voidsByBranch = groupByBranchId(voidLogs);
+
     const branchRows = branches.map((b) => {
-      const bPayments = payments.filter((p) => p.branchId === b.id);
-      const bPaidOrders = paidOrders.filter((o) => o.branchId === b.id);
-      const bOpenOrders = openOrders.filter((o) => o.branchId === b.id);
-      const bTables = tables.filter((t) => t.branchId === b.id);
-      const bOpenShifts = openShifts.filter((s) => s.branchId === b.id);
-      const bClosedShifts = closedShifts.filter((s) => s.branchId === b.id);
-      const bVoids = voidLogs.filter((v) => v.branchId === b.id);
+      const bPayments = paymentsByBranch.get(b.id) ?? [];
+      const bPaidOrders = paidByBranch.get(b.id) ?? [];
+      const bOpenOrders = openByBranch.get(b.id) ?? [];
+      const bTables = tablesByBranch.get(b.id) ?? [];
+      const bOpenShifts = openShiftsByBranch.get(b.id) ?? [];
+      const bClosedShifts = closedShiftsByBranch.get(b.id) ?? [];
+      const bVoids = voidsByBranch.get(b.id) ?? [];
 
       const gross = bPayments.reduce((s, p) => s + p.amountCop, 0);
       const tipsCop = bPaidOrders.reduce((s, o) => s + o.tipCop, 0);
@@ -172,11 +171,7 @@ export class HqService {
       const voidRatePct =
         denom > 0 ? Number(((voidsTotalCop / denom) * 100).toFixed(1)) : 0;
       const discrepancyCop = bClosedShifts.reduce(
-        (s, cs) =>
-          s +
-          (cs.discrepancyCashCop ?? 0) +
-          (cs.discrepancyNequiCop ?? 0) +
-          (cs.discrepancyCardCop ?? 0),
+        (s, cs) => s + sumShiftDiscrepancyCop(cs),
         0,
       );
       const occupiedTables = bTables.filter((t) => t.status !== "FREE").length;
@@ -214,13 +209,7 @@ export class HqService {
     }));
 
     const shiftAlerts = closedShifts
-      .map((cs) => {
-        const diff =
-          (cs.discrepancyCashCop ?? 0) +
-          (cs.discrepancyNequiCop ?? 0) +
-          (cs.discrepancyCardCop ?? 0);
-        return { cs, diff };
-      })
+      .map((cs) => ({ cs, diff: sumShiftDiscrepancyCop(cs) }))
       .filter((x) => x.diff < 0)
       .map(({ cs, diff }) => ({
         id: `shift-${cs.id}`,

@@ -43,6 +43,8 @@ export class PurchasesService {
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
 
     const created = await this.prisma.$transaction(async (tx) => {
+      // EN: Always lock products and branchProducts in sorted UUID order to prevent deadlocks under concurrent purchases/sales.
+      // ES: Bloquea productos y saldos por sede en orden ascendente de UUID para evitar deadlocks entre compras y ventas simultáneas.
       await lockProductsOrdered(tx, productIds);
       for (const pid of productIds.slice().sort()) {
         await lockBranchProductRow(tx, branchId, pid);
@@ -130,7 +132,8 @@ export class PurchasesService {
         product.costCop = nextCostCop;
         product.stock += item.quantity;
 
-        // Update derived portion costs if this product is a parent bottle
+        // EN: Cascade recalculated weighted-average cost down to portion/shot child products per bottle.
+        // ES: Recalcula en cascada el costo promedio ponderado hacia los tragos/shots derivados de la botella padre.
         for (const portion of product.portions) {
           if (portion.portionsPerBottle && portion.portionsPerBottle > 0) {
             await tx.product.update({

@@ -490,13 +490,31 @@ export class BranchesService {
       throw new BadRequestException("El nombre de la estación es obligatorio");
     }
 
-    const updated = await this.prisma.station.update({
-      where: { id },
-      data: {
-        name: dto.name?.trim(),
-        sortOrder: dto.sortOrder,
-        isActive: dto.isActive,
-      },
+    const reactivating = dto.isActive === true && !existing.isActive;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (reactivating) {
+        const [tenant, currentActive] = await Promise.all([
+          tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { maxStations: true },
+          }),
+          tx.station.count({ where: { tenantId, branchId, isActive: true } }),
+        ]);
+        if (tenant && currentActive >= tenant.maxStations) {
+          throw new ForbiddenException(
+            `Límite de ${tenant.maxStations} estaciones alcanzado para el plan actual`,
+          );
+        }
+      }
+
+      return tx.station.update({
+        where: { id },
+        data: {
+          name: dto.name?.trim(),
+          sortOrder: dto.sortOrder,
+          isActive: dto.isActive,
+        },
+      });
     });
 
     await this.audit.log({

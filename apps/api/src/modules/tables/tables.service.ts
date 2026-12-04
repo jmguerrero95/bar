@@ -248,17 +248,19 @@ export class TablesService {
       });
       if (!table) throw new NotFoundException("Mesa no encontrada");
 
-      const activeOrder = await tx.order.findFirst({
-        where: { tenantId, branchId, tableId: id, status: "OPEN" },
-      });
-
-      if ((dto.status as string) === "FREE" && activeOrder) {
-        throw new ConflictException("La mesa tiene una comanda abierta");
+      if (dto.status !== "OCCUPIED" && dto.status !== "PAYING") {
+        const activeOrder = await tx.order.findFirst({
+          where: { tenantId, branchId, tableId: id, status: "OPEN" },
+        });
+        if (activeOrder) throw new ConflictException("La mesa tiene una comanda abierta");
       }
 
       const saved = await tx.table.update({
         where: { id },
         data: { status: dto.status },
+      });
+      const activeOrder = await tx.order.findFirst({
+        where: { tenantId, branchId, tableId: id, status: "OPEN" },
       });
       return { updated: saved, order: activeOrder };
     });

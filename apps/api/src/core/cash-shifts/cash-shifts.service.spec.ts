@@ -18,11 +18,17 @@ interface ShiftRow {
 interface PaymentRow {
   method: string;
   amountCop: number;
+  reference?: string | null;
 }
 
 interface MovementRow {
   type: string;
   amountCop: number;
+}
+
+interface CoverTicketRow {
+  faceValueCop: number;
+  paymentMethod: string;
 }
 
 function createHarness(options?: {
@@ -32,6 +38,7 @@ function createHarness(options?: {
   payments?: PaymentRow[];
   movements?: MovementRow[];
   paidTips?: number[];
+  covers?: CoverTicketRow[];
   register?: { id: string; name: string; isActive: boolean } | null;
 }) {
   const shift: ShiftRow = {
@@ -85,8 +92,11 @@ function createHarness(options?: {
   const cashMovement = {
     findMany: vi.fn().mockResolvedValue(options?.movements ?? []),
   };
+  const coverTicket = {
+    findMany: vi.fn().mockResolvedValue(options?.covers ?? []),
+  };
 
-  const tx = { cashRegister, cashShift, order, payment, cashMovement };
+  const tx = { cashRegister, cashShift, order, payment, cashMovement, coverTicket };
 
   const prisma = {
     ...tx,
@@ -257,5 +267,28 @@ describe("CashShiftsService.close", () => {
     expect(result).not.toHaveProperty("discrepancyNequiCop");
     expect(result).not.toHaveProperty("discrepancyCardCop");
     expect(result).toMatchObject({ status: "CLOSED" });
+  });
+
+  it("evita doble conteo cuando un cover emitido en taquilla se redime en el mismo turno", async () => {
+    const { service } = createHarness({
+      covers: [{ faceValueCop: 50000, paymentMethod: "CASH" }],
+      payments: [
+        { method: "OTHER", amountCop: 50000, reference: "Cover C-AB12CD" },
+      ],
+    });
+
+    const result = await service.close(
+      "tenant-1",
+      "branch-1",
+      "user-1",
+      "OWNER",
+      closeDto({ countedCashCop: 60000 }),
+    );
+
+    expect(result).toMatchObject({
+      grossPaymentsCop: 50000,
+      expectedCashCop: 60000,
+      discrepancyCashCop: 0,
+    });
   });
 });

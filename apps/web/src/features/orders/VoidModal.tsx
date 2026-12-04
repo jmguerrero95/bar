@@ -47,7 +47,7 @@ export default function VoidModal({
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [pin]);
+  }, [pin, reason]);
 
 
   async function submit() {

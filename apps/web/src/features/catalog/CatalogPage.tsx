@@ -128,7 +128,7 @@ export default function CatalogPage() {
 
   async function toggleProductActive(p: Product) {
     try {
-      if (isMultiBranch) {
+      if (isMultiBranch || !user?.allBranches) {
         const nextLocal = !(p.branchIsActive ?? p.isActive);
         await api.patch(`/catalog/products/${p.id}/branch`, { isActive: nextLocal });
         toast.success(nextLocal ? "Producto activado en esta sede" : "Producto desactivado en esta sede");

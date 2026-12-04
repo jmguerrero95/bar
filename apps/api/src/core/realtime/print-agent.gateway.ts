@@ -69,12 +69,18 @@ export class PrintAgentGateway
 
         const branch = await this.prisma.branch.findUnique({
           where: { id: branchId },
-          include: { tenant: { select: { status: true } } },
+          include: {
+            tenant: { select: { status: true, subscriptionEndsAt: true } },
+          },
         });
+        const subExpired =
+          branch?.tenant.subscriptionEndsAt &&
+          branch.tenant.subscriptionEndsAt < new Date();
         if (
           !branch ||
           !branch.isActive ||
           branch.tenant.status === "SUSPENDED" ||
+          subExpired ||
           !branch.printAgentTokenHash
         ) {
           throw new Error("invalid branch");
@@ -107,6 +113,10 @@ export class PrintAgentGateway
       }
     })();
 
+    // EN: Register handshake barrier BEFORE awaiting so early print:ack packets wait until branch auth completes,
+    //     then replay up to 25 pending jobs from the last 15 minutes once the local spooler comes online.
+    // ES: Registra la barrera de handshake antes de validar para que ACKs tempranos esperen la auth de sede;
+    //     al conectar, reenvía hasta 25 trabajos pendientes de los últimos 15 minutos al spooler local.
     this.handshakePromises.set(client.id, authPromise);
     try {
       await authPromise;

@@ -1,13 +1,15 @@
 import { ConfigService } from "@nestjs/config";
 
 const FORBIDDEN_DEFAULTS = new Set([
+  "dev-secret",
   "dev-secret-change-in-production",
+  "change-me-in-production-use-a-long-random-string",
   "change-me-super-admin-password",
   "barpos-default-dian-secret",
   "bar-tomadero-dev-telegram-key",
 ]);
 
-function assertProdSecret(
+export function assertProdSecret(
   name: string,
   value: string | undefined,
   minLen: number,

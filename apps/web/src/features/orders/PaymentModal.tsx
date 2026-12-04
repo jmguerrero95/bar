@@ -479,6 +479,7 @@ export default function PaymentModal({
           payloadJson: {
             orderId: order.id,
             ...(orderClientUuid ? { orderClientUuid } : {}),
+            ...(openShifts.length >= 2 && cashRegisterId ? { cashRegisterId } : {}),
             payments: [{ method: "CASH", amountCop: cashN }],
           },
         });
@@ -746,7 +747,7 @@ export default function PaymentModal({
               value={tipInput}
               onChange={(e) => setTipInput(e.target.value)}
               onBlur={() => {
-                const next = Math.max(0, Number(tipInput) || 0);
+                const next = Math.max(0, Math.trunc(Number(tipInput) || 0));
                 if (next !== tipCop) applyTip(next);
               }}
               className="w-24 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 outline-none text-xs tabular-nums"

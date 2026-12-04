@@ -8,6 +8,11 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@app/shared";
+import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
+import { RolesGuard } from "../../core/auth/roles.guard";
+import { Roles } from "../../core/auth/roles.decorator";
+import { CurrentUser } from "../../core/auth/current-user.decorator";
+import { ReportsService } from "./reports.service";
 
 interface HeaderReq {
   headers: Record<string, string | string[] | undefined>;
@@ -17,11 +22,6 @@ interface DownloadReply {
   header(name: string, value: string): unknown;
   send(payload: Buffer): unknown;
 }
-import { JwtAuthGuard } from "../../core/auth/jwt-auth.guard";
-import { RolesGuard } from "../../core/auth/roles.guard";
-import { Roles } from "../../core/auth/roles.decorator";
-import { CurrentUser } from "../../core/auth/current-user.decorator";
-import { ReportsService } from "./reports.service";
 
 interface ReportUser {
   id: string;
@@ -68,6 +68,7 @@ export class ReportsController {
     @Query("from") from?: string,
     @Query("to") to?: string,
     @Query("branchId") branchId?: string,
+    @Query("cashRegisterId") cashRegisterId?: string,
   ) {
     return this.service.staff({
       tenantId: user.tenantId,
@@ -77,6 +78,7 @@ export class ReportsController {
       headerBranchId: this.headerBranch(req),
       from,
       to,
+      cashRegisterId: cashRegisterId?.trim() || undefined,
     });
   }
 
@@ -87,6 +89,7 @@ export class ReportsController {
     @Query("from") from?: string,
     @Query("to") to?: string,
     @Query("branchId") branchId?: string,
+    @Query("cashRegisterId") cashRegisterId?: string,
   ) {
     return this.service.promoters({
       tenantId: user.tenantId,
@@ -96,6 +99,7 @@ export class ReportsController {
       headerBranchId: this.headerBranch(req),
       from,
       to,
+      cashRegisterId: cashRegisterId?.trim() || undefined,
     });
   }
 

@@ -15,6 +15,7 @@ import * as crypto from "crypto";
 import { resolveTenantFeatures, type BusinessMode } from "@app/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { PrintAgentGateway } from "../realtime/print-agent.gateway";
 import { AuditService } from "../audit/audit.service";
 import { MatiasClient } from "../dian/matias.client";
 import { decryptSecret, encryptSecret, maskSecret } from "../dian/crypto.util";
@@ -98,6 +99,7 @@ export class PlatformService {
     private readonly realtime: RealtimeGateway,
     @Optional() private readonly matias?: MatiasClient,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly printAgent?: PrintAgentGateway,
   ) {}
 
   private getDianEncryptionKey(): string {
@@ -115,7 +117,8 @@ export class PlatformService {
     const username = this.config.get<string>("SUPER_ADMIN_USERNAME") ?? "";
     const password = this.config.get<string>("SUPER_ADMIN_PASSWORD") ?? "";
     const insecure =
-      password.length < 12 || password === INSECURE_SUPER_ADMIN_PASSWORD;
+      (nodeEnv === "production" ? password.length < 16 : password.length < 12) ||
+      password === INSECURE_SUPER_ADMIN_PASSWORD;
 
     if (!username || !password) {
       throw new ServiceUnavailableException("Acceso Super-Admin no configurado");
@@ -539,6 +542,15 @@ export class PlatformService {
 
     if (dto.status === "SUSPENDED") {
       this.realtime.disconnectTenant(id);
+      if (this.printAgent) {
+        const branches = await this.prisma.branch.findMany({
+          where: { tenantId: id },
+          select: { id: true },
+        });
+        for (const b of branches) {
+          this.printAgent.disconnectBranch(b.id);
+        }
+      }
     }
 
     return updated;

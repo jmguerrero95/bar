@@ -1,10 +1,18 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-} from "@nestjs/common";
-import ExcelJS from "exceljs";
+import { ForbiddenException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
+import {
+  bogotaDateKey,
+  computeGrossMarginPct,
+  resolveBogotaDateRange,
+  resolveItemUnitCostCop,
+  sumShiftDiscrepancyCop,
+} from "../../core/utils/bogota-date.util";
+import {
+  renderReportFile,
+  type ExportDataset,
+  type ExportSalesBreakdown,
+  type ExportSheetInput,
+} from "./report-exporter";
 
 export interface ReportFilter {
   tenantId: string;
@@ -27,34 +35,6 @@ const ROLE_LABELS_ES: Record<string, string> = {
 @Injectable()
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
-
-  private todayBogota(): string {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-    }).format(new Date());
-  }
-
-  private bogotaDateKey(date: Date): string {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-    }).format(date);
-  }
-
-  private resolveDateRange(from?: string, to?: string) {
-    const today = this.todayBogota();
-    const fromStr = from ?? today;
-    const toStr = to ?? fromStr;
-    const start = new Date(`${fromStr}T00:00:00.000-05:00`);
-    const end = new Date(`${toStr}T23:59:59.999-05:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
-      throw new BadRequestException("Rango de fechas inválido");
-    }
-    const diffDays = (end.getTime() - start.getTime()) / 86400000;
-    if (diffDays > 366) {
-      throw new BadRequestException("El rango máximo de reporte es de 366 días");
-    }
-    return { fromStr, toStr, start, end };
-  }
 
   private async resolveBranchScope(
     filter: ReportFilter,
@@ -110,7 +90,7 @@ export class ReportsService {
   }
 
   async overview(filter: ReportFilter) {
-    const { fromStr, toStr, start, end } = this.resolveDateRange(filter.from, filter.to);
+    const { fromStr, toStr, start, end } = resolveBogotaDateRange(filter.from, filter.to);
     const { branchIds } = await this.resolveBranchScope(filter);
     const branchWhere = branchIds ? { branchId: { in: branchIds } } : {};
     const registerShiftWhere = filter.cashRegisterId
@@ -155,6 +135,9 @@ export class ReportsService {
         where: {
           tenantId: filter.tenantId,
           ...branchWhere,
+          ...(filter.cashRegisterId
+            ? { order: { cashShift: { cashRegisterId: filter.cashRegisterId } } }
+            : {}),
           createdAt: { gte: start, lte: end },
         },
       }),
@@ -186,7 +169,7 @@ export class ReportsService {
     for (const p of payments) {
       byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amountCop;
       grossCollectedCop += p.amountCop;
-      const key = this.bogotaDateKey(new Date(p.createdAt));
+      const key = bogotaDateKey(new Date(p.createdAt));
       dailyCollected.set(key, (dailyCollected.get(key) ?? 0) + p.amountCop);
     }
 
@@ -197,11 +180,13 @@ export class ReportsService {
       tipsCop += o.tipCop;
       discountsCop += o.discountCop;
       if (o.closedAt) {
-        const key = this.bogotaDateKey(new Date(o.closedAt));
+        const key = bogotaDateKey(new Date(o.closedAt));
         dailyTips.set(key, (dailyTips.get(key) ?? 0) + o.tipCop);
       }
     }
 
+    // EN: Ley 1935/2018 (Colombia): voluntary tips belong to staff and must be excluded from net revenue.
+    // ES: Ley 1935/2018 (Colombia): las propinas voluntarias no son ingreso del bar y se descuentan del recaudo bruto.
     const netSalesCop = Math.max(0, grossCollectedCop - tipsCop);
     const ordersCount = paidOrders.length;
     const avgTicketCop = ordersCount > 0 ? Math.round(netSalesCop / ordersCount) : 0;
@@ -242,8 +227,7 @@ export class ReportsService {
     let cogsCop = 0;
 
     for (const it of orderItems) {
-      const unitCost =
-        (it.unitCostCop && it.unitCostCop > 0 ? it.unitCostCop : it.product.costCop) ?? 0;
+      const unitCost = resolveItemUnitCostCop(it);
       const itemCostCop = unitCost * it.quantity;
       cogsCop += itemCostCop;
 
@@ -268,16 +252,12 @@ export class ReportsService {
       prodCur.quantity += it.quantity;
       prodCur.totalCop += it.totalPriceCop;
       prodCur.costCop += itemCostCop;
-      prodCur.marginPct =
-        prodCur.totalCop > 0
-          ? Number((((prodCur.totalCop - prodCur.costCop) / prodCur.totalCop) * 100).toFixed(1))
-          : 0;
+      prodCur.marginPct = computeGrossMarginPct(prodCur.totalCop - prodCur.costCop, prodCur.totalCop);
       prodMap.set(it.productId, prodCur);
     }
 
     const grossProfitCop = netSalesCop - cogsCop;
-    const grossMarginPct =
-      netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
+    const grossMarginPct = computeGrossMarginPct(grossProfitCop, netSalesCop);
 
     const byCategory = Array.from(catMap.values()).sort(
       (a, b) => b.totalCop - a.totalCop,
@@ -310,15 +290,19 @@ export class ReportsService {
   }
 
   async staff(filter: ReportFilter) {
-    const { start, end } = this.resolveDateRange(filter.from, filter.to);
+    const { start, end } = resolveBogotaDateRange(filter.from, filter.to);
     const { branchIds } = await this.resolveBranchScope(filter);
     const branchWhere = branchIds ? { branchId: { in: branchIds } } : {};
+    const registerShiftWhere = filter.cashRegisterId
+      ? { cashShift: { cashRegisterId: filter.cashRegisterId } }
+      : {};
 
     const [paidOrders, voids] = await Promise.all([
       this.prisma.order.findMany({
         where: {
           tenantId: filter.tenantId,
           ...branchWhere,
+          ...registerShiftWhere,
           status: "PAID",
           closedAt: { gte: start, lte: end },
         },
@@ -330,6 +314,9 @@ export class ReportsService {
         where: {
           tenantId: filter.tenantId,
           ...branchWhere,
+          ...(filter.cashRegisterId
+            ? { order: { cashShift: { cashRegisterId: filter.cashRegisterId } } }
+            : {}),
           createdAt: { gte: start, lte: end },
         },
         include: {
@@ -402,9 +389,12 @@ export class ReportsService {
   }
 
   async promoters(filter: ReportFilter) {
-    const { start, end } = this.resolveDateRange(filter.from, filter.to);
+    const { start, end } = resolveBogotaDateRange(filter.from, filter.to);
     const { branchIds } = await this.resolveBranchScope(filter);
     const branchWhere = branchIds ? { branchId: { in: branchIds } } : {};
+    const registerShiftWhere = filter.cashRegisterId
+      ? { cashShift: { cashRegisterId: filter.cashRegisterId } }
+      : {};
 
     const [promotersList, covers, orders] = await Promise.all([
       this.prisma.promoter.findMany({
@@ -420,6 +410,7 @@ export class ReportsService {
         where: {
           tenantId: filter.tenantId,
           ...branchWhere,
+          ...registerShiftWhere,
           promoterId: { not: null },
           status: { not: "CANCELLED" },
           createdAt: { gte: start, lte: end },
@@ -430,6 +421,7 @@ export class ReportsService {
         where: {
           tenantId: filter.tenantId,
           ...branchWhere,
+          ...registerShiftWhere,
           promoterId: { not: null },
           status: "PAID",
           closedAt: { gte: start, lte: end },
@@ -510,164 +502,20 @@ export class ReportsService {
       .sort((a, b) => b.totalCommissionCop - a.totalCommissionCop);
   }
 
-  private sanitizeSpreadsheetCell(value: string | number): string | number {
-    if (typeof value !== "string") return value;
-    return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  }
-
-  private csvCell(value: string | number): string {
-    const safe = this.sanitizeSpreadsheetCell(value);
-    const str = String(safe);
-    if (/[",\r\n]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  }
-
-  private addStyledSheet(
-    workbook: ExcelJS.Workbook,
-    sheetName: string,
-    title: string,
-    periodLabel: string,
-    headers: string[],
-    rows: (string | number)[][],
-  ) {
-    const sheet = workbook.addWorksheet(sheetName);
-    const colCount = Math.max(headers.length, 1);
-
-    const titleRow = sheet.addRow([title]);
-    if (colCount > 1) {
-      sheet.mergeCells(1, 1, 1, colCount);
-    }
-    titleRow.height = 26;
-    const titleCell = titleRow.getCell(1);
-    titleCell.font = { bold: true, size: 13, color: { argb: "FFF59E0B" } };
-    titleCell.fill = {
-      type: "pattern",
-      pattern: "solid",
-      fgColor: { argb: "FF0F172A" },
-    };
-    titleCell.alignment = { vertical: "middle", horizontal: "left" };
-
-    const metaRow = sheet.addRow([periodLabel]);
-    if (colCount > 1) {
-      sheet.mergeCells(2, 1, 2, colCount);
-    }
-    metaRow.getCell(1).font = { italic: true, size: 10, color: { argb: "FF475569" } };
-
-    sheet.addRow([]);
-
-    const headerRow = sheet.addRow(headers);
-    headerRow.height = 22;
-    headerRow.eachCell((cell) => {
-      cell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FFF59E0B" },
-      };
-      cell.font = { bold: true, size: 10, color: { argb: "FF0F172A" } };
-      cell.alignment = { vertical: "middle" };
-      cell.border = {
-        top: { style: "thin", color: { argb: "FFD97706" } },
-        bottom: { style: "thin", color: { argb: "FFD97706" } },
-      };
-    });
-
-    sheet.views = [{ state: "frozen", ySplit: 4 }];
-    sheet.autoFilter = {
-      from: { row: 4, column: 1 },
-      to: { row: 4, column: colCount },
-    };
-
-    rows.forEach((rowVals, idx) => {
-      const safeVals = rowVals.map((val) => this.sanitizeSpreadsheetCell(val));
-      const row = sheet.addRow(safeVals);
-      const isAlt = idx % 2 === 1;
-      row.eachCell((cell) => {
-        if (isAlt) {
-          cell.fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: { argb: "FFF8FAFC" },
-          };
-        }
-        cell.border = {
-          bottom: { style: "thin", color: { argb: "FFE2E8F0" } },
-        };
-      });
-    });
-
-    if (rows.length > 0) {
-      const summableCols = headers.map((h) => {
-        const lower = h.toLowerCase();
-        return (
-          h.includes("(COP)") ||
-          lower === "comandas" ||
-          lower === "unidades" ||
-          lower === "cantidad" ||
-          lower === "anulaciones"
-        );
-      });
-      if (summableCols.some(Boolean)) {
-        const totalsRowValues: (string | number)[] = headers.map((_, colIdx) => {
-          if (colIdx === 0) return "TOTAL";
-          if (!summableCols[colIdx]) return "";
-          return rows.reduce((sum, r) => {
-            const v = r[colIdx];
-            return sum + (typeof v === "number" ? v : 0);
-          }, 0);
-        });
-        const totalRow = sheet.addRow(totalsRowValues);
-        totalRow.height = 22;
-        totalRow.eachCell((cell) => {
-          cell.font = { bold: true, color: { argb: "FF0F172A" } };
-          cell.fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: { argb: "FFFEF3C7" },
-          };
-          cell.border = {
-            top: { style: "medium", color: { argb: "FFF59E0B" } },
-            bottom: { style: "double", color: { argb: "FFF59E0B" } },
-          };
-        });
-      }
-    }
-
-    headers.forEach((header, idx) => {
-      const col = sheet.getColumn(idx + 1);
-      if (header.includes("(COP)")) {
-        col.numFmt = '"$ "#,##0';
-      } else if (
-        ["comandas", "unidades", "cantidad", "anulaciones"].includes(
-          header.toLowerCase(),
-        )
-      ) {
-        col.numFmt = "#,##0";
-      } else if (header.includes("%")) {
-        col.numFmt = '0.0"%"';
-      }
-      const maxLen = Math.max(
-        header.length,
-        ...rows.map((r) => String(r[idx] ?? "").length),
-      );
-      col.width = Math.min(Math.max(maxLen + 5, 13), 42);
-    });
-  }
-
   async exportReport(
     format: "xlsx" | "csv",
-    dataset: "sales" | "shifts" | "staff" | "voids" | "promoters",
+    dataset: ExportDataset,
     filter: ReportFilter,
   ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
-    const { fromStr, toStr, start, end } = this.resolveDateRange(filter.from, filter.to);
+    const { fromStr, toStr, start, end } = resolveBogotaDateRange(filter.from, filter.to);
     const { branchIds } = await this.resolveBranchScope(filter);
     const branchWhere = branchIds ? { branchId: { in: branchIds } } : {};
 
     let headers: string[] = [];
     let rows: (string | number)[][] = [];
+    let summableColIndices: number[] = [];
     let sheetName = "Reporte";
-    let salesOverview: Awaited<ReturnType<ReportsService["overview"]>> | null = null;
+    let salesOverview: ExportSalesBreakdown | null = null;
 
     if (dataset === "sales") {
       sheetName = "Ventas Diarias";
@@ -685,6 +533,7 @@ export class ReportsService {
         d.tipsCop,
         d.grossCollectedCop,
       ]);
+      summableColIndices = [1, 2, 3];
     } else if (dataset === "staff") {
       sheetName = "Desempeño Equipo";
       const staff = await this.staff(filter);
@@ -710,6 +559,7 @@ export class ReportsService {
         s.voidsAmountCop,
         s.voidRatePct,
       ]);
+      summableColIndices = [2, 3, 5, 6, 7];
     } else if (dataset === "shifts") {
       sheetName = "Turnos Cerrados";
       const shifts = await this.prisma.cashShift.findMany({
@@ -750,10 +600,6 @@ export class ReportsService {
           (s.countedCashCop ?? 0) +
           (s.countedNequiCop ?? 0) +
           (s.countedCardCop ?? 0);
-        const diff =
-          (s.discrepancyCashCop ?? 0) +
-          (s.discrepancyNequiCop ?? 0) +
-          (s.discrepancyCardCop ?? 0);
         return [
           s.closedAt
             ? new Date(s.closedAt).toLocaleString("es-CO", {
@@ -768,9 +614,10 @@ export class ReportsService {
           s.tipsCop,
           expected,
           counted,
-          diff,
+          sumShiftDiscrepancyCop(s),
         ];
       });
+      summableColIndices = [4, 5, 6, 7, 8, 9];
     } else if (dataset === "voids") {
       sheetName = "Anulaciones";
       const voids = await this.prisma.voidLog.findMany({
@@ -812,6 +659,7 @@ export class ReportsService {
         v.requestedBy.name,
         v.authorizedBy.name,
       ]);
+      summableColIndices = [4, 5];
     } else {
       sheetName = "Liquidación RRPP";
       const rowsPromoters = await this.promoters(filter);
@@ -839,110 +687,24 @@ export class ReportsService {
         p.vipCommissionCop,
         p.totalCommissionCop,
       ]);
+      summableColIndices = [1, 2, 4, 5, 6, 8, 9];
     }
 
-    const filename = `reporte-${dataset}-${fromStr}-${toStr}.${format}`;
-
-    if (format === "csv") {
-      const lines = [headers, ...rows].map((row) =>
-        row.map((cell) => this.csvCell(cell)).join(","),
-      );
-      const csvContent = `\uFEFF${lines.join("\r\n")}`;
-      return {
-        buffer: Buffer.from(csvContent, "utf8"),
-        filename,
-        contentType: "text/csv; charset=utf-8",
-      };
-    }
-
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Bar Tomadero";
-    workbook.created = new Date();
-    const generatedAt = new Intl.DateTimeFormat("es-CO", {
-      timeZone: "America/Bogota",
-      dateStyle: "short",
-      timeStyle: "short",
-    }).format(new Date());
-    const periodLabel = `Periodo: ${fromStr} al ${toStr} · Generado: ${generatedAt}`;
-
-    this.addStyledSheet(
-      workbook,
+    const primarySheet: ExportSheetInput = {
       sheetName,
-      `Bar Tomadero · ${sheetName}`,
-      periodLabel,
+      title: `NightFlow POS · ${sheetName}`,
       headers,
       rows,
-    );
-
-    if (salesOverview) {
-      this.addStyledSheet(
-        workbook,
-        "Top Productos",
-        "Bar Tomadero · Productos Más Vendidos",
-        periodLabel,
-        ["Producto", "Categoría", "Unidades", "Total (COP)", "Costo (COP)", "% Margen"],
-        salesOverview.topProducts.map((p) => [
-          p.productName,
-          p.categoryName,
-          p.quantity,
-          p.totalCop,
-          p.costCop,
-          p.marginPct,
-        ]),
-      );
-
-      this.addStyledSheet(
-        workbook,
-        "Rentabilidad",
-        "Bar Tomadero · Rentabilidad Real",
-        periodLabel,
-        ["Indicador", "Valor (COP) / %"],
-        [
-          ["Ventas Netas", salesOverview.kpis.netSalesCop],
-          ["Costo de Ventas (COGS)", salesOverview.kpis.cogsCop],
-          ["Utilidad Bruta", salesOverview.kpis.grossProfitCop],
-          ["Margen Bruto %", `${salesOverview.kpis.grossMarginPct}%`],
-          ["Propinas Recaudadas", salesOverview.kpis.tipsCop],
-          ["Gastos Caja Menor", salesOverview.kpis.expensesCop],
-        ],
-      );
-
-      const methodLabels: Record<string, string> = {
-        CASH: "Efectivo",
-        NEQUI: "Nequi",
-        CARD: "Datáfono",
-        OTHER: "Otro",
-      };
-      const breakdownRows: (string | number)[][] = [
-        ...Object.entries(salesOverview.byMethod).map(([m, val]) => [
-          "Método de pago",
-          methodLabels[m] ?? m,
-          0,
-          val,
-        ]),
-        ...salesOverview.byCategory.map((c) => [
-          "Categoría",
-          c.categoryName,
-          c.quantity,
-          c.totalCop,
-        ]),
-      ];
-      this.addStyledSheet(
-        workbook,
-        "Métodos y Categorías",
-        "Bar Tomadero · Desglose de Ventas",
-        periodLabel,
-        ["Tipo", "Concepto", "Unidades", "Total (COP)"],
-        breakdownRows,
-      );
-    }
-
-    const arrayBuffer = await workbook.xlsx.writeBuffer();
-    return {
-      buffer: Buffer.from(arrayBuffer),
-      filename,
-      contentType:
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      summableColIndices,
     };
+
+    return renderReportFile({
+      format,
+      dataset,
+      fromStr,
+      toStr,
+      primarySheet,
+      salesOverview,
+    });
   }
 }

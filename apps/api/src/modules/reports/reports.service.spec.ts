@@ -159,6 +159,14 @@ describe("ReportsService", () => {
       "Rentabilidad",
       "Métodos y Categorías",
     ]);
+
+    const methodsSheet = wb.getWorksheet("Métodos y Categorías");
+    const lastMethodsRow = methodsSheet?.lastRow?.getCell(1).value;
+    expect(lastMethodsRow).not.toBe("TOTAL");
+
+    const profitSheet = wb.getWorksheet("Rentabilidad");
+    const lastProfitRow = profitSheet?.lastRow?.getCell(1).value;
+    expect(lastProfitRow).not.toBe("TOTAL");
   });
 
   it("sanitizes leading formula prefixes (=,+,-,@) against CSV/Excel formula injection", async () => {

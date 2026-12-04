@@ -1,5 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../core/prisma/prisma.service";
+import {
+  computeGrossMarginPct,
+  resolveItemUnitCostCop,
+} from "../../core/utils/bogota-date.util";
 
 @Injectable()
 export class DashboardService {
@@ -146,8 +150,7 @@ export class DashboardService {
     for (const it of orderItems) {
       if (it.status === "VOIDED") continue;
       if (it.order.status === "PAID") {
-        const unitCost =
-          (it.unitCostCop && it.unitCostCop > 0 ? it.unitCostCop : it.product.costCop) ?? 0;
+        const unitCost = resolveItemUnitCostCop(it);
         cogsCop += unitCost * it.quantity;
       }
       const cur = productMap.get(it.productId) ?? {
@@ -160,8 +163,7 @@ export class DashboardService {
       productMap.set(it.productId, cur);
     }
     const grossProfitCop = netSalesCop - cogsCop;
-    const grossMarginPct =
-      netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
+    const grossMarginPct = computeGrossMarginPct(grossProfitCop, netSalesCop);
     const topProducts = Array.from(productMap.values())
       .sort((a, b) => b.totalCop - a.totalCop)
       .slice(0, 5);
@@ -192,14 +194,14 @@ export class DashboardService {
       where: { tenantId, branchId, status: "OPEN" },
       orderBy: { openedAt: "asc" },
     });
-    const where: { tenantId: string; branchId: string; createdAt?: { gte: Date } } = {
-      tenantId,
-      branchId,
-    };
-    if (earliestShift) where.createdAt = { gte: earliestShift.openedAt };
+    if (!earliestShift) return [];
 
     const logs = await this.prisma.voidLog.findMany({
-      where,
+      where: {
+        tenantId,
+        branchId,
+        createdAt: { gte: earliestShift.openedAt },
+      },
       include: {
         order: { include: { table: true } },
         orderItem: { include: { product: true } },
@@ -207,6 +209,7 @@ export class DashboardService {
         authorizedBy: true,
       },
       orderBy: { createdAt: "desc" },
+      take: 100,
     });
     return logs.map((v) => ({
       id: v.id,

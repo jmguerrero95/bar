@@ -36,6 +36,58 @@ export class AuthService {
     return assigned.map((item) => item.branch);
   }
 
+  private buildUserPayload(
+    user: {
+      id: string;
+      name: string;
+      username: string;
+      role: string;
+      allBranches: boolean;
+      tenantId: string;
+    },
+    tenant: {
+      name: string;
+      slug: string;
+      planType: Parameters<typeof resolveTenantFeatures>[0];
+      status: string;
+      subscriptionEndsAt: Date | null;
+      maxBranches: number;
+      maxDevices: number;
+      maxStations: number;
+      dianEnabled: boolean;
+      features: unknown;
+    },
+    branches: { id: string; name: string; code: string; city: string; isActive: boolean }[],
+  ) {
+    const tenantFeatures = resolveTenantFeatures(
+      tenant.planType,
+      tenant.features as Record<string, unknown> | null,
+      { maxBranches: tenant.maxBranches, dianEnabled: tenant.dianEnabled },
+    );
+
+    return {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      role: user.role,
+      allBranches: user.allBranches,
+      tenantId: user.tenantId,
+      tenantName: tenant.name,
+      tenantSlug: tenant.slug,
+      tenantPlan: tenant.planType,
+      tenantStatus: tenant.status,
+      subscriptionEndsAt: tenant.subscriptionEndsAt?.toISOString() ?? null,
+      tenantLimits: {
+        maxBranches: tenant.maxBranches,
+        maxDevices: tenant.maxDevices,
+        maxStations: tenant.maxStations,
+      },
+      tenantFeatures,
+      branches,
+      defaultBranchId: branches[0]?.id ?? null,
+    };
+  }
+
   async login(dto: LoginDto) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { slug: dto.tenantSlug },
@@ -72,35 +124,10 @@ export class AuthService {
 
     const payload = { sub: user.id, tenantId: user.tenantId, role: user.role };
     const accessToken = await this.jwt.signAsync(payload);
-    const tenantFeatures = resolveTenantFeatures(
-      tenant.planType,
-      tenant.features as Record<string, unknown> | null,
-      { maxBranches: tenant.maxBranches, dianEnabled: tenant.dianEnabled },
-    );
 
     return {
       accessToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        username: user.username,
-        role: user.role,
-        allBranches: user.allBranches,
-        tenantId: user.tenantId,
-        tenantName: tenant.name,
-        tenantSlug: tenant.slug,
-        tenantPlan: tenant.planType,
-        tenantStatus: tenant.status,
-        subscriptionEndsAt: tenant.subscriptionEndsAt?.toISOString() ?? null,
-        tenantLimits: {
-          maxBranches: tenant.maxBranches,
-          maxDevices: tenant.maxDevices,
-          maxStations: tenant.maxStations,
-        },
-        tenantFeatures,
-        branches,
-        defaultBranchId: branches[0].id,
-      },
+      user: this.buildUserPayload(user, tenant, branches),
     };
   }
 
@@ -117,33 +144,7 @@ export class AuthService {
       user.allBranches,
     );
 
-    const tenantFeatures = resolveTenantFeatures(
-      user.tenant.planType,
-      user.tenant.features as Record<string, unknown> | null,
-      { maxBranches: user.tenant.maxBranches, dianEnabled: user.tenant.dianEnabled },
-    );
-
-    return {
-      id: user.id,
-      name: user.name,
-      username: user.username,
-      role: user.role,
-      allBranches: user.allBranches,
-      tenantId: user.tenantId,
-      tenantName: user.tenant.name,
-      tenantSlug: user.tenant.slug,
-      tenantPlan: user.tenant.planType,
-      tenantStatus: user.tenant.status,
-      subscriptionEndsAt: user.tenant.subscriptionEndsAt?.toISOString() ?? null,
-      tenantLimits: {
-        maxBranches: user.tenant.maxBranches,
-        maxDevices: user.tenant.maxDevices,
-        maxStations: user.tenant.maxStations,
-      },
-      tenantFeatures,
-      branches,
-      defaultBranchId: branches[0]?.id ?? null,
-    };
+    return this.buildUserPayload(user, user.tenant, branches);
   }
 
   async verifyPin(tenantId: string, dto: VerifyPinDto, branchId?: string) {

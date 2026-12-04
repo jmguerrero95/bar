@@ -124,6 +124,7 @@ export class PrintingController {
   @Post("printing/precheck/:orderId")
   @UseGuards(BranchGuard)
   @Roles(UserRole.OWNER, UserRole.CASHIER, UserRole.WAITER)
+  @RequireFeature("printers")
   printPrecheck(
     @CurrentUser() user: { tenantId: string },
     @CurrentBranch() branch: BranchContext,
@@ -140,6 +141,7 @@ export class PrintingController {
   @Post("printing/receipt/:orderId")
   @UseGuards(BranchGuard)
   @Roles(UserRole.OWNER, UserRole.CASHIER)
+  @RequireFeature("printers")
   printReceipt(
     @CurrentUser() user: { tenantId: string },
     @CurrentBranch() branch: BranchContext,
@@ -156,6 +158,7 @@ export class PrintingController {
   @Post("printing/z-report/:shiftId")
   @UseGuards(BranchGuard)
   @Roles(UserRole.OWNER)
+  @RequireFeature("printers")
   printZReport(
     @CurrentUser() user: { tenantId: string },
     @CurrentBranch() branch: BranchContext,

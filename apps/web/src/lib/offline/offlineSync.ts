@@ -227,7 +227,8 @@ export async function syncOfflineQueue(
           }
           const message =
             err instanceof Error ? err.message : "Error de sincronización";
-          const status = (err as { response?: { status?: number } })?.response?.status;
+          const status = (err as { status?: number; response?: { status?: number } })?.status
+            ?? (err as { response?: { status?: number } })?.response?.status;
           if (status && status >= 400 && status < 500) {
             for (const item of chunk) {
               await idbPut("offline_queue", {

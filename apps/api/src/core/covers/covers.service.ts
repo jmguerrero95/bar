@@ -12,6 +12,7 @@ import { lockCashShiftRow, lockCoverTicketRow, lockOrderRow } from "../prisma/tx
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { AuditService } from "../audit/audit.service";
 import { PrintingService } from "../printing/printing.service";
+import { DianService } from "../dian/dian.service";
 import { CreateCoverDto, RedeemCoverDto } from "./covers.dto";
 
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -32,6 +33,7 @@ export class CoversService {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
     @Optional() private readonly printing?: PrintingService,
+    @Optional() private readonly dian?: DianService,
   ) {}
 
   async createBatch(
@@ -334,6 +336,8 @@ export class CoversService {
         remainingBalanceCop: number;
         status: CoverStatus | string;
       };
+      // EN: Conditional atomic decrement prevents double-spending when two cashiers scan the same QR cover concurrently.
+      // ES: El decremento atómico condicional evita doble redención si dos cajeros escanean el mismo cover a la vez.
       if (typeof tx.coverTicket.updateMany === "function") {
         const guard = await tx.coverTicket.updateMany({
           where: {
@@ -419,6 +423,8 @@ export class CoversService {
       };
     });
 
+    // EN: Persist EXPIRED state outside the rolled-back transaction before throwing so the expiry survives.
+    // ES: Persiste el estado EXPIRED fuera de la transacción revertida para que el vencimiento quede guardado.
     if (result.expired) {
       await this.prisma.coverTicket?.update?.({
         where: { id: result.expiredTicketId },
@@ -463,6 +469,12 @@ export class CoversService {
       remainingBalanceCop: result.updatedTicket.remainingBalanceCop,
       status: result.updatedTicket.status,
     });
+
+    if (result.closeOrder && this.dian) {
+      void this.dian.syncOrderToDian(orderId).catch((err) => {
+        console.error("[CoversService] Error en emisión asíncrona DIAN", err);
+      });
+    }
 
     return {
       appliedCop: result.appliedCop,

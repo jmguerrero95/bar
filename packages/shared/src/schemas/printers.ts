@@ -4,11 +4,11 @@ import { PrinterRoleSchema, PrinterTypeSchema } from "../enums";
 export const CreatePrinterSchema = z.object({
   name: z.string().min(1, "El nombre de la impresora es obligatorio"),
   type: PrinterTypeSchema,
-  host: z.string().optional(),
+  host: z.string().nullable().optional(),
   port: z.number().int().min(1).max(65535).default(9100),
   widthMm: z.union([z.literal(58), z.literal(80)]).default(80),
   role: PrinterRoleSchema,
-  stationId: z.string().min(1).optional(),
+  stationId: z.string().min(1).nullable().optional(),
   openCashDrawer: z.boolean().default(false),
 });
 export type CreatePrinterDto = z.infer<typeof CreatePrinterSchema>;

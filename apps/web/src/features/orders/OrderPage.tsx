@@ -156,18 +156,18 @@ export default function OrderPage() {
   const [vipLoading, setVipLoading] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
-  async function fetchOrder() {
-    if (!id) return;
+  async function fetchOrder(): Promise<Order | null> {
+    if (!id) return null;
     if (id.startsWith("offline:") || !isBrowserOnline()) {
       const localEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", id);
       if (localEnv) {
         setOrder(localEnv.order);
-        return;
+        return localEnv.order as unknown as Order;
       }
       if (id.startsWith("offline:")) {
         toast.error("Comanda offline no encontrada");
         navigate("/");
-        return;
+        return null;
       }
     }
     try {
@@ -186,20 +186,26 @@ export default function OrderPage() {
         order: o as OfflineOrderSnapshot,
         updatedAt: new Date().toISOString(),
       });
+      return o as Order;
     } catch (e) {
       if (isNetworkError(e)) {
         const localEnv = await idbGet<OfflineOrderEnvelope>("offline_orders", id);
         if (localEnv) {
           setOrder(localEnv.order);
-          return;
+          return localEnv.order as unknown as Order;
         }
       }
       toast.error(e instanceof Error ? e.message : "Error");
+      return null;
     }
   }
 
   async function applyTip(tipCop: number) {
     if (!order) return;
+    if (order.id.startsWith("offline:") || !isBrowserOnline()) {
+      toast.warning("Sin señal: la propina solo puede ajustarse al estar en línea");
+      return;
+    }
     try {
       await api.patch(`/orders/${order.id}/tip`, { tipCop });
       await fetchOrder();
@@ -1226,13 +1232,8 @@ export default function OrderPage() {
           onClose={() => setShowPay(false)}
           onDone={async () => {
             setShowPay(false);
-            await fetchOrder();
-            try {
-              const res = await api.get(`/orders/${id}`);
-              if (res.data.status === "PAID") navigate("/");
-            } catch {
-              /* ignore */
-            }
+            const updated = await fetchOrder();
+            if (updated?.status === "PAID") navigate("/");
           }}
         />
       )}
@@ -1243,15 +1244,10 @@ export default function OrderPage() {
           onClose={() => setShowDiscount(false)}
           onDone={async () => {
             setShowDiscount(false);
-            await fetchOrder();
-            try {
-              const res = await api.get(`/orders/${id}`);
-              if (res.data.status === "PAID") {
-                toast.success("Comanda cerrada por cortesía");
-                navigate("/");
-              }
-            } catch {
-              /* ignore */
+            const updated = await fetchOrder();
+            if (updated?.status === "PAID") {
+              toast.success("Comanda cerrada por cortesía");
+              navigate("/");
             }
           }}
         />
@@ -1315,16 +1311,22 @@ export default function OrderPage() {
               </div>
             </div>
 
-            <Button
-              variant="primary"
-              onClick={handleChargeVipPenalty}
-              disabled={vipLoading}
-              className="w-full"
-            >
-              {vipLoading
-                ? "Aplicando cargo..."
-                : `Cargar excedente (${formatCop(vipShortfallCop)}) y continuar`}
-            </Button>
+            {canCharge ? (
+              <Button
+                variant="primary"
+                onClick={handleChargeVipPenalty}
+                disabled={vipLoading}
+                className="w-full"
+              >
+                {vipLoading
+                  ? "Aplicando cargo..."
+                  : `Cargar excedente (${formatCop(vipShortfallCop)}) y continuar`}
+              </Button>
+            ) : (
+              <div className="text-xs text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
+                Solo Cajero o Dueño puede cargar el excedente VIP; o solicita exoneración con PIN de Dueño.
+              </div>
+            )}
 
             <div className="border-t border-slate-200 dark:border-zinc-800 pt-3 space-y-2.5">
               <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
+import { useBranch } from "../../../lib/branch";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
@@ -70,6 +71,7 @@ function ToggleRow({
 }
 
 export function TelegramTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<void> }) {
+  const { activeBranchId } = useBranch();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -117,7 +119,7 @@ export function TelegramTab({ onAuditRefresh }: { onAuditRefresh: () => Promise<
 
   useEffect(() => {
     void loadConfig();
-  }, [loadConfig]);
+  }, [loadConfig, activeBranchId]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();

@@ -138,17 +138,20 @@ export default function BoxOfficePage() {
       setPromoters((promoRes.data ?? []) as PromoterOption[]);
       const shifts = (shiftRes.data?.shifts ?? []) as RegisterOption[];
       setOpenShifts(shifts);
-      if (shifts.length > 0 && !cashRegisterId) {
-        setCashRegisterId(shifts[0].cashRegisterId);
-      }
+      setCashRegisterId((prev) =>
+        shifts.some((s) => s.cashRegisterId === prev)
+          ? prev
+          : (shifts[0]?.cashRegisterId ?? ""),
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Error cargando taquilla");
     } finally {
       setLoading(false);
     }
-  }, [cashRegisterId]);
+  }, []);
 
   useEffect(() => {
+    setCashRegisterId("");
     void loadData();
   }, [loadData, activeBranchId]);
 

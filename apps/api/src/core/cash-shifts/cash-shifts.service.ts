@@ -25,6 +25,12 @@ export class CashShiftsService {
     @Optional() private readonly telegram?: TelegramService,
   ) {}
 
+  /**
+   * EN: Blind cash drawer anti-fraud protection: strip expected/counted/discrepancy totals before returning
+   *     open or newly-opened shift payloads so cashiers cannot read expected cash ahead of closing.
+   * ES: Protección antifraude de caja ciega: oculta esperados, contados y descuadres al consultar o abrir
+   *     turnos para que el cajero ingrese el conteo real sin conocer la meta previa.
+   */
   private stripSensitive<
     T extends {
       expectedCashCop?: unknown;
@@ -334,6 +340,8 @@ export class CashShiftsService {
         },
       });
 
+      // EN: Multi-register rule: open orders block closing ONLY when shutting down the last open shift in the branch.
+      // ES: Regla multicaja: las comandas abiertas solo bloquean el cierre cuando se cierra el último turno activo de la sede.
       if (otherOpenShifts === 0) {
         const openOrders = await tx.order.count({
           where: { tenantId, branchId, status: "OPEN" },
@@ -376,7 +384,14 @@ export class CashShiftsService {
         if (p.method === "CASH") cashPayments += p.amountCop;
         else if (p.method === "NEQUI") nequiPayments += p.amountCop;
         else if (p.method === "CARD") cardPayments += p.amountCop;
-        else if (p.method === "OTHER") otherPayments += p.amountCop;
+        else if (p.method === "OTHER") {
+          // EN: Cover redemptions record OTHER payments on the order, but the cash/Nequi/card collected at box office
+          //     is already summed from CoverTicket below — exclude them here to prevent double-counting grossPaymentsCop.
+          // ES: Redimir un cover registra un pago OTHER en la comanda, pero el dinero recaudado en taquilla
+          //     ya se suma desde CoverTicket abajo — se excluye aquí para evitar doble conteo en grossPaymentsCop.
+          if (p.reference?.startsWith("Cover ")) continue;
+          otherPayments += p.amountCop;
+        }
       }
 
       let coverCash = 0;

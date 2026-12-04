@@ -27,7 +27,7 @@ function storageKey(tenantId: string) {
 }
 
 export function BranchProvider({ children }: { children: ReactNode }) {
-  const { user, token, refreshMe } = useAuth();
+  const { user, token, refreshMe, hasFeature } = useAuth();
   const [branchesOverride, setBranchesOverride] = useState<UserBranchSummary[] | null>(
     null,
   );
@@ -108,7 +108,10 @@ export function BranchProvider({ children }: { children: ReactNode }) {
 
   const isMultiBranch = branches.length >= 2;
   const canAccessHq = Boolean(
-    user?.role === "OWNER" && user?.allBranches && branches.length >= 2,
+    user?.role === "OWNER" &&
+      user?.allBranches &&
+      hasFeature("multiBranch") &&
+      branches.length >= 2,
   );
 
   return (

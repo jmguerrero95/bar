@@ -74,9 +74,10 @@ export function ProductModalForm({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const { hasFeature } = useAuth();
+  const { user, hasFeature } = useAuth();
   const inventoryEnabled = hasFeature("inventory");
   const { isMultiBranch, activeBranch } = useBranch();
+  const showBranchScope = isMultiBranch || !user?.allBranches;
   const [name, setName] = useState(product?.name ?? "");
   const [categoryId, setCategoryId] = useState(
     product?.categoryId ?? defaultCategoryId,
@@ -213,7 +214,7 @@ export function ProductModalForm({
       if (product) {
         payload.isActive = isActive;
         await api.patch(`/catalog/products/${product.id}`, payload);
-        if (isMultiBranch) {
+        if (showBranchScope) {
           const matchingStation = stationOptions.find((s) => s.key === stationKey);
           await api.patch(`/catalog/products/${product.id}/branch`, {
             priceCopOverride: parsedOverride,
@@ -523,7 +524,7 @@ export function ProductModalForm({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
-              {isMultiBranch && activeBranch ? `Stock en ${activeBranch.name}` : "Stock actual"}
+              {showBranchScope && activeBranch ? `Stock en ${activeBranch.name}` : "Stock actual"}
             </label>
             <input
               type="number"
@@ -546,7 +547,7 @@ export function ProductModalForm({
         </div>
       )}
 
-      {product && isMultiBranch && activeBranch && (
+      {product && showBranchScope && activeBranch && (
         <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5">
           <div className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
             Ajuste local · {activeBranch.name}
@@ -586,7 +587,7 @@ export function ProductModalForm({
       {product && (
         <div className="flex items-center justify-between">
           <span className="text-sm">
-            {isMultiBranch ? "Producto activo globalmente" : "Producto disponible en menú"}
+            {showBranchScope ? "Producto activo globalmente" : "Producto disponible en menú"}
           </span>
           <button
             type="button"

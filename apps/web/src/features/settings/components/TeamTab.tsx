@@ -3,6 +3,7 @@ import { KeyRound, Pencil, Plus, Power, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import type { UserRole } from "@app/shared";
 import api from "../../../lib/api";
+import { useAuth } from "../../../lib/auth";
 import { useBranch } from "../../../lib/branch";
 import { USER_ROLE_LABELS } from "../../../lib/labels";
 import { Badge } from "../../../components/ui/Badge";
@@ -23,7 +24,9 @@ export function TeamTab({
   users: TeamMember[];
   onChanged: () => Promise<void>;
 }) {
+  const { user } = useAuth();
   const { branches, isMultiBranch, activeBranchId } = useBranch();
+  const canAssignAllBranches = Boolean(user?.allBranches);
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
   const [userForm, setUserForm] = useState({
@@ -117,22 +120,23 @@ export function TeamTab({
         if (userForm.password !== "") payload.password = userForm.password;
         if (clearPin) payload.pin = null;
         else if (userForm.role === "OWNER" && pin !== "") payload.pin = pin;
-        if (isMultiBranch) {
-          payload.allBranches = userForm.allBranches;
-          payload.branchIds = userForm.allBranches ? [] : userForm.branchIds;
+        if (isMultiBranch || !canAssignAllBranches) {
+          payload.allBranches = canAssignAllBranches ? userForm.allBranches : false;
+          payload.branchIds = payload.allBranches ? [] : userForm.branchIds;
         }
         await api.patch(`/users/${editingUser.id}`, payload);
         toast.success("Integrante actualizado");
       } else {
+        const effectiveAllBranches = canAssignAllBranches ? userForm.allBranches : false;
         const payload: CreateUserPayload = {
           name,
           username,
           password: userForm.password,
           role: userForm.role,
-          ...(isMultiBranch
+          ...(isMultiBranch || !canAssignAllBranches
             ? {
-                allBranches: userForm.allBranches,
-                branchIds: userForm.allBranches ? [] : userForm.branchIds,
+                allBranches: effectiveAllBranches,
+                branchIds: effectiveAllBranches ? [] : userForm.branchIds,
               }
             : {}),
         };
@@ -360,19 +364,21 @@ export function TeamTab({
             </select>
           </div>
 
-          {isMultiBranch && (
+          {(isMultiBranch || !canAssignAllBranches) && (
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
-              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={userForm.allBranches}
-                  onChange={(e) =>
-                    setUserForm((prev) => ({ ...prev, allBranches: e.target.checked }))
-                  }
-                />
-                Acceso a todas las sedes del negocio
-              </label>
-              {!userForm.allBranches && (
+              {canAssignAllBranches && (
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={userForm.allBranches}
+                    onChange={(e) =>
+                      setUserForm((prev) => ({ ...prev, allBranches: e.target.checked }))
+                    }
+                  />
+                  Acceso a todas las sedes del negocio
+                </label>
+              )}
+              {(!canAssignAllBranches || !userForm.allBranches) && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
                   {branches.map((b) => (
                     <label

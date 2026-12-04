@@ -11,6 +11,8 @@ import { UserRole } from "@app/shared";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
+import { FeatureGuard } from "../auth/feature.guard";
+import { RequireFeature } from "../auth/require-feature.decorator";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { BranchGuard } from "../branches/branch.guard";
 import { CurrentBranch, type BranchContext } from "../branches/current-branch.decorator";
@@ -18,7 +20,8 @@ import { DianService } from "./dian.service";
 import { DianCreditNoteDto } from "./dian.dto";
 
 @Controller("dian")
-@UseGuards(JwtAuthGuard, RolesGuard, BranchGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, FeatureGuard, BranchGuard)
+@RequireFeature("dian")
 export class DianController {
   constructor(private readonly service: DianService) {}
 

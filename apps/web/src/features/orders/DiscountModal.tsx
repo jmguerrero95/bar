@@ -34,7 +34,8 @@ export default function DiscountModal({
   const [error, setError] = useState<string | null>(null);
 
   const subtotal = order.subtotalCop;
-  const value = Math.max(0, Number(amount) || 0);
+  const rawNumber = Math.max(0, Number(amount) || 0);
+  const value = type === "AMOUNT" ? Math.trunc(rawNumber) : rawNumber;
   const rawDiscount =
     type === "PERCENT"
       ? Math.round((subtotal * Math.min(value, 100)) / 100)

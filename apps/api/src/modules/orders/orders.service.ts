@@ -2,12 +2,22 @@ import { Injectable, NotFoundException, BadRequestException, ConflictException, 
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../core/prisma/prisma.service";
 import {
-  lockBranchProductRow,
   lockOrderRow,
   lockOrdersOrdered,
   lockTableRow,
   lockTablesOrdered,
 } from "../../core/prisma/tx-lock.util";
+import {
+  PRODUCT_INVENTORY_INCLUDE,
+  applyInventoryDeltaForSale,
+  resolveProductUnitCostCop,
+} from "./orders-inventory.helper";
+import {
+  computeOrderTotals,
+  freeTableIfAutoClosed,
+  lockAndLoadOpenOrder,
+  sumActiveOrderItemsCop,
+} from "./orders-totals.helper";
 import { RealtimeGateway } from "../../core/realtime/realtime.gateway";
 import { AuditService } from "../../core/audit/audit.service";
 import { PrintingService } from "../../core/printing/printing.service";
@@ -37,225 +47,6 @@ export class OrdersService {
     @Optional() private readonly printing?: PrintingService,
     @Optional() private readonly telegram?: TelegramService,
   ) {}
-
-  private computeTotals(subtotalCop: number, discountCop: number, tipCop: number) {
-    const effectiveDiscount = Math.min(discountCop, subtotalCop);
-    const effectiveTip = subtotalCop === 0 ? 0 : tipCop;
-    const totalCop = Math.max(0, subtotalCop - effectiveDiscount) + effectiveTip;
-    return { effectiveDiscount, effectiveTip, totalCop };
-  }
-
-  private resolveProductUnitCostCop(product: {
-    costCop?: number;
-    isCombo?: boolean;
-    isPortion?: boolean;
-    portionsPerBottle?: number | null;
-    parentProduct?: { costCop: number } | null;
-    comboComponents?: { quantity: number; componentProduct: { costCop: number } }[];
-  }): number {
-    if (product.isCombo && product.comboComponents && product.comboComponents.length > 0) {
-      const sum = product.comboComponents.reduce(
-        (acc, c) => acc + c.componentProduct.costCop * c.quantity,
-        0,
-      );
-      return sum > 0 ? sum : (product.costCop ?? 0);
-    }
-    if (
-      product.isPortion &&
-      product.parentProduct &&
-      product.portionsPerBottle &&
-      product.portionsPerBottle > 0
-    ) {
-      const unit = Math.round(product.parentProduct.costCop / product.portionsPerBottle);
-      return unit > 0 ? unit : (product.costCop ?? 0);
-    }
-    return product.costCop ?? 0;
-  }
-
-  private async adjustBranchStock(
-    tx: Prisma.TransactionClient,
-    tenantId: string,
-    branchId: string,
-    productId: string,
-    deltaUnits: number,
-    fallbackStationId: string | null,
-    defaults?: { stock: number; minStock: number; isActive: boolean },
-  ): Promise<void> {
-    if (deltaUnits === 0) return;
-    await lockBranchProductRow(tx, branchId, productId);
-    const bp = await tx.branchProduct.findUnique({
-      where: { branchId_productId: { branchId, productId } },
-    });
-    if (bp) {
-      await tx.branchProduct.update({
-        where: { id: bp.id },
-        data: { stock: bp.stock + deltaUnits },
-      });
-    } else if (defaults) {
-      try {
-        await tx.branchProduct.create({
-          data: {
-            tenantId,
-            branchId,
-            productId,
-            stock: defaults.stock + deltaUnits,
-            minStock: defaults.minStock,
-            isActive: defaults.isActive,
-            stationId: fallbackStationId,
-          },
-        });
-      } catch (err) {
-        if ((err as { code?: string })?.code !== "P2002") throw err;
-        await lockBranchProductRow(tx, branchId, productId);
-        const existing = await tx.branchProduct.findUnique({
-          where: { branchId_productId: { branchId, productId } },
-        });
-        if (existing) {
-          await tx.branchProduct.update({
-            where: { id: existing.id },
-            data: { stock: existing.stock + deltaUnits },
-          });
-        }
-      }
-    }
-  }
-
-  private async applyInventoryDeltaForSale(
-    tx: Prisma.TransactionClient,
-    tenantId: string,
-    branchId: string,
-    product: {
-      id: string;
-      stock: number;
-      minStock: number;
-      isActive: boolean;
-      trackInventory: boolean;
-      isCombo?: boolean;
-      isPortion?: boolean;
-      parentProductId?: string | null;
-      portionsPerBottle?: number | null;
-      parentProduct?: {
-        id: string;
-        stock: number;
-        minStock: number;
-        isActive: boolean;
-        trackInventory: boolean;
-      } | null;
-      comboComponents?: {
-        componentProductId: string;
-        quantity: number;
-        componentProduct: {
-          id: string;
-          stock: number;
-          minStock: number;
-          isActive: boolean;
-          trackInventory: boolean;
-        };
-      }[];
-    },
-    qtySoldDelta: number, // positive deducts stock, negative restores stock on void
-    fallbackStationId: string | null,
-  ): Promise<void> {
-    if (qtySoldDelta === 0) return;
-
-    // 1. Combo / Cubeta -> deduct or restore each component product
-    if (product.isCombo && product.comboComponents && product.comboComponents.length > 0) {
-      for (const comp of product.comboComponents) {
-        if (!comp.componentProduct.trackInventory) continue;
-        await this.adjustBranchStock(
-          tx,
-          tenantId,
-          branchId,
-          comp.componentProductId,
-          -comp.quantity * qtySoldDelta,
-          fallbackStationId,
-          {
-            stock: comp.componentProduct.stock,
-            minStock: comp.componentProduct.minStock,
-            isActive: comp.componentProduct.isActive,
-          },
-        );
-      }
-      return;
-    }
-
-    // 2. Bottle Portion / Shot -> rollover openPortions & deduct/restore full bottles
-    if (
-      product.isPortion &&
-      product.parentProductId &&
-      product.portionsPerBottle &&
-      product.portionsPerBottle > 0
-    ) {
-      const perBottle = product.portionsPerBottle;
-      await lockBranchProductRow(tx, branchId, product.parentProductId);
-      const parentBp = await tx.branchProduct.findUnique({
-        where: { branchId_productId: { branchId, productId: product.parentProductId } },
-      });
-
-      const curOpen = parentBp?.openPortions ?? 0;
-      const curStock = parentBp?.stock ?? product.parentProduct?.stock ?? 0;
-
-      let nextOpen = curOpen;
-      let bottleDelta = 0;
-
-      if (qtySoldDelta > 0) {
-        const totalOpen = curOpen + qtySoldDelta;
-        bottleDelta = -Math.floor(totalOpen / perBottle);
-        nextOpen = totalOpen % perBottle;
-      } else {
-        const totalOpen = curOpen + qtySoldDelta; // qtySoldDelta is negative
-        if (totalOpen >= 0) {
-          nextOpen = totalOpen;
-          bottleDelta = 0;
-        } else {
-          const bottlesReturned = Math.ceil(Math.abs(totalOpen) / perBottle);
-          bottleDelta = bottlesReturned;
-          nextOpen = (totalOpen % perBottle + perBottle) % perBottle;
-        }
-      }
-
-      if (parentBp) {
-        await tx.branchProduct.update({
-          where: { id: parentBp.id },
-          data: {
-            stock: curStock + bottleDelta,
-            openPortions: nextOpen,
-          },
-        });
-      } else if (product.parentProduct) {
-        await tx.branchProduct.create({
-          data: {
-            tenantId,
-            branchId,
-            productId: product.parentProductId,
-            stock: curStock + bottleDelta,
-            openPortions: nextOpen,
-            minStock: product.parentProduct.minStock,
-            isActive: product.parentProduct.isActive,
-            stationId: fallbackStationId,
-          },
-        });
-      }
-      return;
-    }
-
-    // 3. Standard single unit product
-    if (product.trackInventory) {
-      await this.adjustBranchStock(
-        tx,
-        tenantId,
-        branchId,
-        product.id,
-        -qtySoldDelta,
-        fallbackStationId,
-        {
-          stock: product.stock,
-          minStock: product.minStock,
-          isActive: product.isActive,
-        },
-      );
-    }
-  }
 
   private async verifyOwnerPin(
     tenantId: string,
@@ -520,14 +311,7 @@ export class OrdersService {
     }[] = [];
 
     const order = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const current = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!current) throw new NotFoundException("Comanda no encontrada");
-      if (current.status !== "OPEN") {
-        throw new BadRequestException("La comanda no está abierta");
-      }
+      const current = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
 
       const agg = await tx.orderItem.aggregate({
         where: { tenantId, orderId },
@@ -539,31 +323,8 @@ export class OrdersService {
         tx.product.findMany({
           where: { tenantId, id: { in: dto.items.map((i) => i.productId) } },
           include: {
+            ...PRODUCT_INVENTORY_INCLUDE,
             branchProducts: { where: { branchId }, take: 1 },
-            parentProduct: {
-              select: {
-                id: true,
-                costCop: true,
-                stock: true,
-                minStock: true,
-                isActive: true,
-                trackInventory: true,
-              },
-            },
-            comboComponents: {
-              include: {
-                componentProduct: {
-                  select: {
-                    id: true,
-                    costCop: true,
-                    stock: true,
-                    minStock: true,
-                    isActive: true,
-                    trackInventory: true,
-                  },
-                },
-              },
-            },
           },
         }),
         tx.station.findMany({
@@ -598,7 +359,7 @@ export class OrdersService {
 
         const qty = input.quantity ?? 1;
         const unitPriceCop = bp?.priceCopOverride ?? product.priceCop;
-        const unitCostCop = this.resolveProductUnitCostCop(product);
+        const unitCostCop = resolveProductUnitCostCop(product);
         const totalPriceCop = qty * unitPriceCop;
         const item = await tx.orderItem.create({
           data: {
@@ -632,7 +393,7 @@ export class OrdersService {
           roundNumber: nextRound,
         });
 
-        await this.applyInventoryDeltaForSale(
+        await applyInventoryDeltaForSale(
           tx,
           tenantId,
           branchId,
@@ -643,10 +404,8 @@ export class OrdersService {
       }
 
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
-      const subtotal = allItems
-        .filter((i) => i.status !== "VOIDED")
-        .reduce((s, i) => s + i.totalPriceCop, 0);
-      const { totalCop } = this.computeTotals(
+      const subtotal = sumActiveOrderItemsCop(allItems);
+      const { totalCop } = computeOrderTotals(
         subtotal,
         current.discountCop,
         current.tipCop,
@@ -741,13 +500,13 @@ export class OrdersService {
     dto: MoveTableDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order || order.status !== "OPEN") {
-        throw new BadRequestException("Comanda no disponible");
-      }
+      const order = await lockAndLoadOpenOrder(
+        tx,
+        tenantId,
+        branchId,
+        orderId,
+        "Comanda no disponible",
+      );
       const sourceTableId = order.tableId;
       if (sourceTableId && sourceTableId === dto.targetTableId) {
         throw new ConflictException("La comanda ya se encuentra en esta mesa");
@@ -843,9 +602,7 @@ export class OrdersService {
       const allItems = await tx.orderItem.findMany({
         where: { tenantId, orderId: target.id },
       });
-      const subtotal = allItems
-        .filter((i) => i.status !== "VOIDED")
-        .reduce((s, i) => s + i.totalPriceCop, 0);
+      const subtotal = sumActiveOrderItemsCop(allItems);
       const paid = await tx.payment.aggregate({
         where: { tenantId, orderId: target.id },
         _sum: { amountCop: true },
@@ -853,7 +610,7 @@ export class OrdersService {
       const combinedDiscount = source.discountCop + target.discountCop;
       const combinedTip = source.tipCop + target.tipCop;
       const { effectiveDiscount, effectiveTip, totalCop: newTotal } =
-        this.computeTotals(subtotal, combinedDiscount, combinedTip);
+        computeOrderTotals(subtotal, combinedDiscount, combinedTip);
       const newPaid = paid._sum.amountCop ?? 0;
       const autoClose = newPaid > 0 && newPaid >= newTotal;
 
@@ -872,18 +629,8 @@ export class OrdersService {
         where: { id: source.id },
         data: { status: "CANCELLED", closedAt: new Date() },
       });
-      if (source.tableId) {
-        await tx.table.update({
-          where: { id: source.tableId },
-          data: { status: "FREE" },
-        });
-      }
-      if (autoClose && target.tableId) {
-        await tx.table.update({
-          where: { id: target.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, source.tableId, true);
+      await freeTableIfAutoClosed(tx, target.tableId, autoClose);
 
       return { source, target, autoClose };
     });
@@ -922,42 +669,18 @@ export class OrdersService {
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") {
-        throw new BadRequestException("No se puede anular un ítem de una comanda cerrada");
-      }
+      const order = await lockAndLoadOpenOrder(
+        tx,
+        tenantId,
+        branchId,
+        orderId,
+        "No se puede anular un ítem de una comanda cerrada",
+      );
       const item = await tx.orderItem.findFirst({
         where: { id: itemId, tenantId, branchId, orderId },
         include: {
           product: {
-            include: {
-              parentProduct: {
-                select: {
-                  id: true,
-                  stock: true,
-                  minStock: true,
-                  isActive: true,
-                  trackInventory: true,
-                },
-              },
-              comboComponents: {
-                include: {
-                  componentProduct: {
-                    select: {
-                      id: true,
-                      stock: true,
-                      minStock: true,
-                      isActive: true,
-                      trackInventory: true,
-                    },
-                  },
-                },
-              },
-            },
+            include: PRODUCT_INVENTORY_INCLUDE,
           },
           addedBy: true,
         },
@@ -968,15 +691,12 @@ export class OrdersService {
       }
 
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
-      const subtotal = allItems
-        .filter((i) => i.status !== "VOIDED" && i.id !== itemId)
-        .reduce((s, i) => s + i.totalPriceCop, 0);
-      const orderRec = await tx.order.findUnique({ where: { id: orderId } });
-      const paidCop = orderRec?.paidCop ?? 0;
-      const discount = subtotal === 0 ? 0 : (orderRec?.discountCop ?? 0);
-      const tip = subtotal === 0 ? 0 : (orderRec?.tipCop ?? 0);
+      const subtotal = sumActiveOrderItemsCop(allItems.filter((i) => i.id !== itemId));
+      const paidCop = order.paidCop ?? 0;
+      const discount = subtotal === 0 ? 0 : (order.discountCop ?? 0);
+      const tip = subtotal === 0 ? 0 : (order.tipCop ?? 0);
       const { effectiveDiscount, effectiveTip, totalCop: newTotal } =
-        this.computeTotals(subtotal, discount, tip);
+        computeOrderTotals(subtotal, discount, tip);
 
       if (newTotal < paidCop) {
         throw new ConflictException(
@@ -1015,30 +735,19 @@ export class OrdersService {
         },
       });
 
+      // EN: Only unserved/mistyped orders restore branch inventory; spoilage or breakage voids do not.
+      // ES: Solo devolvemos inventario por error de digitación o cancelación previa; merma o daño no reingresa stock.
       const restoresStock =
         dto.reason === "Error de digitación" || dto.reason === "Cliente canceló";
       if (restoresStock) {
-        if (item.product.isCombo || item.product.isPortion) {
-          await this.applyInventoryDeltaForSale(
-            tx,
-            tenantId,
-            branchId,
-            item.product,
-            -item.quantity,
-            item.stationId,
-          );
-        } else if (item.product.trackInventory) {
-          await lockBranchProductRow(tx, branchId, item.productId);
-          const bp = await tx.branchProduct.findUnique({
-            where: { branchId_productId: { branchId, productId: item.productId } },
-          });
-          if (bp) {
-            await tx.branchProduct.update({
-              where: { id: bp.id },
-              data: { stock: { increment: item.quantity } },
-            });
-          }
-        }
+        await applyInventoryDeltaForSale(
+          tx,
+          tenantId,
+          branchId,
+          { ...item.product, stock: undefined },
+          -item.quantity,
+          item.stationId,
+        );
       }
 
       await tx.order.update({
@@ -1053,12 +762,7 @@ export class OrdersService {
         },
       });
 
-      if (autoClose && order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
 
       return { item, order, voidLogId: voidLog.id, newTotal, paidCop, autoClose };
     });
@@ -1114,19 +818,12 @@ export class OrdersService {
     dto: UpdateTipDto,
   ) {
     const updated = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") {
-        throw new BadRequestException("La comanda no está abierta");
-      }
+      const order = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
       if (order.subtotalCop === 0 && dto.tipCop > 0) {
         throw new BadRequestException("Agrega productos antes de incluir propina");
       }
 
-      const { totalCop } = this.computeTotals(
+      const { totalCop } = computeOrderTotals(
         order.subtotalCop,
         order.discountCop,
         dto.tipCop,
@@ -1148,12 +845,7 @@ export class OrdersService {
         },
       });
 
-      if (autoClose && order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
 
       return updatedOrder;
     });
@@ -1185,14 +877,7 @@ export class OrdersService {
     const requester = await this.prisma.user.findUnique({ where: { id: userId } });
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") {
-        throw new BadRequestException("La comanda no está abierta");
-      }
+      const order = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
       if (order.subtotalCop <= 0) {
         throw new BadRequestException(
           "No se puede aplicar descuento a una comanda sin productos",
@@ -1217,7 +902,7 @@ export class OrdersService {
       }
 
       const effectiveTip = discountCop === order.subtotalCop ? 0 : order.tipCop;
-      const { totalCop: newTotal } = this.computeTotals(
+      const { totalCop: newTotal } = computeOrderTotals(
         order.subtotalCop,
         discountCop,
         effectiveTip,
@@ -1244,12 +929,7 @@ export class OrdersService {
         },
       });
 
-      if (autoClose && order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, order.tableId, autoClose);
 
       return { order, updated, discountCop, newTotal, autoClose };
     });
@@ -1419,10 +1099,8 @@ export class OrdersService {
       const sourceItems = await tx.orderItem.findMany({
         where: { tenantId, orderId: source.id },
       });
-      const sourceSubtotal = sourceItems
-        .filter((i) => i.status !== "VOIDED")
-        .reduce((s, i) => s + i.totalPriceCop, 0);
-      const sourceTotals = this.computeTotals(sourceSubtotal, 0, source.tipCop);
+      const sourceSubtotal = sumActiveOrderItemsCop(sourceItems);
+      const sourceTotals = computeOrderTotals(sourceSubtotal, 0, source.tipCop);
       if (sourceTotals.totalCop < source.paidCop) {
         throw new ConflictException(
           "La división dejaría la comanda original por debajo de lo ya pagado",
@@ -1442,20 +1120,13 @@ export class OrdersService {
         },
       });
 
-      if (sourceAutoClose && source.tableId) {
-        await tx.table.update({
-          where: { id: source.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, source.tableId, sourceAutoClose);
 
       const splitItems = await tx.orderItem.findMany({
         where: { tenantId, orderId: splitOrder.id },
       });
-      const splitSubtotal = splitItems
-        .filter((i) => i.status !== "VOIDED")
-        .reduce((s, i) => s + i.totalPriceCop, 0);
-      const splitTotals = this.computeTotals(splitSubtotal, 0, 0);
+      const splitSubtotal = sumActiveOrderItemsCop(splitItems);
+      const splitTotals = computeOrderTotals(splitSubtotal, 0, 0);
       const updatedSplit = await tx.order.update({
         where: { id: splitOrder.id },
         data: { subtotalCop: splitSubtotal, totalCop: splitTotals.totalCop },
@@ -1495,14 +1166,7 @@ export class OrdersService {
 
   async cancel(tenantId: string, branchId: string, orderId: string) {
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") {
-        throw new BadRequestException("La comanda no está abierta");
-      }
+      const order = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
 
       const items = await tx.orderItem.findMany({ where: { tenantId, orderId } });
       const hasActive = items.some((i) => i.status !== "VOIDED");
@@ -1516,12 +1180,7 @@ export class OrdersService {
         where: { id: orderId },
         data: { status: "CANCELLED", closedAt: new Date() },
       });
-      if (order.tableId) {
-        await tx.table.update({
-          where: { id: order.tableId },
-          data: { status: "FREE" },
-        });
-      }
+      await freeTableIfAutoClosed(tx, order.tableId, true);
       return order;
     });
 
@@ -1544,14 +1203,7 @@ export class OrdersService {
     dto: ApplyVipPenaltyDto,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockOrderRow(tx, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, tenantId, branchId },
-      });
-      if (!order) throw new NotFoundException("Comanda no encontrada");
-      if (order.status !== "OPEN") {
-        throw new BadRequestException("La comanda no está abierta");
-      }
+      const order = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
 
       const currentConsumption = Math.max(0, order.subtotalCop - order.discountCop);
       const shortfall = Math.max(0, order.minConsumptionCop - currentConsumption);
@@ -1613,10 +1265,8 @@ export class OrdersService {
       });
 
       const allItems = await tx.orderItem.findMany({ where: { tenantId, orderId } });
-      const subtotalCop = allItems
-        .filter((i) => i.status !== "VOIDED")
-        .reduce((s, i) => s + i.totalPriceCop, 0);
-      const { totalCop } = this.computeTotals(subtotalCop, order.discountCop, order.tipCop);
+      const subtotalCop = sumActiveOrderItemsCop(allItems);
+      const { totalCop } = computeOrderTotals(subtotalCop, order.discountCop, order.tipCop);
 
       const updated = await tx.order.update({
         where: { id: orderId },
@@ -1660,14 +1310,7 @@ export class OrdersService {
     const authorized = await this.verifyOwnerPin(tenantId, branchId, dto.adminPin);
     const { order, previousMin, adjustedMin, updated } = await this.prisma.$transaction(
       async (tx) => {
-        await lockOrderRow(tx, orderId);
-        const cur = await tx.order.findFirst({
-          where: { id: orderId, tenantId, branchId },
-        });
-        if (!cur) throw new NotFoundException("Comanda no encontrada");
-        if (cur.status !== "OPEN") {
-          throw new BadRequestException("La comanda no está abierta");
-        }
+        const cur = await lockAndLoadOpenOrder(tx, tenantId, branchId, orderId);
 
         const prev = cur.minConsumptionCop;
         const adj = Math.max(0, cur.subtotalCop - cur.discountCop);

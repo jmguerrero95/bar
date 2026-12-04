@@ -45,7 +45,7 @@ interface HqBranchRow {
 
 interface HqAlert {
   id: string;
-  type: "VOID_CREATED" | "SHIFT_SHORTAGE";
+  type: "VOID_CREATED" | "SHIFT_SHORTAGE" | "BOTTLE_SHORTAGE";
   branchId: string;
   branchName: string;
   title: string;
@@ -122,7 +122,7 @@ export default function HqPage() {
 
   useSocketEvent("hq:alert", (payload) => {
     const p = payload as {
-      type?: "VOID_CREATED" | "SHIFT_SHORTAGE";
+      type?: "VOID_CREATED" | "SHIFT_SHORTAGE" | "BOTTLE_SHORTAGE";
       branchId?: string;
       reason?: string;
       amountCop?: number;
@@ -132,15 +132,18 @@ export default function HqPage() {
     if (!p?.type || !p.branchId) return;
     const branchName =
       accessibleBranches.find((b) => b.id === p.branchId)?.name ?? "Sede";
+    const title =
+      p.type === "BOTTLE_SHORTAGE"
+        ? "Faltante de botellas en inventario"
+        : p.type === "SHIFT_SHORTAGE"
+          ? "Faltante en cierre de caja"
+          : "Anulación registrada";
     const alert: HqAlert = {
       id: `live-${Date.now()}`,
       type: p.type,
       branchId: p.branchId,
       branchName,
-      title:
-        p.type === "SHIFT_SHORTAGE"
-          ? "Faltante en cierre de caja"
-          : "Anulación registrada",
+      title,
       detail: p.reason ?? "Alerta en vivo",
       amountCop: Math.abs(p.amountCop ?? p.discrepancyCop ?? 0),
       createdAt: p.createdAt ?? new Date().toISOString(),

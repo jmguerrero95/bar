@@ -35,6 +35,8 @@ export class PaymentsService {
       });
       if (!order) throw new NotFoundException("Comanda no encontrada");
 
+      // EN: Idempotency guard for offline-synced payments: if this clientUuid was already committed, return the current order untouched.
+      // ES: Guardia de idempotencia para pagos sincronizados offline: si el clientUuid ya fue aplicado, retorna la comanda sin duplicar el cobro.
       if (dto.clientUuid && typeof tx.payment.findFirst === "function") {
         const existingPayment = await tx.payment.findFirst({
           where: { tenantId, branchId, clientUuid: dto.clientUuid },
@@ -103,6 +105,10 @@ export class PaymentsService {
 
       const remaining = order.totalCop - order.paidCop;
 
+      // EN: Settle non-cash methods first so only CASH over-tenders generate customer changeCop (vueltas);
+      //     digital/card payments cannot exceed remaining balance since they cannot yield physical change.
+      // ES: Aplicamos primero medios no-efectivo para que solo el exceso en EFECTIVO genere vueltas (changeCop);
+      //     Nequi/Datáfono no pueden superar el saldo pendiente porque no devuelven cambio físico.
       const sorted = [...dto.payments].sort((a, b) => {
         const aCash = a.method === "CASH" ? 1 : 0;
         const bCash = b.method === "CASH" ? 1 : 0;
