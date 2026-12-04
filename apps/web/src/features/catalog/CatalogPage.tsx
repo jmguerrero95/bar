@@ -24,6 +24,7 @@ import type { Category, Product, StationOption } from "./components/types";
 import { CategoryModalForm } from "./components/CategoryModalForm";
 import { ProductModalForm } from "./components/ProductModalForm";
 import { StockQuickModal } from "./components/StockQuickModal";
+import { PurchasesTab } from "../reports/components/PurchasesTab";
 
 export default function CatalogPage() {
   const { user } = useAuth();
@@ -42,6 +43,7 @@ export default function CatalogPage() {
   const [showProductModal, setShowProductModal] = useState(false);
   const [newProductCat, setNewProductCat] = useState<string>("");
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
+  const [activeTab, setActiveTab] = useState<"menu" | "purchases">("menu");
 
   async function fetchCatalog() {
     try {
@@ -156,32 +158,66 @@ export default function CatalogPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight font-display">Menú e Inventario</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Administra categorías, precios de venta y existencias en tiempo real
+            Administra productos, precios, existencias y facturas de compra con costo real
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setEditingCategory(null);
-              setShowCategoryModal(true);
-            }}
-          >
-            <FolderPlus className="w-4 h-4" />
-            Categoría
-          </Button>
-          <Button
-            onClick={() => {
-              setEditingProduct(null);
-              setNewProductCat(categories.find((c) => c.isActive)?.id ?? "");
-              setShowProductModal(true);
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            Nuevo Producto
-          </Button>
-        </div>
+        {activeTab === "menu" && (
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingCategory(null);
+                setShowCategoryModal(true);
+              }}
+            >
+              <FolderPlus className="w-4 h-4" />
+              Categoría
+            </Button>
+            <Button
+              onClick={() => {
+                setEditingProduct(null);
+                setNewProductCat(categories.find((c) => c.isActive)?.id ?? "");
+                setShowProductModal(true);
+              }}
+            >
+              <Plus className="w-4 h-4" />
+              Nuevo Producto
+            </Button>
+          </div>
+        )}
       </div>
+
+      <div className="flex gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveTab("menu")}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+            activeTab === "menu"
+              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+              : "text-zinc-600 dark:text-zinc-400"
+          }`}
+        >
+          Menú y Stock ({totalProducts})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("purchases")}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+            activeTab === "purchases"
+              ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
+              : "text-zinc-600 dark:text-zinc-400"
+          }`}
+        >
+          Compras a Proveedor
+        </button>
+      </div>
+
+      {activeTab === "purchases" ? (
+        <Card className="p-4">
+          <PurchasesTab branchId={activeBranchId ?? undefined} />
+        </Card>
+      ) : (
+        <>
 
       {/* KPIs */}
       {isMultiBranch && activeBranch && (
@@ -574,6 +610,8 @@ export default function CatalogPage() {
           fetchCatalog();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, FileSpreadsheet, Printer, UserCheck } from "lucide-react";
+import { UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import api from "../../../lib/api";
 import { formatCop } from "../../../lib/utils";
 import { Badge } from "../../../components/ui/Badge";
-import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 
 interface PromoterSettlementRow {
@@ -25,16 +24,11 @@ interface PromoterSettlementRow {
 
 export function PromotersReportTab({
   queryParams,
-  from,
-  to,
 }: {
   queryParams: string;
-  from: string;
-  to: string;
 }) {
   const [rows, setRows] = useState<PromoterSettlementRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [exporting, setExporting] = useState<"xlsx" | "csv" | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -52,35 +46,6 @@ export function PromotersReportTab({
     void loadData();
   }, [loadData]);
 
-  async function handleExport(format: "xlsx" | "csv") {
-    setExporting(format);
-    try {
-      const res = await api.get(
-        `/reports/export?format=${format}&dataset=promoters&${queryParams}`,
-        { responseType: "blob" },
-      );
-      const blob = new Blob([res.data], {
-        type:
-          format === "xlsx"
-            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            : "text/csv;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `liquidacion-rrpp-${from}-${to}.${format}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      toast.success(`Liquidación RRPP exportada (${format.toUpperCase()})`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Error exportando liquidación");
-    } finally {
-      setExporting(null);
-    }
-  }
-
   const totalPayableCop = rows.reduce((s, r) => s + r.totalCommissionCop, 0);
   const totalCovers = rows.reduce((s, r) => s + r.coversCount, 0);
   const totalVipOrders = rows.reduce((s, r) => s + r.vipOrdersCount, 0);
@@ -95,37 +60,9 @@ export function PromotersReportTab({
           </span>
           <Badge tone="warning">Total a pagar: {formatCop(totalPayableCop)}</Badge>
         </div>
-        <div className="flex flex-wrap gap-2 no-print">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => handleExport("csv")}
-            disabled={exporting !== null}
-          >
-            <Download className="w-3.5 h-3.5" />
-            CSV RRPP
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => handleExport("xlsx")}
-            disabled={exporting !== null}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            Excel RRPP
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              delete document.body.dataset.printMode;
-              window.print();
-            }}
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Imprimir
-          </Button>
-        </div>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400 no-print">
+          Usa la barra superior para descargar CSV o Excel de RRPP
+        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

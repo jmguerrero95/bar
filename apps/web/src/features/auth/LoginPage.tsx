@@ -6,7 +6,7 @@ import {
   Lock,
   Eye,
   EyeOff,
-  UtensilsCrossed,
+  Wine,
   Zap,
   ShieldCheck,
   Smartphone,
@@ -87,12 +87,12 @@ export default function LoginPage() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(245,158,11,0.15),transparent_50%)]" />
         <div className="relative">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
-              <UtensilsCrossed className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/20">
+              <Wine className="w-6 h-6" />
             </div>
             <div>
-              <div className="font-display font-bold text-xl tracking-tight">Bar Tomadero</div>
-              <div className="text-xs text-slate-400">Control operativo y caja ciega para bares</div>
+              <div className="font-display font-bold text-xl tracking-tight">NightFlow POS</div>
+              <div className="text-xs text-slate-400">Bares, Discotecas VIP y Franquicias</div>
             </div>
           </div>
         </div>
@@ -125,7 +125,7 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
-        <div className="relative text-xs text-slate-500">Bar Tomadero · v3.0</div>
+        <div className="relative text-xs text-slate-500">Plataforma POS Nocturna · v3.1</div>
       </div>
 
       {/* Right panel */}
@@ -141,11 +141,11 @@ export default function LoginPage() {
         </button>
         <div className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-lg p-8 space-y-5">
           <div className="text-center">
-            <div className="lg:hidden inline-flex items-center justify-center w-12 h-12 rounded-xl bg-amber-500 text-slate-950 mb-3">
-              <UtensilsCrossed className="w-6 h-6" />
+            <div className="lg:hidden inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 mb-3 shadow-md">
+              <Wine className="w-6 h-6" />
             </div>
             <h1 className="text-2xl font-bold tracking-tight font-display">Ingresar al sistema</h1>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">Bar Tomadero</p>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">Control de mesas, palcos VIP, taquilla y caja</p>
           </div>
           {error && (
             <div className="text-sm text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
@@ -218,12 +218,12 @@ export default function LoginPage() {
           </form>
           <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
             <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">Acceso rápido demo</div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
               {DEMO_USERS.map((d) => (
                 <button
                   key={d.username}
                   onClick={() => fillDemo(d.username)}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 transition"
+                  className="px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 transition text-center"
                 >
                   {d.label}
                 </button>

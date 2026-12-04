@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { MapPin, Search, Sparkles, Wine, X } from "lucide-react";
+import {
+  Beer,
+  Flame,
+  MapPin,
+  Search,
+  Sparkles,
+  Utensils,
+  Wine,
+  X,
+} from "lucide-react";
 import { formatCop } from "../../lib/utils";
 import { Badge } from "../../components/ui/Badge";
 
@@ -30,6 +39,32 @@ interface PublicMenuResponse {
     phone: string | null;
   };
   categories: PublicCategory[];
+}
+
+function resolveCategoryVisual(catName: string, prod: PublicProduct) {
+  const cat = catName.toLowerCase();
+  const name = prod.name.toLowerCase();
+  const isBottle = cat.includes("botell") || cat.includes("licor") || name.includes("750ml") || name.includes("litro");
+  const isCombo = prod.isCombo || cat.includes("cubet") || cat.includes("combo") || name.includes("cubeta");
+  const isBeer = cat.includes("cervez");
+  const isShot = prod.isPortion || cat.includes("trago") || cat.includes("coctel") || cat.includes("shot") || name.includes("shot");
+  const isFood = cat.includes("snack") || cat.includes("comida") || cat.includes("picada") || name.includes("picada");
+
+  let Icon = Wine;
+  if (isCombo || isShot) Icon = isCombo ? Beer : Flame;
+  else if (isBeer) Icon = Beer;
+  else if (isFood) Icon = Utensils;
+
+  let presentation = prod.presentation;
+  if (presentation === "Unidad") {
+    if (isCombo) presentation = "Cubeta / Combo";
+    else if (isBottle) presentation = "Botella sellada";
+    else if (isShot) presentation = "Trago / Shot";
+    else if (isFood) presentation = "Porción / Snack";
+    else if (isBeer) presentation = "Cerveza fría";
+  }
+
+  return { Icon, presentation, isFeatured: isBottle || isCombo };
 }
 
 export default function PublicMenuPage() {
@@ -116,6 +151,7 @@ export default function PublicMenuPage() {
 
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100 pb-14">
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,rgba(245,158,11,0.12),transparent_70%)]" />
       {/* Header */}
       <header className="sticky top-0 z-20 bg-[#020617]/95 backdrop-blur border-b border-slate-800/80">
         <div className="max-w-2xl mx-auto px-4 py-4 space-y-3">
@@ -147,7 +183,7 @@ export default function PublicMenuPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar cervezas, botellas, tragos o combos..."
+              placeholder="Buscar cervezas, botellas..."
               className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-[#0B1120] border border-slate-800 text-sm text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-amber-500/40"
             />
             {search && (
@@ -172,7 +208,7 @@ export default function PublicMenuPage() {
                   : "bg-[#0B1120] text-slate-300 border-slate-800"
               }`}
             >
-              Todo el menú
+              Todo ({menu.categories.reduce((s, c) => s + c.products.length, 0)})
             </button>
             {menu.categories.map((cat) => (
               <button
@@ -193,7 +229,7 @@ export default function PublicMenuPage() {
       </header>
 
       {/* Menu body */}
-      <main className="max-w-2xl mx-auto px-4 pt-5 space-y-6">
+      <main className="relative max-w-2xl mx-auto px-4 pt-5 space-y-6">
         {filteredCategories.length === 0 && (
           <div className="rounded-2xl bg-[#0B1120] border border-slate-800 p-8 text-center text-sm text-slate-400">
             No encontramos productos que coincidan con tu búsqueda.
@@ -202,42 +238,59 @@ export default function PublicMenuPage() {
 
         {filteredCategories.map((cat) => (
           <section key={cat.id} className="space-y-2.5">
-            <h2 className="text-xs font-bold uppercase tracking-widest text-amber-400 px-1">
-              {cat.name}
+            <h2 className="text-xs font-bold uppercase tracking-widest text-amber-400 px-1 flex items-center justify-between">
+              <span>{cat.name}</span>
+              <span className="text-[10px] text-slate-500 font-medium">
+                {cat.products.length} {cat.products.length === 1 ? "opción" : "opciones"}
+              </span>
             </h2>
             <div className="space-y-2">
-              {cat.products.map((prod) => (
-                <div
-                  key={prod.id}
-                  className={`rounded-2xl bg-[#0B1120] border border-slate-800/90 p-3.5 flex items-center justify-between gap-3 ${
-                    prod.isAvailable ? "" : "opacity-60"
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-                      <Wine className="w-4 h-4 text-amber-400" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-sm text-white truncate">
-                        {prod.name}
+              {cat.products.map((prod) => {
+                const { Icon, presentation, isFeatured } = resolveCategoryVisual(cat.name, prod);
+                return (
+                  <div
+                    key={prod.id}
+                    className={`rounded-2xl p-3.5 flex items-center justify-between gap-3 border transition ${
+                      isFeatured
+                        ? "bg-gradient-to-r from-[#0B1120] to-amber-500/[0.05] border-amber-500/25"
+                        : "bg-[#0B1120] border-slate-800/90"
+                    } ${prod.isAvailable ? "" : "opacity-60"}`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div
+                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                          isFeatured
+                            ? "bg-amber-500/15 border-amber-500/35 text-amber-400"
+                            : "bg-slate-900 border-slate-800 text-amber-400/90"
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
                       </div>
-                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                        <span className="text-[11px] text-slate-400">
-                          {prod.presentation}
-                        </span>
-                        {!prod.isAvailable && (
-                          <Badge tone="danger">Agotado</Badge>
-                        )}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-white leading-snug">
+                          {prod.name}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-[11px] text-slate-400">
+                            {presentation}
+                          </span>
+                          {isFeatured && prod.isAvailable && (
+                            <Badge tone="warning">Destacado</Badge>
+                          )}
+                          {!prod.isAvailable && (
+                            <Badge tone="danger">Agotado</Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-bold text-base tabular-nums whitespace-nowrap text-amber-400">
+                        {formatCop(prod.priceCop)}
                       </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="font-bold text-base tabular-nums text-amber-400">
-                      {formatCop(prod.priceCop)}
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         ))}

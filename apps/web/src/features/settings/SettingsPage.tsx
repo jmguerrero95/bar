@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import api from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBranch } from "../../lib/branch";
+import { Card } from "../../components/ui/Card";
 import { PageLoader } from "../../components/ui/Skeleton";
 import { AuditTab } from "./components/AuditTab";
 import { TablesTab } from "./components/TablesTab";
@@ -36,6 +37,11 @@ type Tab =
   | "dian"
   | "telegram"
   | "audit";
+
+interface SettingsNavGroup {
+  group: string;
+  items: { id: Tab; label: string; icon: typeof Users; visible: boolean }[];
+}
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -80,81 +86,135 @@ export default function SettingsPage() {
     return <PageLoader variant="list" />;
   }
 
-  const tabs: { id: Tab; label: string; icon: typeof Users; visible?: boolean }[] = [
-    { id: "team", label: "Equipo y Roles", icon: Users, visible: true },
-    { id: "tables", label: "Mesas y Zonas", icon: LayoutGrid, visible: true },
-    { id: "branches", label: "Sedes", icon: Building2, visible: Boolean(user?.allBranches) },
-    { id: "registers", label: "Cajas y Estaciones", icon: MonitorSmartphone, visible: true },
-    { id: "printers", label: "Impresoras", icon: Printer, visible: true },
-    { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: true },
-    { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
-    { id: "telegram", label: "Notificaciones y Telegram", icon: Bell, visible: true },
-    { id: "audit", label: "Auditoría", icon: History, visible: true },
+  const navGroups: SettingsNavGroup[] = [
+    {
+      group: "Operación del Local",
+      items: [
+        { id: "team", label: "Equipo y Roles", icon: Users, visible: true },
+        { id: "tables", label: "Mesas y Zonas", icon: LayoutGrid, visible: true },
+        { id: "registers", label: "Cajas y Estaciones", icon: MonitorSmartphone, visible: true },
+      ],
+    },
+    {
+      group: "Discoteca y Canales",
+      items: [
+        { id: "promoters", label: "Promotores y RRPP", icon: UserCheck, visible: true },
+        { id: "printers", label: "Impresoras Térmicas", icon: Printer, visible: true },
+        { id: "telegram", label: "Notificaciones y Telegram", icon: Bell, visible: true },
+      ],
+    },
+    {
+      group: "Empresa y Fiscal",
+      items: [
+        { id: "branches", label: "Sedes y Franquicias", icon: Building2, visible: Boolean(user?.allBranches) },
+        { id: "dian", label: "Facturación DIAN", icon: FileCheck2, visible: true },
+        { id: "audit", label: "Auditoría Antifraude", icon: History, visible: true },
+      ],
+    },
   ];
+
+  const visibleGroups = navGroups
+    .map((g) => ({ ...g, items: g.items.filter((i) => i.visible) }))
+    .filter((g) => g.items.length > 0);
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight font-display">Ajustes del Local</h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Administra el equipo, sedes, cajas, estaciones, impresoras y trazabilidad.
-          </p>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight font-display">Ajustes del Local</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          Configura tu operación, canales de discoteca, impresoras, facturación y auditoría.
+        </p>
+      </div>
+
+      {/* Mobile selector: compact grouped select + quick pills */}
+      <div className="lg:hidden space-y-2">
+        <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+          Sección de configuración
+        </label>
+        <select
+          aria-label="Sección de configuración"
+          value={tab}
+          onChange={(e) => setTab(e.target.value as Tab)}
+          className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-amber-500/40"
+        >
+          {visibleGroups.map((g) => (
+            <optgroup key={g.group} label={g.group}>
+              {g.items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+
+      <div className="flex flex-col lg:flex-row gap-5 items-start">
+        {/* Desktop categorized vertical menu */}
+        <aside className="hidden lg:block w-64 shrink-0 sticky top-6">
+          <Card className="p-3 space-y-4">
+            {visibleGroups.map((group) => (
+              <div key={group.group} className="space-y-1">
+                <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                  {group.group}
+                </div>
+                {group.items.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition text-left ${
+                      tab === t.id
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold border border-amber-500/30"
+                        : "text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 border border-transparent"
+                    }`}
+                  >
+                    <t.icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </Card>
+        </aside>
+
+        {/* Active settings panel */}
+        <div className="flex-1 min-w-0 w-full">
+          {tab === "team" && (
+            <TeamTab
+              users={users}
+              onChanged={async () => {
+                await Promise.all([loadUsers(), loadAudit()]);
+              }}
+            />
+          )}
+
+          {tab === "tables" && (
+            <TablesTab
+              tables={tables}
+              onChanged={async () => {
+                await Promise.all([loadTables(), loadAudit()]);
+              }}
+            />
+          )}
+
+          {tab === "branches" && user?.allBranches && (
+            <BranchesTab onAuditRefresh={loadAudit} />
+          )}
+
+          {tab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
+
+          {tab === "printers" && <PrintersTab onAuditRefresh={loadAudit} />}
+
+          {tab === "promoters" && <PromotersTab onAuditRefresh={loadAudit} />}
+
+          {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
+
+          {tab === "telegram" && <TelegramTab onAuditRefresh={loadAudit} />}
+
+          {tab === "audit" && <AuditTab audit={audit} />}
         </div>
       </div>
-
-      <div className="flex md:flex-wrap gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl overflow-x-auto no-scrollbar max-w-full">
-        {tabs
-          .filter((t) => t.visible)
-          .map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition min-h-10 whitespace-nowrap ${
-                tab === t.id
-                  ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              <t.icon className="w-4 h-4 shrink-0" />
-              {t.label}
-            </button>
-          ))}
-      </div>
-
-      {tab === "team" && (
-        <TeamTab
-          users={users}
-          onChanged={async () => {
-            await Promise.all([loadUsers(), loadAudit()]);
-          }}
-        />
-      )}
-
-      {tab === "tables" && (
-        <TablesTab
-          tables={tables}
-          onChanged={async () => {
-            await Promise.all([loadTables(), loadAudit()]);
-          }}
-        />
-      )}
-
-      {tab === "branches" && user?.allBranches && (
-        <BranchesTab onAuditRefresh={loadAudit} />
-      )}
-
-      {tab === "registers" && <RegistersStationsTab onAuditRefresh={loadAudit} />}
-
-      {tab === "printers" && <PrintersTab onAuditRefresh={loadAudit} />}
-
-      {tab === "promoters" && <PromotersTab onAuditRefresh={loadAudit} />}
-
-      {tab === "dian" && <DianInvoicesTab onAuditRefresh={loadAudit} />}
-
-      {tab === "telegram" && <TelegramTab onAuditRefresh={loadAudit} />}
-
-      {tab === "audit" && <AuditTab audit={audit} />}
     </div>
   );
 }

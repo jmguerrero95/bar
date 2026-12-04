@@ -298,17 +298,23 @@ export default function TableMapPage() {
   const quickBarOrders = openOrders.filter((o) => o.type === "QUICK_BAR" && o.status === "OPEN");
 
   const occupied = tables.filter((t) => t.status !== "FREE").length;
-  const tablesOpenMoney = tables.reduce((s, t) => s + (t.totalCop - t.paidCop), 0);
-  const quickBarOpenMoney = quickBarOrders.reduce((s, o) => s + (o.totalCop - o.paidCop), 0);
+  const tablesOpenMoney = tables.reduce((s, t) => s + Math.max(0, t.totalCop - t.paidCop), 0);
+  const quickBarOpenMoney = quickBarOrders.reduce((s, o) => s + Math.max(0, o.totalCop - o.paidCop), 0);
   const openMoney = tablesOpenMoney + quickBarOpenMoney;
-  const emptyOpen = tables.filter((t) => t.status !== "FREE" && t.totalCop === 0).length;
+  const emptyOpen = tables.filter((t) => t.status !== "FREE" && t.totalCop === 0 && t.paidCop === 0).length;
 
   const activeOrders = tables
     .filter((t) => t.status !== "FREE" && t.orderId)
-    .sort((a, b) => (b.totalCop - b.paidCop) - (a.totalCop - a.paidCop));
+    .sort((a, b) => Math.max(0, b.totalCop - b.paidCop) - Math.max(0, a.totalCop - a.paidCop));
 
   function renderTable(t: Table) {
-    const noConsumption = t.status !== "FREE" && t.totalCop === 0;
+    const creditAvailable = Math.max(0, t.paidCop - t.totalCop);
+    const pendingDue = Math.max(0, t.totalCop - t.paidCop);
+    const noConsumption = t.status !== "FREE" && t.totalCop === 0 && t.paidCop === 0;
+    const vipGoal = t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0;
+    const vipNet = t.netConsumptionCop ?? 0;
+    const vipPct = vipGoal > 0 ? Math.min(100, Math.round((vipNet / vipGoal) * 100)) : 0;
+
     return (
       <Card
         key={t.id}
@@ -316,15 +322,15 @@ export default function TableMapPage() {
           if (t.status === "FREE") openTable(t);
           else if (t.orderId) navigate(`/orders/${t.orderId}`);
         }}
-        className={`p-4 cursor-pointer hover:shadow-md transition-all relative overflow-hidden min-h-[148px] flex flex-col justify-between ${t.status === "FREE" ? "bg-white/70 dark:bg-[#111827]/60 border-dashed border-slate-300 dark:border-slate-700/80" : ""}`}
+        className={`p-3.5 sm:p-4 cursor-pointer hover:shadow-md transition-all relative overflow-hidden min-h-[148px] flex flex-col justify-between ${t.status === "FREE" ? "bg-white/80 dark:bg-[#111827]/60 border-dashed border-slate-300 dark:border-slate-700/80" : ""}`}
       >
         <div className={`absolute top-0 left-0 right-0 h-1 ${STATUS_STRIPE[t.status]}`} />
-        <div className="flex items-center justify-between mb-2">
-          <span className="font-display font-semibold text-base flex items-center gap-1.5">
+        <div className="flex items-start justify-between gap-1 mb-2">
+          <span className="font-display font-semibold text-sm sm:text-[15px] leading-tight flex items-center gap-1 min-w-0">
             {t.isVip && <Crown className="w-4 h-4 text-amber-500 shrink-0" />}
-            {t.name}
+            <span className="break-words">{t.name}</span>
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {t.isVip && <Badge tone="warning">VIP</Badge>}
             <Badge tone={STATUS_BADGE[t.status]}>{TABLE_STATUS_LABELS[t.status]}</Badge>
           </div>
@@ -334,37 +340,67 @@ export default function TableMapPage() {
             <Users className="w-3 h-3" />
             <span>{t.capacity}</span>
           </span>
-          {t.isVip && (t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0) > 0 && (
-            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 tabular-nums">
-              Meta {formatCop(t.orderMinConsumptionCop ?? t.minConsumptionCop ?? 0)}
+          {t.isVip && vipGoal > 0 && (
+            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 tabular-nums whitespace-nowrap">
+              Meta {formatCop(vipGoal)}
             </span>
           )}
         </div>
         {t.status !== "FREE" ? (
           <div className="space-y-1.5">
-            <div className="text-2xl font-bold tabular-nums">{formatCop(t.totalCop)}</div>
+            {creditAvailable > 0 ? (
+              <div className="space-y-1">
+                <div className="text-xl font-bold tabular-nums">{formatCop(t.totalCop)}</div>
+                <div className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 tabular-nums">
+                  Abono a favor: {formatCop(creditAvailable)}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xl sm:text-2xl font-bold tabular-nums">
+                {formatCop(pendingDue > 0 && t.paidCop > 0 ? pendingDue : t.totalCop)}
+              </div>
+            )}
+            {t.isVip && vipGoal > 0 && (
+              <div className="space-y-0.5">
+                <div className="h-1.5 w-full rounded-full bg-amber-500/20 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${vipNet >= vipGoal ? "bg-emerald-500" : "bg-amber-500"}`}
+                    style={{ width: `${vipPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
             {noConsumption && (
               <Badge tone="warning">
                 <AlertTriangle className="w-3 h-3" />
                 Sin consumo
               </Badge>
             )}
-            <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <Clock className="w-3 h-3" />
-              <span className="tabular-nums">{formatElapsed(t.openedAt)}</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Clock className="w-3 h-3" />
+                {formatElapsed(t.openedAt)}
+              </span>
               <span>· {formatItemsCount(t.itemsCount)}</span>
               {t.pendingKdsCount > 0 && (
-                <Badge tone="info">{t.pendingKdsCount} en barra</Badge>
+                <Badge tone="info">{t.pendingKdsCount} barra</Badge>
               )}
             </div>
             {t.waiterName && (
-              <div className="text-xs text-zinc-500 dark:text-zinc-400">{t.waiterName}</div>
+              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{t.waiterName}</div>
             )}
           </div>
         ) : (
-          <div className="text-sm text-zinc-400 dark:text-zinc-500 mt-3 flex items-center gap-1">
-            <Plus className="w-4 h-4" />
-            {t.zone.toLowerCase().includes("barra") ? "Abrir barra" : "Abrir mesa"}
+          <div className="space-y-1 mt-3">
+            {t.isVip && (t.depositCop ?? 0) > 0 && (
+              <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium tabular-nums">
+                Reserva: {formatCop(t.depositCop ?? 0)}
+              </div>
+            )}
+            <div className="text-sm text-zinc-400 dark:text-zinc-500 flex items-center gap-1">
+              <Plus className="w-4 h-4" />
+              {t.zone.toLowerCase().includes("barra") ? "Abrir barra" : "Abrir mesa"}
+            </div>
           </div>
         )}
       </Card>
@@ -376,52 +412,54 @@ export default function TableMapPage() {
   }
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Main column */}
-      <div className="xl:col-span-8 2xl:col-span-9 space-y-5">
+      <div className="lg:col-span-8 xl:col-span-9 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight font-display">Salón y Barra</h1>
-            <p className="text-zinc-500 dark:text-zinc-400 text-sm">
+            <p className="text-zinc-500 dark:text-zinc-400 text-sm capitalize">
               {new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" })}
             </p>
           </div>
-          <Button onClick={quickBarSale} size="lg">
+          <Button onClick={quickBarSale} size="lg" className="shrink-0">
             <Plus className="w-4 h-4" />
             Venta Rápida Barra
           </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(["ALL", "FREE", "OCCUPIED"] as const).map((f) => {
-            const count =
-              f === "ALL" ? tables.length : f === "FREE" ? tables.filter((t) => t.status === "FREE").length : tables.filter((t) => t.status !== "FREE").length;
-            return (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                  filter === f
-                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
-                    : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
-                }`}
-              >
-                {f === "ALL" ? "Todas" : f === "FREE" ? "Libres" : "Ocupadas"} ({count})
-              </button>
-            );
-          })}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(["ALL", "FREE", "OCCUPIED"] as const).map((f) => {
+              const count =
+                f === "ALL" ? tables.length : f === "FREE" ? tables.filter((t) => t.status === "FREE").length : tables.filter((t) => t.status !== "FREE").length;
+              return (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition whitespace-nowrap ${
+                    filter === f
+                      ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
+                      : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
+                  }`}
+                >
+                  {f === "ALL" ? "Todas" : f === "FREE" ? "Libres" : "Ocupadas"} ({count})
+                </button>
+              );
+            })}
+          </div>
           <div className="flex flex-wrap gap-1 bg-slate-200/70 dark:bg-slate-800/80 p-1 rounded-xl">
             {["ALL", ...zones].map((z) => (
               <button
                 key={z}
                 onClick={() => setZoneFilter(z)}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                className={`px-3 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                   zoneFilter === z
-                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
-                    : "bg-white text-zinc-600 border-slate-200 hover:border-slate-300 dark:bg-[#111827] dark:text-zinc-400 dark:border-slate-800"
+                    ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-sm"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
-                {z === "ALL" ? "Todas" : z}
+                {z === "ALL" ? "Todas las zonas" : z}
               </button>
             ))}
           </div>
@@ -436,21 +474,21 @@ export default function TableMapPage() {
                   <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 mb-3">
                     {group.zone}
                   </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
                     {group.tables.map(renderTable)}
                   </div>
                 </section>
               ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
             {filtered.map(renderTable)}
           </div>
         )}
       </div>
 
       {/* Side panel */}
-      <aside className="xl:col-span-4 2xl:col-span-3 space-y-4">
+      <aside className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-6 space-y-4">
         <Card className="p-4">
           <h3 className="font-semibold mb-3">Resumen del Salón</h3>
           <div className="mb-3">
@@ -473,10 +511,10 @@ export default function TableMapPage() {
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800">
               <div className="text-xs text-zinc-500 dark:text-zinc-400">Por cobrar</div>
-              <div className="text-lg font-bold tabular-nums">{formatCop(openMoney)}</div>
+              <div className="text-base xl:text-lg font-bold tabular-nums whitespace-nowrap">{formatCop(openMoney)}</div>
             </div>
             <div className="bg-slate-50 dark:bg-zinc-900 rounded-xl p-3 border border-slate-200 dark:border-zinc-800">
-              <div className="text-xs text-zinc-500 dark:text-zinc-400">Mesas sin pedido</div>
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">Sin pedido</div>
               <div className="text-lg font-bold tabular-nums">{emptyOpen}</div>
             </div>
           </div>
@@ -520,24 +558,37 @@ export default function TableMapPage() {
               <div className="border-t border-slate-200 dark:border-slate-800" />
             )}
 
-            {activeOrders.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => t.orderId && navigate(`/orders/${t.orderId}`)}
-                className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 transition text-left"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium">{t.name}</div>
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                    {formatElapsed(t.openedAt)} · {formatItemsCount(t.itemsCount)}
+            {activeOrders.map((t) => {
+              const due = Math.max(0, t.totalCop - t.paidCop);
+              const credit = Math.max(0, t.paidCop - t.totalCop);
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => t.orderId && navigate(`/orders/${t.orderId}`)}
+                  className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 transition text-left"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium truncate">{t.name}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {formatElapsed(t.openedAt)} · {formatItemsCount(t.itemsCount)}
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="text-sm font-bold tabular-nums">{formatCop(t.totalCop)}</div>
-                  <ChevronRight className="w-4 h-4 text-zinc-400" />
-                </div>
-              </button>
-            ))}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <div className="text-sm font-bold tabular-nums">
+                        {formatCop(due)}
+                      </div>
+                      {credit > 0 && (
+                        <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          Abono {formatCop(credit)}
+                        </div>
+                      )}
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-zinc-400" />
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </Card>
       </aside>

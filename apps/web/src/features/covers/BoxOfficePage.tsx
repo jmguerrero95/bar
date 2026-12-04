@@ -5,6 +5,7 @@ import {
   CreditCard,
   Printer,
   QrCode,
+  Search,
   Smartphone,
   Ticket,
   UserCheck,
@@ -104,6 +105,7 @@ export default function BoxOfficePage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [reprintingId, setReprintingId] = useState<string | null>(null);
+  const [coverSearch, setCoverSearch] = useState("");
 
   const [issuedModal, setIssuedModal] = useState<{
     tickets: (CoverTicketRow & { qrDataUrl: string })[];
@@ -263,15 +265,23 @@ export default function BoxOfficePage() {
                 );
               })}
             </div>
-            <input
-              type="number"
-              min={1000}
-              step={1000}
-              value={faceValue}
-              onChange={(e) => setFaceValue(e.target.value)}
-              placeholder="Valor libre en COP"
-              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-lg font-bold tabular-nums outline-none focus:ring-2 focus:ring-amber-500/40"
-            />
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-bold text-zinc-400">
+                $
+              </span>
+              <input
+                type="number"
+                min={1000}
+                step={1000}
+                value={faceValue}
+                onChange={(e) => setFaceValue(e.target.value)}
+                placeholder="Valor libre en COP"
+                className="w-full pl-9 pr-28 py-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-lg font-bold tabular-nums outline-none focus:ring-2 focus:ring-amber-500/40"
+              />
+              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-amber-600 dark:text-amber-400 tabular-nums pointer-events-none">
+                {formatCop(parsedValue)}
+              </span>
+            </div>
           </div>
 
           <div>
@@ -382,13 +392,32 @@ export default function BoxOfficePage() {
             <span>Últimos Covers Emitidos</span>
             <Badge tone="info">{recentCovers.length}</Badge>
           </div>
-          <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={coverSearch}
+              onChange={(e) => setCoverSearch(e.target.value)}
+              placeholder="Buscar por código C-XXXX o promotor..."
+              className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs outline-none"
+            />
+          </div>
+          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
             {recentCovers.length === 0 && (
               <div className="py-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
                 Aún no se han emitido covers en esta sede.
               </div>
             )}
-            {recentCovers.map((c) => {
+            {recentCovers
+              .filter((c) => {
+                const q = coverSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  c.code.toLowerCase().includes(q) ||
+                  (c.promoter?.name ?? "").toLowerCase().includes(q) ||
+                  (c.customerName ?? "").toLowerCase().includes(q)
+                );
+              })
+              .map((c) => {
               const st = STATUS_BADGE[c.status] ?? STATUS_BADGE.ACTIVE;
               return (
                 <div

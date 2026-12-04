@@ -10,7 +10,7 @@ import { USER_ROLE_LABELS } from "../lib/labels";
 import { cn } from "../lib/utils";
 import {
   LayoutDashboard,
-  UtensilsCrossed,
+  Wine,
   ChefHat,
   Wallet,
   LogOut,
@@ -43,7 +43,7 @@ interface NavItem {
 
 const NAV: Record<string, NavItem[]> = {
   OWNER: [
-    { label: "Mesas", to: "/", icon: UtensilsCrossed },
+    { label: "Mesas", to: "/", icon: Wine },
     { label: "Taquilla", to: "/box-office", icon: Ticket },
     { label: "KDS", to: "/kds", icon: ChefHat },
     { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
@@ -53,11 +53,11 @@ const NAV: Record<string, NavItem[]> = {
     { label: "Ajustes", to: "/settings", icon: Settings },
   ],
   CASHIER: [
-    { label: "Mesas", to: "/", icon: UtensilsCrossed },
+    { label: "Mesas", to: "/", icon: Wine },
     { label: "Taquilla", to: "/box-office", icon: Ticket },
     { label: "Turno", to: "/shift", icon: Wallet },
   ],
-  WAITER: [{ label: "Mesas", to: "/", icon: UtensilsCrossed }],
+  WAITER: [{ label: "Mesas", to: "/", icon: Wine }],
   BARTENDER: [{ label: "KDS", to: "/kds", icon: ChefHat }],
 };
 
@@ -187,27 +187,33 @@ export default function Layout() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex">
       {/* Sidebar desktop */}
-      <aside className="no-print hidden lg:flex lg:flex-col w-64 shrink-0 bg-slate-950 text-slate-100 h-screen sticky top-0 border-r border-slate-800">
-        <div className="p-5 border-b border-slate-800">
+      <aside className="no-print hidden lg:flex lg:flex-col w-64 shrink-0 bg-white dark:bg-[#020617] text-slate-900 dark:text-slate-100 h-screen sticky top-0 border-r border-slate-200 dark:border-slate-800">
+        <div className="p-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center">
-              <UtensilsCrossed className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-sm shrink-0">
+              <Wine className="w-5 h-5" />
             </div>
-            <div className="font-display font-bold text-lg tracking-tight">Bar Tomadero</div>
+            <div className="min-w-0">
+              <div className="font-display font-bold text-base tracking-tight truncate">
+                {user?.tenantName ?? "Bar POS"}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                POS Nocturno · v3.1
+              </div>
+            </div>
           </div>
-          <div className="text-xs text-slate-400 mt-0.5">{user?.tenantName}</div>
 
           {isMultiBranch && (
             <div className="mt-3 space-y-2">
-              <label className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-400">
-                <MapPin className="w-3 h-3 text-amber-400" />
+              <label className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <MapPin className="w-3 h-3 text-amber-500" />
                 Sede activa
               </label>
               <select
                 aria-label="Sede activa"
                 value={activeBranchId ?? ""}
                 onChange={(e) => handleBranchChange(e.target.value)}
-                className="w-full rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 px-2.5 py-2 outline-none focus:border-amber-500"
+                className="w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 px-2.5 py-2 outline-none focus:border-amber-500"
               >
                 {groupedBranches.map(([city, list]) => (
                   <optgroup key={city} label={city}>
@@ -226,10 +232,10 @@ export default function Layout() {
             <span
               className={cn(
                 "w-2 h-2 rounded-full",
-                connected ? "bg-emerald-400 shadow-[0_0_6px] shadow-emerald-400/60" : "bg-red-500",
+                connected ? "bg-emerald-500 shadow-[0_0_6px] shadow-emerald-500/60" : "bg-red-500",
               )}
             />
-            <span className="text-slate-400">{connected ? "En vivo" : "Reconectando"}</span>
+            <span className="text-slate-500 dark:text-slate-400">{connected ? "En vivo" : "Reconectando"}</span>
           </div>
         </div>
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -240,8 +246,8 @@ export default function Layout() {
                 cn(
                   "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition border-l-2 mb-2",
                   isActive
-                    ? "bg-amber-500/15 text-amber-400 border-amber-400 font-semibold"
-                    : "text-amber-300/90 border-transparent bg-amber-500/5 hover:bg-amber-500/10 hover:text-amber-300",
+                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500 font-semibold"
+                    : "text-amber-700 dark:text-amber-300/90 border-transparent bg-amber-500/10 hover:bg-amber-500/15",
                 )
               }
             >
@@ -266,8 +272,8 @@ export default function Layout() {
                   cn(
                     "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition border-l-2",
                     isActive
-                      ? "bg-amber-500/15 text-amber-400 border-amber-400 font-semibold"
-                      : "text-slate-300 border-transparent hover:bg-slate-800/60 hover:text-white",
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500 font-semibold"
+                      : "text-slate-600 dark:text-slate-300 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white",
                   )
                 }
               >
@@ -279,7 +285,7 @@ export default function Layout() {
                       "text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-[18px] text-center",
                       kdsHot
                         ? "bg-amber-500 text-slate-950"
-                        : "bg-slate-700 text-slate-200",
+                        : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200",
                     )}
                   >
                     {badge}
@@ -289,12 +295,12 @@ export default function Layout() {
             );
           })}
         </nav>
-        <div className="p-4 border-t border-slate-800 space-y-3">
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
           {installPrompt && (
             <button
               type="button"
               onClick={triggerInstall}
-              className="flex items-center gap-2 text-xs text-amber-400 hover:text-amber-300 font-medium w-full"
+              className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 hover:opacity-80 font-medium w-full"
             >
               <Download className="w-4 h-4" />
               Instalar aplicación
@@ -302,22 +308,22 @@ export default function Layout() {
           )}
           <button
             onClick={toggle}
-            className="flex items-center gap-2 text-xs text-slate-400 hover:text-slate-200 w-full"
+            className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 w-full"
           >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             {theme === "dark" ? "Modo día" : "Modo noche"}
           </button>
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">
+            <div className="w-9 h-9 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center text-xs font-bold shrink-0">
               {initials}
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium truncate">{user?.name}</div>
-              <div className="text-xs text-slate-400">{USER_ROLE_LABELS[user?.role ?? ""] ?? user?.role}</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">{USER_ROLE_LABELS[user?.role ?? ""] ?? user?.role}</div>
             </div>
             <button
               onClick={handleLogout}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Cerrar sesión"
             >
               <LogOut className="w-4 h-4" />
@@ -327,21 +333,26 @@ export default function Layout() {
       </aside>
 
       {/* Mobile header */}
-      <div className="no-print lg:hidden fixed top-0 inset-x-0 z-30 bg-slate-950 text-slate-100 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="font-display font-bold leading-tight text-sm truncate">Bar Tomadero</div>
-          {user?.tenantName && (
-            <div className="text-[11px] text-slate-400 truncate leading-tight">
-              {user.tenantName}
+      <div className="no-print lg:hidden fixed top-0 inset-x-0 z-30 bg-white/95 dark:bg-[#020617]/95 backdrop-blur text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shrink-0">
+            <Wine className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="font-display font-bold leading-tight text-sm truncate">
+              {user?.tenantName ?? "Bar POS"}
             </div>
-          )}
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+              {user?.name} · {USER_ROLE_LABELS[user?.role ?? ""] ?? user?.role}
+            </div>
+          </div>
         </div>
         {isMultiBranch && (
           <select
             aria-label="Sede activa móvil"
             value={activeBranchId ?? ""}
             onChange={(e) => handleBranchChange(e.target.value)}
-            className="max-w-[140px] rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 px-2 py-1.5 outline-none"
+            className="max-w-[140px] rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 px-2 py-1.5 outline-none"
           >
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
@@ -354,14 +365,14 @@ export default function Layout() {
           <span
             className={cn(
               "w-2 h-2 rounded-full mr-1",
-              connected ? "bg-emerald-400" : "bg-red-500",
+              connected ? "bg-emerald-500" : "bg-red-500",
             )}
             title={connected ? "En vivo" : "Reconectando"}
           />
           <button
             type="button"
             onClick={toggle}
-            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 transition"
+            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label={theme === "dark" ? "Cambiar a modo día" : "Cambiar a modo noche"}
           >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -369,7 +380,7 @@ export default function Layout() {
           <button
             type="button"
             onClick={handleLogout}
-            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 transition"
+            className="p-2 min-h-10 min-w-10 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label="Cerrar sesión"
           >
             <LogOut className="w-4 h-4" />
@@ -425,17 +436,17 @@ export default function Layout() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full bg-slate-950 border-t border-slate-800 rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2 text-slate-100"
+            className="w-full bg-white dark:bg-[#020617] border-t border-slate-200 dark:border-slate-800 rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2 text-slate-900 dark:text-slate-100"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <span className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
                 Más opciones
               </span>
               <button
                 type="button"
                 onClick={() => setMobileMoreOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label="Cerrar menú"
               >
                 <X className="w-4 h-4" />
@@ -450,8 +461,8 @@ export default function Layout() {
                     cn(
                       "flex items-center gap-2.5 px-3 py-3 rounded-xl text-sm border transition min-h-12",
                       isActive
-                        ? "bg-amber-500/15 border-amber-500/40 text-amber-400 font-semibold"
-                        : "bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800",
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-400 font-semibold"
+                        : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800",
                     )
                   }
                 >
@@ -463,7 +474,7 @@ export default function Layout() {
                 <button
                   type="button"
                   onClick={triggerInstall}
-                  className="col-span-2 flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-sm border border-amber-500/40 bg-amber-500/10 text-amber-400 font-semibold min-h-12"
+                  className="col-span-2 flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-sm border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 font-semibold min-h-12"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Instalar aplicación en este dispositivo</span>
@@ -475,7 +486,7 @@ export default function Layout() {
       )}
 
       {/* Mobile bottom nav */}
-      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#020617]/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
         <div className="max-w-xl mx-auto w-full flex items-stretch justify-around">
         {mobilePrimaryItems.map((it) => {
           const badge =
@@ -493,7 +504,7 @@ export default function Layout() {
               className={({ isActive }) =>
                 cn(
                   "flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg transition",
-                  isActive ? "text-amber-400" : "text-slate-400 hover:text-white",
+                  isActive ? "text-amber-600 dark:text-amber-400" : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white",
                 )
               }
             >
@@ -503,7 +514,7 @@ export default function Layout() {
                   <span
                     className={cn(
                       "absolute -top-1.5 -right-2 text-[9px] font-bold rounded-full min-w-[15px] h-[15px] px-1 flex items-center justify-center leading-none",
-                      kdsHot ? "bg-amber-500 text-slate-950" : "bg-slate-700 text-slate-100",
+                      kdsHot ? "bg-amber-500 text-slate-950" : "bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-100",
                     )}
                   >
                     {badge > 99 ? "99+" : badge}
@@ -521,8 +532,8 @@ export default function Layout() {
             className={cn(
               "flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg transition",
               mobileMoreOpen || isDrawerRouteActive
-                ? "text-amber-400"
-                : "text-slate-400 hover:text-white",
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white",
             )}
           >
             <MoreHorizontal className="w-5 h-5" />

@@ -37,6 +37,8 @@ import {
   Crown,
   ShieldAlert,
   UserCheck,
+  MoreHorizontal,
+  Zap,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -151,6 +153,7 @@ export default function OrderPage() {
   const [vipPin, setVipPin] = useState("");
   const [vipWaiveReason, setVipWaiveReason] = useState("");
   const [vipLoading, setVipLoading] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   async function fetchOrder() {
     if (!id) return;
@@ -433,6 +436,37 @@ export default function OrderPage() {
     }
   }
 
+  async function submitAndPay() {
+    const items = Object.values(pending).map((p) => ({
+      productId: p.product.id,
+      quantity: p.qty,
+      notes: p.notes || undefined,
+    }));
+    if (items.length === 0) return;
+    setSubmitting(true);
+    try {
+      if (!isBrowserOnline() || id?.startsWith("offline:")) {
+        await submitOfflineRound(items);
+        setShowPay(true);
+        return;
+      }
+      await api.post(`/orders/${id}/items`, { items });
+      setPending({});
+      await fetchOrder();
+      toast.success("Ronda enviada · abre cobro rápido");
+      setShowPay(true);
+    } catch (e) {
+      if (isNetworkError(e)) {
+        await submitOfflineRound(items);
+        setShowPay(true);
+        return;
+      }
+      toast.error(e instanceof Error ? e.message : "Error");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function cancelOrder() {
     if (!id) return;
     if (!isBrowserOnline() || id.startsWith("offline:")) {
@@ -606,56 +640,145 @@ export default function OrderPage() {
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="secondary"
             size="sm"
             onClick={handleOpenPreCheck}
             disabled={activeItems.length === 0}
+            className="whitespace-nowrap"
           >
             <Receipt className="w-4 h-4" />
             Pre-cuenta
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowSplit(true)}
-            disabled={
-              order.status !== "OPEN" ||
-              activeItems.length === 0 ||
-              activeItems.reduce((sum, item) => sum + item.quantity, 0) <= 1
-            }
-            title="Se requieren al menos 2 unidades para dividir"
-          >
-            <Split className="w-4 h-4" />
-            <span className="hidden sm:inline">Dividir</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowDiscount(true)}
-            disabled={order.status !== "OPEN" || activeItems.length === 0}
-          >
-            <Percent className="w-4 h-4" />
-            <span className="hidden sm:inline">Descuento</span>
-          </Button>
-          {order.tableId && order.status === "OPEN" && (
-            <>
-              <Button variant="secondary" size="sm" onClick={() => setShowMove(true)}>
-                <ArrowRightLeft className="w-4 h-4" />
-                <span className="hidden sm:inline">Mover</span>
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setShowMerge(true)}>
-                <Merge className="w-4 h-4" />
-                <span className="hidden sm:inline">Fusionar</span>
-              </Button>
-            </>
-          )}
-          {canCancel && (
-            <Button variant="ghost" size="sm" onClick={cancelOrder} className="text-rose-500 hover:bg-rose-500/10">
-              Liberar mesa
+
+          {/* Desktop XL+: full inline actions */}
+          <div className="hidden xl:flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowSplit(true)}
+              disabled={
+                order.status !== "OPEN" ||
+                activeItems.length === 0 ||
+                activeItems.reduce((sum, item) => sum + item.quantity, 0) <= 1
+              }
+              title="Se requieren al menos 2 unidades para dividir"
+            >
+              <Split className="w-4 h-4" />
+              Dividir
             </Button>
-          )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowDiscount(true)}
+              disabled={order.status !== "OPEN" || activeItems.length === 0}
+            >
+              <Percent className="w-4 h-4" />
+              Descuento
+            </Button>
+            {order.tableId && order.status === "OPEN" && (
+              <>
+                <Button variant="secondary" size="sm" onClick={() => setShowMove(true)}>
+                  <ArrowRightLeft className="w-4 h-4" />
+                  Mover
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setShowMerge(true)}>
+                  <Merge className="w-4 h-4" />
+                  Fusionar
+                </Button>
+              </>
+            )}
+            {canCancel && (
+              <Button variant="outline" size="sm" onClick={cancelOrder} className="text-rose-500 border-rose-500/30 hover:bg-rose-500/10">
+                Liberar mesa
+              </Button>
+            )}
+          </div>
+
+          {/* Mobile & Tablet (< xl): crisp labeled dropdown menu */}
+          <div className="relative xl:hidden">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setActionsMenuOpen((v) => !v)}
+              aria-expanded={actionsMenuOpen}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+              Acciones
+            </Button>
+            {actionsMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 shadow-xl z-30 py-1.5 text-sm">
+                <button
+                  type="button"
+                  disabled={
+                    order.status !== "OPEN" ||
+                    activeItems.length === 0 ||
+                    activeItems.reduce((sum, item) => sum + item.quantity, 0) <= 1
+                  }
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    setShowSplit(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:pointer-events-none"
+                >
+                  <Split className="w-4 h-4 text-zinc-500" />
+                  <span>Dividir cuenta</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={order.status !== "OPEN" || activeItems.length === 0}
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    setShowDiscount(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:pointer-events-none"
+                >
+                  <Percent className="w-4 h-4 text-zinc-500" />
+                  <span>Aplicar descuento</span>
+                </button>
+                {order.tableId && order.status === "OPEN" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setShowMove(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <ArrowRightLeft className="w-4 h-4 text-zinc-500" />
+                      <span>Mover de mesa</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setShowMerge(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Merge className="w-4 h-4 text-zinc-500" />
+                      <span>Fusionar mesas</span>
+                    </button>
+                  </>
+                )}
+                {canCancel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      void cancelOrder();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 text-rose-500 hover:bg-rose-500/10 border-t border-slate-100 dark:border-slate-800 mt-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Liberar mesa</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -730,13 +853,15 @@ export default function OrderPage() {
                 >
                   <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-xl ${catBgClass(catIndex >= 0 ? catIndex : 0)}`} />
                   <div className="pl-2">
-                    <div className="text-sm font-semibold line-clamp-2">{p.name}</div>
-                    <div className="text-sm font-bold tabular-nums mt-1">{formatCop(p.priceCop)}</div>
-                    {lowStock && (
-                      <div className={`text-[10px] mt-1 ${outOfStock ? "text-rose-500" : "text-amber-500"}`}>
-                        {outOfStock ? "Sin stock" : `Quedan ${p.stock}`}
-                      </div>
-                    )}
+                    <div className="text-sm font-semibold line-clamp-2 leading-snug">{p.name}</div>
+                    <div className="flex items-center justify-between gap-1 mt-1.5">
+                      <span className="text-sm font-bold tabular-nums whitespace-nowrap">{formatCop(p.priceCop)}</span>
+                      {p.trackInventory && (
+                        <span className={`text-[10px] tabular-nums ${outOfStock ? "text-rose-500 font-semibold" : lowStock ? "text-amber-500 font-semibold" : "text-zinc-400"}`}>
+                          {outOfStock ? "Agotado" : `${p.stock} disp.`}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {pendingItem && (
                     <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-amber-500 text-slate-950 text-xs font-bold flex items-center justify-center">
@@ -846,10 +971,24 @@ export default function OrderPage() {
                     {formatCop(pendingList.reduce((s, p) => s + p.product.priceCop * p.qty, 0))}
                   </span>
                 </div>
-                <Button onClick={submitRound} disabled={submitting} className="w-full mt-2" size="lg">
-                  <Send className="w-4 h-4" />
-                  Enviar Ronda a Barra ({pendingQty})
-                </Button>
+                <div className="flex gap-2 mt-2">
+                  <Button onClick={submitRound} disabled={submitting} className="flex-1" size="lg">
+                    <Send className="w-4 h-4" />
+                    Enviar ({pendingQty})
+                  </Button>
+                  {order.type === "QUICK_BAR" && canCharge && (
+                    <Button
+                      variant="secondary"
+                      onClick={submitAndPay}
+                      disabled={submitting}
+                      size="lg"
+                      title="Enviar a barra y cobrar de una vez"
+                    >
+                      <Zap className="w-4 h-4 text-amber-500" />
+                      Cobrar ya
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -983,18 +1122,18 @@ export default function OrderPage() {
                 </div>
               )}
               {creditBalance > 0 ? (
-                <div className="flex justify-between items-center">
+                <div className="flex justify-between items-center gap-2">
                   <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                     Saldo a favor (abono)
                   </span>
-                  <span className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <span className="text-2xl font-bold tabular-nums whitespace-nowrap text-emerald-600 dark:text-emerald-400">
                     {formatCop(creditBalance)}
                   </span>
                 </div>
               ) : (
-                <div className="flex justify-between items-center">
+                <div className="flex justify-between items-center gap-2">
                   <span className="font-semibold">Saldo pendiente</span>
-                  <span className="text-2xl font-bold tabular-nums">{formatCop(remaining)}</span>
+                  <span className="text-2xl font-bold tabular-nums whitespace-nowrap">{formatCop(remaining)}</span>
                 </div>
               )}
 
@@ -1006,7 +1145,9 @@ export default function OrderPage() {
                     className="w-full"
                     size="lg"
                   >
-                    {remaining > 0 ? `Cobrar ${formatCop(remaining)}` : "Validar meta VIP"}
+                    {vipGoalCop > 0 && vipShortfallCop > 0
+                      ? "Validar meta VIP"
+                      : `Cobrar ${formatCop(remaining)}`}
                   </Button>
                 ) : (
                   <div className="text-center text-sm text-zinc-500 dark:text-zinc-400 py-2">

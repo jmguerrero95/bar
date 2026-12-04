@@ -129,7 +129,7 @@ const METHOD_LABELS: Record<string, string> = {
   CASH: "Efectivo",
   NEQUI: "Nequi",
   CARD: "Datáfono",
-  OTHER: "Otro",
+  OTHER: "Covers / Abonos",
 };
 
 const DATASET_OPTIONS: { value: ExportDataset; label: string }[] = [
@@ -634,7 +634,11 @@ export default function ReportsPage() {
             <button
               key={id}
               type="button"
-              onClick={() => setSubTab(id)}
+              onClick={() => {
+                setSubTab(id);
+                if (id === "promoters") setExportDataset("promoters");
+                else if (id === "staff") setExportDataset("staff");
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                 subTab === id
                   ? "bg-white dark:bg-zinc-700 shadow text-slate-900 dark:text-white"
@@ -802,13 +806,7 @@ export default function ReportsPage() {
 
         {subTab === "purchases" && <PurchasesTab branchId={branchFilter} />}
 
-        {subTab === "promoters" && (
-          <PromotersReportTab
-            queryParams={queryParams}
-            from={from}
-            to={to}
-          />
-        )}
+        {subTab === "promoters" && <PromotersReportTab queryParams={queryParams} />}
       </Card>
 
       {/* Consolidado completo para impresión / PDF */}

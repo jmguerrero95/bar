@@ -11,7 +11,7 @@ import {
   Banknote,
   Smartphone,
   CreditCard,
-  Wallet,
+  Ticket,
   ShieldCheck,
 } from "lucide-react";
 import {
@@ -73,7 +73,7 @@ const METHOD_META: Record<string, { label: string; icon: typeof Banknote; color:
   CASH: { label: "Efectivo", icon: Banknote, color: "text-emerald-600 dark:text-emerald-400", bar: "bg-emerald-500" },
   NEQUI: { label: "Nequi", icon: Smartphone, color: "text-violet-600 dark:text-violet-400", bar: "bg-violet-500" },
   CARD: { label: "Datáfono", icon: CreditCard, color: "text-sky-600 dark:text-sky-400", bar: "bg-sky-500" },
-  OTHER: { label: "Otro", icon: Wallet, color: "text-zinc-600 dark:text-zinc-400", bar: "bg-zinc-500" },
+  OTHER: { label: "Covers / Abonos", icon: Ticket, color: "text-amber-600 dark:text-amber-400", bar: "bg-amber-500" },
 };
 
 export default function DashboardPage() {
@@ -181,8 +181,10 @@ export default function DashboardPage() {
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Ventas Netas</div>
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums truncate">{formatCop(summary?.netSalesCop ?? 0)}</div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-            Recaudado total: {formatCop(summary?.paidSalesCop ?? 0)} · Propinas: {formatCop(summary?.tipsCop ?? 0)}
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 flex flex-wrap gap-x-1.5">
+            <span className="whitespace-nowrap">Recaudado: {formatCop(summary?.paidSalesCop ?? 0)}</span>
+            <span>·</span>
+            <span className="whitespace-nowrap">Propinas: {formatCop(summary?.tipsCop ?? 0)}</span>
           </div>
         </Card>
         <Card className="p-4">
@@ -225,6 +227,9 @@ export default function DashboardPage() {
           Utilidad bruta: {formatCop(summary?.grossProfitCop ?? 0)} ({summary?.grossMarginPct ?? 0}%)
         </Badge>
         <Badge tone="neutral">Costo inventario (COGS): {formatCop(summary?.cogsCop ?? 0)}</Badge>
+        {(summary?.cogsCop ?? 0) === 0 && (summary?.netSalesCop ?? 0) > 0 && (
+          <Badge tone="info">Registra compras en Menú para calcular margen real</Badge>
+        )}
         <Badge tone="warning">Propinas del turno: {formatCop(summary?.tipsCop ?? 0)}</Badge>
         <Badge tone="neutral">Descuentos aplicados: {formatCop(summary?.discountsTotalCop ?? 0)}</Badge>
         {(summary?.byRegister?.length ?? 0) >= 2 &&

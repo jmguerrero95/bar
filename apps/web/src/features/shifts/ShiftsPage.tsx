@@ -12,6 +12,8 @@ import {
   History,
   CheckCircle2,
   Printer,
+  Calculator,
+  Clock,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -128,6 +130,9 @@ export default function ShiftsPage() {
   const [printingZ, setPrintingZ] = useState(false);
   const [bottleTargets, setBottleTargets] = useState<BottleTarget[]>([]);
   const [bottleDrafts, setBottleDrafts] = useState<Record<string, string>>({});
+  const [showBillCalc, setShowBillCalc] = useState(false);
+  const [billCounts, setBillCounts] = useState<Record<number, string>>({});
+  const [coinsTotal, setCoinsTotal] = useState("");
 
   const canOpen = user?.role === "OWNER" || user?.role === "CASHIER";
   const isOwner = user?.role === "OWNER";
@@ -415,10 +420,18 @@ export default function ShiftsPage() {
             {isMultiRegister && activeRegisterShift.cashRegister && (
               <Badge tone="neutral">{activeRegisterShift.cashRegister.name}</Badge>
             )}
-            <div className="text-sm">
-              <span className="text-zinc-500 dark:text-zinc-400">Abierto por </span>
-              <span className="font-medium">{activeRegisterShift.openedBy?.name ?? "—"}</span>
-              <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(activeRegisterShift.openedAt)}</span>
+            <div className="text-sm flex items-center flex-wrap gap-1.5">
+              <span>
+                <span className="text-zinc-500 dark:text-zinc-400">Abierto por </span>
+                <span className="font-medium">{activeRegisterShift.openedBy?.name ?? "—"}</span>
+                <span className="text-zinc-500 dark:text-zinc-400"> · {formatElapsed(activeRegisterShift.openedAt)}</span>
+              </span>
+              {Date.now() - new Date(activeRegisterShift.openedAt).getTime() > 18 * 3600_000 && (
+                <Badge tone="warning">
+                  <Clock className="w-3 h-3" />
+                  Turno abierto &gt; 18h
+                </Badge>
+              )}
             </div>
           </div>
           <div className="text-sm">
@@ -594,15 +607,72 @@ export default function ShiftsPage() {
               </div>
             </div>
             <div>
-              <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
-                Efectivo contado en caja
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs text-zinc-500 dark:text-zinc-400">
+                  Efectivo contado en caja
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowBillCalc((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline"
+                >
+                  <Calculator className="w-3.5 h-3.5" />
+                  {showBillCalc ? "Ocultar calculadora" : "Calculadora de billetes COP"}
+                </button>
+              </div>
               <input
                 type="number"
                 value={countedCash}
                 onChange={(e) => setCountedCash(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm tabular-nums"
               />
+              {showBillCalc && (
+                <div className="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {[100000, 50000, 20000, 10000, 5000, 2000].map((denom) => (
+                      <label key={denom} className="text-xs flex items-center justify-between gap-1.5 bg-white dark:bg-zinc-800 rounded-lg px-2 py-1.5 border border-slate-200 dark:border-zinc-700">
+                        <span className="font-medium tabular-nums">{formatCop(denom)}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="0"
+                          value={billCounts[denom] ?? ""}
+                          onChange={(e) => {
+                            const nextBills = { ...billCounts, [denom]: e.target.value };
+                            setBillCounts(nextBills);
+                            const billsSum = [100000, 50000, 20000, 10000, 5000, 2000].reduce(
+                              (acc, d) => acc + d * Math.max(0, Math.trunc(Number(nextBills[d]) || 0)),
+                              0,
+                            );
+                            const coinsSum = Math.max(0, Math.trunc(Number(coinsTotal) || 0));
+                            setCountedCash(String(billsSum + coinsSum));
+                          }}
+                          className="w-12 text-right bg-transparent outline-none tabular-nums font-bold"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs pt-1">
+                    <span className="text-zinc-500">Monedas / sencillo (COP)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={coinsTotal}
+                      onChange={(e) => {
+                        setCoinsTotal(e.target.value);
+                        const billsSum = [100000, 50000, 20000, 10000, 5000, 2000].reduce(
+                          (acc, d) => acc + d * Math.max(0, Math.trunc(Number(billCounts[d]) || 0)),
+                          0,
+                        );
+                        const coinsSum = Math.max(0, Math.trunc(Number(e.target.value) || 0));
+                        setCountedCash(String(billsSum + coinsSum));
+                      }}
+                      className="w-28 px-2 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-right tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1.5">
@@ -636,6 +706,12 @@ export default function ShiftsPage() {
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 outline-none text-sm"
               />
             </div>
+
+            {bottleTargets.length === 0 && isOwner && (
+              <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400">
+                Tip antifraude: activa <strong>Conteo ciego de botellas</strong> en tus licores dentro de <button type="button" onClick={() => navigate("/catalog")} className="text-amber-600 dark:text-amber-400 font-medium underline">Menú e Inventario</button> para auditar stock físico al cerrar turno.
+              </div>
+            )}
 
             {bottleTargets.length > 0 && (
               <div className="rounded-xl p-3 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">

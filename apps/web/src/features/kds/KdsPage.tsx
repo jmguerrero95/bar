@@ -11,6 +11,8 @@ import {
   Check,
   CheckCheck,
   ChefHat,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -75,9 +77,28 @@ export default function KdsPage() {
   const [queue, setQueue] = useState<KdsGroup[]>([]);
   const [tab, setTab] = useState<"pending" | "dispatched">("pending");
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      toast.info("Pantalla completa no permitida por este navegador");
+    }
+  }
 
   useEffect(() => {
     api
@@ -100,22 +121,14 @@ export default function KdsPage() {
     localStorage.setItem(stationStorageKey(activeBranchId), id);
   }
 
-  const effectiveStationId =
-    stations.length > 1 && selectedStationId !== "ALL"
-      ? selectedStationId
-      : undefined;
-
   const fetchQueue = useCallback(async () => {
     try {
-      const url = effectiveStationId
-        ? `/kds/queue?stationId=${encodeURIComponent(effectiveStationId)}`
-        : "/kds/queue";
-      const res = await api.get(url);
+      const res = await api.get("/kds/queue");
       setQueue(res.data);
     } catch {
       /* ignore */
     }
-  }, [effectiveStationId]);
+  }, []);
 
   useEffect(() => {
     fetchQueue();
@@ -213,18 +226,29 @@ export default function KdsPage() {
     }
   }
 
-  const pendingGroups = queue.filter((g) => g.items.some((i) => i.status === "PENDING"));
-  const dispatchedGroups = queue.filter((g) => g.items.every((i) => i.status !== "PENDING"));
+  const stationFiltered =
+    stations.length >= 2 && selectedStationId !== "ALL"
+      ? queue.filter((g) => g.stationId === selectedStationId)
+      : queue;
+
+  const pendingGroups = stationFiltered.filter((g) => g.items.some((i) => i.status === "PENDING"));
+  const dispatchedGroups = stationFiltered.filter((g) => g.items.every((i) => i.status !== "PENDING"));
   const visible = tab === "pending" ? pendingGroups : dispatchedGroups;
-  const pendingItemsCount = queue.reduce((s, g) => s + g.items.filter((i) => i.status === "PENDING").length, 0);
+  const pendingItemsCount = stationFiltered.reduce((s, g) => s + g.items.filter((i) => i.status === "PENDING").length, 0);
+  const totalPendingAllStations = queue.filter((g) => g.items.some((i) => i.status === "PENDING")).length;
+  const pendingElsewhereCount = Math.max(0, totalPendingAllStations - pendingGroups.length);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight font-display">KDS · Barra en Vivo</h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {pendingGroups.length} rondas pendientes · {pendingItemsCount} productos por preparar
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 flex items-center gap-2 flex-wrap">
+            <span>{pendingGroups.length} rondas pendientes · {pendingItemsCount} productos por preparar</span>
+            <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+              <Monitor className="w-3.5 h-3.5" />
+              Pantalla activa
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -235,21 +259,32 @@ export default function KdsPage() {
             </Button>
           ) : (
             <>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+              <Badge tone="success" className="py-1.5 px-3">
                 <Volume2 className="w-3.5 h-3.5" />
                 Sonido activo
-              </span>
+              </Badge>
               <Button variant="secondary" size="sm" onClick={testBeep}>
-                Probar
+                Probar sonido
               </Button>
             </>
           )}
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700">
-            <Monitor className="w-3.5 h-3.5" />
-            Pantalla siempre encendida
-          </span>
+          <Button variant="secondary" size="sm" onClick={() => void toggleFullscreen()}>
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {isFullscreen ? "Salir Kiosko" : "Pantalla completa"}
+          </Button>
         </div>
       </div>
+
+      {pendingElsewhereCount > 0 && (
+        <div className="rounded-xl p-3 bg-amber-500/15 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-amber-800 dark:text-amber-300 font-medium">
+          <span>
+            Hay {pendingElsewhereCount} ronda(s) pendiente(s) en otra estación de esta sede.
+          </span>
+          <Button size="sm" variant="primary" onClick={() => selectStation("ALL")}>
+            Ver todas las estaciones
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl w-fit">
@@ -278,22 +313,27 @@ export default function KdsPage() {
                   : "text-zinc-600 dark:text-zinc-300 hover:bg-white/60 dark:hover:bg-zinc-700"
               }`}
             >
-              Todas las estaciones
+              Todas ({totalPendingAllStations})
             </button>
-            {stations.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => selectStation(st.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
-                  selectedStationId === st.id
-                    ? "bg-amber-500 text-slate-950 font-semibold"
-                    : "text-zinc-600 dark:text-zinc-300 hover:bg-white/60 dark:hover:bg-zinc-700"
-                }`}
-              >
-                {st.name}
-              </button>
-            ))}
+            {stations.map((st) => {
+              const stPending = queue.filter(
+                (g) => g.stationId === st.id && g.items.some((i) => i.status === "PENDING"),
+              ).length;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => selectStation(st.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+                    selectedStationId === st.id
+                      ? "bg-amber-500 text-slate-950 font-semibold"
+                      : "text-zinc-600 dark:text-zinc-300 hover:bg-white/60 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {st.name} ({stPending})
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -309,7 +349,7 @@ export default function KdsPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <div className="text-lg font-bold font-display">{g.tableName}</div>
+                      <div className="text-xl font-bold font-display">{g.tableName}</div>
                       {stations.length >= 2 && (
                         <Badge tone="neutral">{g.stationName}</Badge>
                       )}
@@ -325,19 +365,19 @@ export default function KdsPage() {
                     </span>
                   </div>
                 </div>
-                <ul className="space-y-2">
+                <ul className="space-y-2.5">
                   {g.items.map((it) => (
                     <li key={it.id} className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-base font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2 py-0.5 rounded-lg tabular-nums">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-lg font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 rounded-lg tabular-nums shrink-0">
                           {it.quantity}×
                         </span>
                         <div className="min-w-0">
-                          <div className={`font-semibold text-sm ${it.status === "READY" ? "line-through opacity-60" : ""}`}>
+                          <div className={`font-bold text-base sm:text-lg leading-tight ${it.status === "READY" ? "line-through opacity-60" : ""}`}>
                             {it.productName}
                           </div>
                           {it.notes && (
-                            <div className="text-xs text-amber-600 dark:text-amber-400 font-medium">
+                            <div className="text-xs text-amber-600 dark:text-amber-400 font-medium mt-0.5">
                               {it.notes}
                             </div>
                           )}
